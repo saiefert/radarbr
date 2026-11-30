@@ -1,0 +1,44 @@
+name: RadarBR — Seed de Bairros das 27 Capitais (OSM/Overpass)
+
+on:
+  workflow_dispatch:
+    inputs:
+      only_city:
+        description: "Slug opcional de uma cidade (vazio = todas as capitais pendentes)"
+        required: false
+        default: ""
+      force:
+        description: "Forçar re-coleta mesmo para cidades já populadas"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+jobs:
+  seed-neighborhoods:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repositório
+        uses: actions/checkout@v4
+
+      - name: Configurar Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Popular bairros e re-geocodificar pins de cidade
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: |
+          ARGS="--regeocode-recent"
+          if [ -n "${{ inputs.only_city }}" ]; then
+            ARGS="$ARGS --only-city ${{ inputs.only_city }}"
+          fi
+          if [ "${{ inputs.force }}" = "true" ]; then
+            ARGS="$ARGS --force"
+          fi
+          python scripts/seed_neighborhoods_ibge.py $ARGS

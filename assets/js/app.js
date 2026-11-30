@@ -23,6 +23,19 @@
     { id: "satellite", label: "Satélite" },
   ];
 
+  const NATIONAL_PF_CITY = {
+    slug: "brasil-pf",
+    nome: "Brasil",
+    uf: "BR",
+    regiao: "nacional",
+    rotulo: "Brasil — Polícia Federal / PRF",
+    capital: false,
+    national: true,
+    centro: { lat: -14.235, lng: -51.9253 },
+    zoom: 4,
+    ativa: true,
+  };
+
   const UI_ICONS = {
     shieldAlert: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l7.5 3v5.5c0 4.8-3.2 8.7-7.5 9.8-4.3-1.1-7.5-5-7.5-9.8V6L12 3z"/><path d="M12 8.5v4.5"/><circle cx="12" cy="16.2" r="0.9" fill="currentColor" stroke="none"/></svg>`,
     sparkle: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l2.2 6.2L20.5 11l-6.3 1.8L12 19l-2.2-6.2L3.5 11l6.3-1.8L12 3z" fill="currentColor" fill-opacity="0.2"/></svg>`,
@@ -544,6 +557,7 @@
           tipoOriginal: String(raw.tipo || ""),
           titulo: String(raw.titulo || CRIME_TYPES[tipo].label),
           cidade: String(raw.cidade || cityName),
+          uf: String(raw.uf || ""),
           bairro: String(raw.bairro || ""),
           endereco: String(raw.endereco || ""),
           lat: coords.lat,
@@ -900,6 +914,22 @@
     return formatEventDateTime(item);
   }
 
+  function buildOriginBadgeHtml(item, compact = false) {
+    if (item.esfera === "federal") {
+      return `<span class="pf-pill">${compact ? "PF · Federal" : "PF · Nacional"}</span>`;
+    }
+    if (item.origem === "nota_policial") {
+      return `<span class="origin-pill origin-pill--oficial">PC / PM Oficial</span>`;
+    }
+    if (item.origem === "microdado_ssp") {
+      return `<span class="origin-pill origin-pill--ssp">Microdado SSP</span>`;
+    }
+    if (item.origem === "agenda_oficial" && item.kind === "eventos") {
+      return `<span class="origin-pill origin-pill--agenda">Agenda Oficial</span>`;
+    }
+    return "";
+  }
+
   function createEventPopupHtml(item) {
     const isTraffic = item.kind === "transito";
     const isEvento = item.kind === "eventos";
@@ -907,7 +937,8 @@
     const meta = catalog[item.tipo] || catalog.outro || catalog.outro_evento;
     const recent = !isEvento && isEventRecent(item);
     const activeNow = isEvento && isEventActiveNow(item);
-    const locParts = [item.localNome, item.bairro, item.endereco].filter(Boolean);
+    const cityTag = state.cityMeta?.national && item.cidade ? `${item.cidade}${item.uf ? `/${item.uf}` : ""}` : "";
+    const locParts = [cityTag, item.localNome, item.bairro, item.endereco].filter(Boolean);
     const precPill =
       item.precisao === "rua"
         ? `<span class="prec-pill prec-pill--rua">Local exato (rua)</span>`
@@ -919,7 +950,7 @@
         ? `<span class="grav-pill grav-pill--${item.gravidade}">${GRAVIDADE_LABELS[item.gravidade]}</span>`
         : "";
     const freePill = isEvento && item.gratuito === true ? `<span class="free-pill">Gratuito</span>` : "";
-    const pfPill = item.esfera === "federal" ? `<span class="pf-pill">PF · Nacional</span>` : "";
+    const originPill = buildOriginBadgeHtml(item, false);
     const extraSources = item.fontesExtras > 0 ? ` <span class="multi-source-pill">+${item.fontesExtras}</span>` : "";
 
     return `
@@ -936,7 +967,7 @@
             ${recent ? `<span class="recent-pill">Recente</span>` : ""}
             ${activeNow ? `<span class="active-event-pill">Em cartaz</span>` : ""}
             ${freePill}
-            ${pfPill}
+            ${originPill}
             ${gravPill}
             ${precPill}
           </div>
@@ -1391,7 +1422,8 @@
         const meta = catalog[item.tipo] || catalog.outro || catalog.outro_evento;
         const recent = !isEvento && isEventRecent(item);
         const activeNow = isEvento && isEventActiveNow(item);
-        const locParts = [item.localNome, item.bairro, item.endereco].filter(Boolean);
+        const cityTag = state.cityMeta?.national && item.cidade ? `${item.cidade}${item.uf ? `/${item.uf}` : ""}` : "";
+        const locParts = [cityTag, item.localNome, item.bairro, item.endereco].filter(Boolean);
         const precPill =
           item.precisao === "rua"
             ? `<span class="prec-pill prec-pill--rua">Rua</span>`
@@ -1403,7 +1435,7 @@
             ? `<span class="grav-pill grav-pill--${item.gravidade}">${GRAVIDADE_LABELS[item.gravidade]}</span>`
             : "";
         const freePill = isEvento && item.gratuito === true ? `<span class="free-pill">Gratuito</span>` : "";
-        const pfPill = item.esfera === "federal" ? `<span class="pf-pill">PF</span>` : "";
+        const originPill = buildOriginBadgeHtml(item, true);
         const extraSources = item.fontesExtras > 0 ? ` <span class="multi-source-pill">+${item.fontesExtras}</span>` : "";
         const mapBtnCls = isTraffic
           ? "event-btn--map-traffic"
@@ -1419,7 +1451,7 @@
                 ${recent ? `<span class="recent-pill">Recente</span>` : ""}
                 ${activeNow ? `<span class="active-event-pill">Em cartaz</span>` : ""}
                 ${freePill}
-                ${pfPill}
+                ${originPill}
               </div>
               ${item.timestampMs ? `<span class="event-card__date">${escapeHtml(formatDateRangeLabel(item))}</span>` : ""}
             </div>
@@ -1611,7 +1643,21 @@
       let eventsJson = null;
       let trafficJson = null;
 
-      if (state.usingApi) {
+      if (cityObj.national && state.usingApi) {
+        cityGeo = {
+          slug: cityObj.slug,
+          nome: cityObj.nome,
+          uf: cityObj.uf,
+          centro: cityObj.centro,
+          zoom: cityObj.zoom,
+          bairros: {},
+        };
+        crimesJson = await fetchJsonSafe(`${API_BASE}/api/pf`);
+        eventsJson = null;
+        trafficJson = null;
+        state.showCrimes = true;
+        state.filterPanelKind = "crimes";
+      } else if (state.usingApi) {
         [cityGeo, crimesJson, eventsJson, trafficJson] = await Promise.all([
           fetchJsonSafe(`${API_BASE}/api/city-geo?cidade=${qSlug}`),
           fetchJsonSafe(`${API_BASE}/api/feed?cidade=${qSlug}&escopo=crime`),
@@ -1621,7 +1667,7 @@
       }
 
       // Fallback automático para arquivos locais caso API não esteja configurada ou falhe
-      if (!crimesJson && !eventsJson && !trafficJson) {
+      if (!cityObj.national && !crimesJson && !eventsJson && !trafficJson) {
         state.usingApi = false;
         [cityGeo, crimesJson, eventsJson, trafficJson] = await Promise.all([
           fetchJsonSafe(`${localBase}/cidade.json`),
@@ -1768,19 +1814,33 @@
         if (!resp.ok) throw new Error("Não foi possível carregar data/cidades.json");
         registry = await resp.json();
       }
-      state.cities = (registry.cidades || []).filter((c) => c && c.ativa !== false);
-      if (!state.cities.length) throw new Error("Nenhuma cidade ativa encontrada");
+      const localCities = (registry.cidades || []).filter((c) => c && c.ativa !== false);
+      if (!localCities.length) throw new Error("Nenhuma cidade ativa encontrada");
+      state.cities = state.usingApi ? [NATIONAL_PF_CITY, ...localCities] : localCities;
 
-      el.citySelect.innerHTML = state.cities
-        .map((c) => `<option value="${escapeHtml(c.slug)}">${escapeHtml(c.rotulo || `${c.nome} — ${c.uf}`)}</option>`)
-        .join("");
+      if (state.usingApi) {
+        el.citySelect.innerHTML = `
+          <optgroup label="Nacional">
+            <option value="${NATIONAL_PF_CITY.slug}">${escapeHtml(NATIONAL_PF_CITY.rotulo)}</option>
+          </optgroup>
+          <optgroup label="Capitais &amp; Cidades (${localCities.length})">
+            ${localCities
+              .map((c) => `<option value="${escapeHtml(c.slug)}">${escapeHtml(c.rotulo || `${c.nome} — ${c.uf}`)}</option>`)
+              .join("")}
+          </optgroup>
+        `;
+      } else {
+        el.citySelect.innerHTML = localCities
+          .map((c) => `<option value="${escapeHtml(c.slug)}">${escapeHtml(c.rotulo || `${c.nome} — ${c.uf}`)}</option>`)
+          .join("");
+      }
 
       const requestedSlug = URL_PARAMS.get("cidade");
       const initialSlug = state.cities.some((c) => c.slug === requestedSlug)
         ? requestedSlug
-        : registry.cidade_padrao && state.cities.some((c) => c.slug === registry.cidade_padrao)
+        : registry.cidade_padrao && localCities.some((c) => c.slug === registry.cidade_padrao)
         ? registry.cidade_padrao
-        : state.cities[0].slug;
+        : localCities[0].slug;
 
       await loadCityData(initialSlug, { silent: true, fit: true });
 

@@ -974,6 +974,18 @@ body[data-tab="relatorios"] .sidebar {
   font-weight: 800;
   text-transform: uppercase;
 }
+.origin-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: var(--radius-pill);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+}
+.origin-pill--oficial { background: #e0e7ff; color: #3730a3; }
+.origin-pill--ssp { background: #e2e8f0; color: #334155; }
+.origin-pill--agenda { background: #d1fae5; color: #065f46; }
 .multi-source-pill {
   display: inline-flex;
   align-items: center;
