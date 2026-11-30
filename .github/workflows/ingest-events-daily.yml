@@ -1,0 +1,65 @@
+name: RadarBR — Coleta Diária (Eventos, Cultura & Esportes)
+
+on:
+  schedule:
+    - cron: "25 10,21 * * *"
+  workflow_dispatch:
+    inputs:
+      cidade:
+        description: "Slug opcional de uma cidade (vazio = todas as regiões)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: radarbr-ingest-events
+  cancel-in-progress: false
+
+jobs:
+  ingest-eventos:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        regiao:
+          - norte
+          - nordeste
+          - centro-oeste
+          - sudeste
+          - sul
+    steps:
+      - name: Checkout repositório
+        uses: actions/checkout@v4
+
+      - name: Configurar Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Executar coleta de Eventos & Cultura
+        if: ${{ inputs.cidade == '' || matrix.regiao == 'centro-oeste' }}
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GOOGLE_MAPS_API_KEY: ${{ secrets.GOOGLE_MAPS_API_KEY }}
+        run: |
+          if [ -n "${{ inputs.cidade }}" ]; then
+            python scripts/ingest_worker.py \
+              --cidade "${{ inputs.cidade }}" \
+              --escopo evento \
+              --max-per-source 12 \
+              --max-llm 60 \
+              --worker-name "gha-eventos-manual"
+          else
+            python scripts/ingest_worker.py \
+              --regiao "${{ matrix.regiao }}" \
+              --escopo evento \
+              --max-per-source 10 \
+              --max-llm 60 \
+              --worker-name "gha-eventos-${{ matrix.regiao }}"
+          fi

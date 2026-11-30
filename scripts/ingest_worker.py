@@ -1,0 +1,559 @@
+#!/usr/bin/env python3
+"""
+RadarBR — Worker de Coleta Automática (Crimes, PC/PM/PF, Trânsito & Eventos).
+
+Pipeline 100% gratuito (Python stdlib + Supabase privado + Groq/Gemini Free + OSM/Google):
+  1. Carrega cidades e fontes ativas de `public.sources` (filtrado por região/cidade/escopo).
+  2. Faz download de feeds RSS/Atom respeitando `etag` e `last_modified` (HTTP 304).
+  3. Deduplica contra ocorrências recentes do Supabase antes de acionar LLM.
+  4. Filtra ruído por palavras-chave + opcional `filter_city` em feeds estaduais.
+  5. Classifica e extrai bairro/endereço/categoria em lotes via Groq Free -> Gemini Free -> Heurística.
+  6. Geocodifica em 4 camadas (Cache -> Bairros -> OSM/Nominatim -> Google c/ trava mensal).
+  7. Grava `occurrences` + `occurrence_sources` + telemetria em `ingestion_runs`.
+
+Uso:
+  python scripts/ingest_worker.py --cidade campo-grande-ms --dry-run --no-llm --no-osm
+  python scripts/ingest_worker.py --regiao centro-oeste --escopo crime
+  python scripts/ingest_worker.py --escopo pf
+  python scripts/ingest_worker.py --regiao sul --escopo evento
+"""
+
+from __future__ import annotations
+
+import argparse
+import gzip
+import json
+import re
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+import xml.etree.ElementTree as ET
+from datetime import datetime, timedelta, timezone
+from typing import Any
+
+from radarbr_lib import (
+    DEFAULT_USER_AGENT,
+    LLMClassifier,
+    LayeredGeocoder,
+    SupabaseClient,
+    build_dedup_fingerprint,
+    build_occurrence_id,
+    clean_html,
+    get_env,
+    load_local_dev_vars,
+    normalize_text,
+    parse_pub_date,
+    passes_prefilter,
+)
+
+
+def _strip_ns(tag: str) -> str:
+    return tag.rsplit("}", 1)[-1].lower() if "}" in tag else tag.lower()
+
+
+def _child_text(elem: ET.Element, *names: str) -> str:
+    wanted = set(names)
+    for child in elem:
+        if _strip_ns(child.tag) in wanted:
+            if child.text and child.text.strip():
+                return child.text.strip()
+            href = child.attrib.get("href")
+            if href:
+                return href.strip()
+    return ""
+
+
+def fetch_feed(
+    url: str,
+    etag: str | None = None,
+    last_modified: str | None = None,
+    timeout: int = 20,
+) -> tuple[int, bytes, str | None, str | None]:
+    headers = {
+        "User-Agent": DEFAULT_USER_AGENT,
+        "Accept": "application/rss+xml, application/atom+xml, application/xml, text/xml;q=0.9, */*;q=0.8",
+    }
+    if etag:
+        headers["If-None-Match"] = etag
+    if last_modified:
+        headers["If-Modified-Since"] = last_modified
+
+    req = urllib.request.Request(url, headers=headers)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            raw = resp.read()
+            if resp.headers.get("Content-Encoding", "").lower() == "gzip" or raw[:2] == b"\x1f\x8b":
+                raw = gzip.decompress(raw)
+            return (
+                resp.status,
+                raw,
+                resp.headers.get("ETag"),
+                resp.headers.get("Last-Modified"),
+            )
+    except urllib.error.HTTPError as exc:
+        if exc.code == 304:
+            return 304, b"", etag, last_modified
+        raise
+
+
+def parse_rss_or_atom(xml_bytes: bytes, source_name: str, tz_name: str, limit: int = 15) -> list[dict[str, Any]]:
+    if not xml_bytes:
+        return []
+    try:
+        root = ET.fromstring(xml_bytes)
+    except ET.ParseError:
+        # Tenta recuperar XML com caracteres inválidos comuns em feeds brasileiros
+        cleaned = re.sub(rb"[\x00-\x08\x0b\x0c\x0e-\x1f]", b"", xml_bytes)
+        root = ET.fromstring(cleaned)
+
+    entries: list[ET.Element] = []
+    for elem in root.iter():
+        tag = _strip_ns(elem.tag)
+        if tag in ("item", "entry"):
+            entries.append(elem)
+            if len(entries) >= limit:
+                break
+
+    parsed: list[dict[str, Any]] = []
+    for elem in entries:
+        raw_title = clean_html(_child_text(elem, "title"))
+        link = _child_text(elem, "link", "guid")
+        if not raw_title or not link.startswith("http"):
+            continue
+
+        raw_desc = clean_html(_child_text(elem, "description", "summary", "content"))
+        raw_pub = _child_text(elem, "pubdate", "published", "updated", "date")
+        pub_source = clean_html(_child_text(elem, "source"))
+
+        # Google News inclui " - Nome do Portal" no fim do título
+        titulo = raw_title
+        if pub_source and titulo.endswith(f" - {pub_source}"):
+            titulo = titulo[: -(len(pub_source) + 3)].strip()
+        elif " - " in titulo and len(titulo.rsplit(" - ", 1)[1]) <= 40:
+            maybe_title, maybe_pub = titulo.rsplit(" - ", 1)
+            if not pub_source:
+                pub_source = maybe_pub.strip()
+            titulo = maybe_title.strip()
+
+        fonte = pub_source or source_name
+        # Evita resumo duplicado com o próprio título
+        if normalize_text(raw_desc).startswith(normalize_text(titulo)[:45]):
+            raw_desc = ""
+
+        data_hora_utc, data_local, hora_local = parse_pub_date(raw_pub, tz_name)
+        parsed.append({
+            "titulo": titulo[:280],
+            "resumo": raw_desc[:600],
+            "link": link[:600],
+            "fonte": fonte[:140],
+            "data_hora_utc": data_hora_utc,
+            "data_local": data_local,
+            "hora_local": hora_local,
+        })
+    return parsed
+
+
+def source_matches_scope(src: dict[str, Any], wanted_escopo: str) -> bool:
+    cfg = src.get("config_json") or {}
+    target = str(cfg.get("target_escopo") or "").lower()
+    src_escopo = str(src.get("escopo") or "").lower()
+
+    if wanted_escopo == "all":
+        return True
+    if wanted_escopo == "pf":
+        return src_escopo in ("pf", "prf") or src.get("city_slug") is None
+    if wanted_escopo == "evento":
+        return target == "evento" or src_escopo in ("cultura", "esporte", "prefeitura")
+    if wanted_escopo == "transito":
+        return target in ("transito", "mixed")
+    if wanted_escopo == "crime":
+        return target in ("crime", "mixed") or src_escopo in ("pc", "pm", "ssp")
+    return True
+
+
+def match_city_from_text(text: str, cities_by_slug: dict[str, dict[str, Any]]) -> dict[str, Any] | None:
+    norm = f" {normalize_text(text)} "
+    for city in cities_by_slug.values():
+        cname = normalize_text(city["nome"])
+        if len(cname) >= 4 and f" {cname} " in norm:
+            return city
+    return None
+
+
+def load_recent_dedup_sets(sb: SupabaseClient, city_slugs: list[str], days: int = 35) -> tuple[set[str], set[str]]:
+    since_iso = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    links: set[str] = set()
+    fps: set[str] = set()
+
+    if city_slugs:
+        for i in range(0, len(city_slugs), 10):
+            chunk = ",".join(city_slugs[i : i + 10])
+            rows = sb.get(
+                f"/rest/v1/occurrences?select=link_principal,dedup_fingerprint"
+                f"&city_slug=in.({urllib.parse.quote(chunk, safe=',')})"
+                f"&data_hora_utc=gte.{urllib.parse.quote(since_iso)}&limit=5000"
+            ) or []
+            for r in rows:
+                if r.get("link_principal"):
+                    links.add(r["link_principal"].strip())
+                if r.get("dedup_fingerprint"):
+                    fps.add(r["dedup_fingerprint"].strip())
+    else:
+        rows = sb.get(
+            f"/rest/v1/occurrences?select=link_principal,dedup_fingerprint"
+            f"&esfera=eq.federal&data_hora_utc=gte.{urllib.parse.quote(since_iso)}&limit=1000"
+        ) or []
+        for r in rows:
+            if r.get("link_principal"):
+                links.add(r["link_principal"].strip())
+            if r.get("dedup_fingerprint"):
+                fps.add(r["dedup_fingerprint"].strip())
+    return links, fps
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="RadarBR — Worker de coleta automática horária.")
+    parser.add_argument("--regiao", default="all", choices=["all", "norte", "nordeste", "centro-oeste", "sudeste", "sul"])
+    parser.add_argument("--cidade", default="", help="Slug específico de uma cidade (ex.: campo-grande-ms).")
+    parser.add_argument("--escopo", default="all", choices=["all", "crime", "transito", "evento", "pf"])
+    parser.add_argument("--max-per-source", type=int, default=12, help="Máximo de itens lidos por feed.")
+    parser.add_argument("--max-llm", type=int, default=120, help="Máximo de itens enviados ao LLM por execução.")
+    parser.add_argument("--batch-size", type=int, default=10, help="Tamanho do lote por chamada LLM.")
+    parser.add_argument("--worker-name", default="local-ingest", help="Nome do worker salvo em ingestion_runs.")
+    parser.add_argument("--no-llm", action="store_true", help="Usa apenas classificador heurístico local.")
+    parser.add_argument("--no-osm", action="store_true", help="Desliga consultas ao Nominatim/OSM.")
+    parser.add_argument("--ignore-etag", action="store_true", help="Ignora etag/last_modified salvos nas fontes.")
+    parser.add_argument("--dry-run", action="store_true", help="Executa coleta/classificação sem gravar no Supabase.")
+    args = parser.parse_args()
+
+    dev_vars = load_local_dev_vars()
+    sb_url = get_env("SUPABASE_URL", dev_vars)
+    sb_key = get_env("SUPABASE_SERVICE_ROLE_KEY", dev_vars)
+    groq_key = "" if args.no_llm else get_env("GROQ_API_KEY", dev_vars)
+    gemini_key = "" if args.no_llm else get_env("GEMINI_API_KEY", dev_vars)
+    google_key = get_env("GOOGLE_MAPS_API_KEY", dev_vars)
+    google_cap = int(get_env("GOOGLE_GEO_MONTHLY_LIMIT", dev_vars, "8500"))
+
+    if not sb_url or not sb_key:
+        print("Erro: defina SUPABASE_URL e SUPABASE_SERVICE_ROLE_KEY.", file=sys.stderr)
+        return 1
+
+    sb = SupabaseClient(sb_url, sb_key)
+
+    # 1. Carrega todas as cidades ativas (precisamos de todas para resolver PF nacional também)
+    all_cities = sb.get(
+        "/rest/v1/cities?select=slug,nome,uf,regiao,rotulo,lat,lng,timezone,bbox_json,ativa&ativa=eq.true&order=nome.asc&limit=200"
+    ) or []
+    cities_by_slug = {c["slug"]: c for c in all_cities}
+
+    if args.cidade:
+        target_slugs = [args.cidade.strip().lower()] if args.cidade.strip().lower() in cities_by_slug else []
+        if not target_slugs:
+            print(f"Erro: cidade '{args.cidade}' não encontrada ou inativa em public.cities.", file=sys.stderr)
+            return 1
+    elif args.escopo == "pf":
+        target_slugs = []
+    elif args.regiao != "all":
+        target_slugs = [c["slug"] for c in all_cities if c["regiao"] == args.regiao]
+    else:
+        target_slugs = list(cities_by_slug.keys())
+
+    # 2. Carrega fontes ativas
+    if args.escopo == "pf":
+        raw_sources = sb.get("/rest/v1/sources?select=*&ativa=eq.true&city_slug=is.null&limit=200") or []
+    elif target_slugs:
+        slug_csv = ",".join(target_slugs)
+        raw_sources = sb.get(
+            f"/rest/v1/sources?select=*&ativa=eq.true&city_slug=in.({urllib.parse.quote(slug_csv, safe=',')})&limit=1000"
+        ) or []
+    else:
+        raw_sources = []
+
+    sources = [
+        s for s in raw_sources
+        if source_matches_scope(s, args.escopo) and int(s.get("falhas_consecutivas") or 0) < 12
+    ]
+
+    if not sources:
+        print(f"Nenhuma fonte ativa encontrada para regiao={args.regiao}, cidade={args.cidade or '-'}, escopo={args.escopo}.")
+        return 0
+
+    # 3. Abre telemetria em ingestion_runs
+    run_id = None
+    run_escopo = "mixed" if args.escopo == "all" else args.escopo
+    if not args.dry_run:
+        created = sb.post(
+            "/rest/v1/ingestion_runs",
+            {
+                "worker_name": args.worker_name,
+                "regiao": args.cidade or args.regiao,
+                "escopo": run_escopo,
+                "status": "running",
+            },
+        )
+        if isinstance(created, list) and created:
+            run_id = created[0].get("run_id")
+
+    seen_links, seen_fps = load_recent_dedup_sets(sb, target_slugs)
+    classifier = LLMClassifier(groq_key=groq_key, gemini_key=gemini_key)
+    geocoder = LayeredGeocoder(
+        sb=sb,
+        google_api_key=google_key,
+        google_monthly_cap=google_cap,
+        enable_osm=not args.no_osm,
+        dry_run=args.dry_run,
+    )
+
+    stats = {
+        "itens_lidos": 0,
+        "itens_llm": 0,
+        "novos": 0,
+        "duplicados": 0,
+        "descartados": 0,
+        "erros": [],
+    }
+    new_occurrences: dict[str, dict[str, Any]] = {}
+    new_occ_sources: list[dict[str, Any]] = []
+
+    print(
+        f"Iniciando coleta | worker={args.worker_name} | escopo={args.escopo} | "
+        f"regiao={args.cidade or args.regiao} | fontes={len(sources)} | "
+        f"llm={'ativo' if classifier.enabled else 'heuristica'} | dry_run={args.dry_run}"
+    )
+
+    for src in sources:
+        src_id = src["id"]
+        src_url = src["url"]
+        src_name = src["nome"]
+        city_slug = src.get("city_slug")
+        city = cities_by_slug.get(city_slug) if city_slug else None
+        tz_name = city["timezone"] if city else "America/Sao_Paulo"
+        cfg = src.get("config_json") or {}
+        target_escopo = str(cfg.get("target_escopo") or ("crime" if args.escopo == "pf" else "crime"))
+        default_esfera = str(cfg.get("esfera") or ("federal" if city is None else "municipal"))
+        default_origem = str(cfg.get("origem") or "midia")
+        filter_city = str(cfg.get("filter_city") or "").strip()
+
+        try:
+            status_code, xml_bytes, new_etag, new_lm = fetch_feed(
+                src_url,
+                etag=None if args.ignore_etag else src.get("etag"),
+                last_modified=None if args.ignore_etag else src.get("last_modified"),
+            )
+            now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+            if not args.dry_run:
+                sb.patch(
+                    f"/rest/v1/sources?id=eq.{src_id}",
+                    {
+                        "etag": new_etag,
+                        "last_modified": new_lm,
+                        "ultimo_sucesso_em": now_iso,
+                        "ultimo_erro": None,
+                        "falhas_consecutivas": 0,
+                        "updated_at": now_iso,
+                    },
+                )
+            if status_code == 304:
+                continue
+
+            items = parse_rss_or_atom(xml_bytes, src_name, tz_name, limit=args.max_per_source)
+            stats["itens_lidos"] += len(items)
+        except Exception as exc:
+            err_msg = f"{src_name}: {str(exc)[:180]}"
+            stats["erros"].append(err_msg)
+            if not args.dry_run:
+                fails = int(src.get("falhas_consecutivas") or 0) + 1
+                try:
+                    sb.patch(
+                        f"/rest/v1/sources?id=eq.{src_id}",
+                        {
+                            "ultimo_erro": str(exc)[:300],
+                            "falhas_consecutivas": fails,
+                            "updated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                        },
+                    )
+                except Exception:
+                    pass
+            continue
+
+        # Pré-filtro + deduplicação por link
+        candidates: list[dict[str, Any]] = []
+        for it in items:
+            if it["link"] in seen_links:
+                stats["duplicados"] += 1
+                continue
+            if filter_city:
+                txt_norm = normalize_text(f"{it['titulo']} {it['resumo']}")
+                if normalize_text(filter_city) not in txt_norm:
+                    stats["descartados"] += 1
+                    continue
+            if not passes_prefilter(it["titulo"], it.get("resumo", ""), target_escopo):
+                stats["descartados"] += 1
+                continue
+            candidates.append(it)
+
+        if not candidates:
+            continue
+
+        city_label = f"{city['nome']} - {city['uf']}" if city else "Brasil (Nacional PF/PRF)"
+
+        # Classificação em lotes
+        for i in range(0, len(candidates), args.batch_size):
+            batch = candidates[i : i + args.batch_size]
+            allow_llm = classifier.enabled and (stats["itens_llm"] < args.max_llm)
+            if allow_llm:
+                classified, used_llm = classifier.classify_batch(batch, city_label, target_escopo, default_esfera)
+                if used_llm:
+                    stats["itens_llm"] += len(batch)
+            else:
+                from radarbr_lib import heuristic_classify_item
+                classified = [heuristic_classify_item(it, target_escopo, default_esfera) for it in batch]
+
+            for raw_it, cls in zip(batch, classified):
+                if not cls.get("relevant", True):
+                    stats["descartados"] += 1
+                    continue
+
+                # Para fontes nacionais (PF/PRF), tenta vincular a uma das 28 cidades se citada
+                resolved_city = city
+                if resolved_city is None:
+                    hint_text = f"{cls.get('cidade_mencionada', '')} {cls['titulo']} {cls.get('resumo', '')}"
+                    resolved_city = match_city_from_text(hint_text, cities_by_slug)
+
+                resolved_slug = resolved_city["slug"] if resolved_city else None
+                occ_escopo = cls["escopo"]
+
+                # Se a execução pediu escopo específico (crime/transito/evento), respeita
+                if args.escopo in ("crime", "transito", "evento") and occ_escopo != args.escopo:
+                    stats["descartados"] += 1
+                    continue
+
+                fp = build_dedup_fingerprint(
+                    resolved_slug,
+                    occ_escopo,
+                    cls["data_local"],
+                    cls["tipo"],
+                    cls.get("bairro", ""),
+                    cls["titulo"],
+                )
+                if fp in seen_fps:
+                    stats["duplicados"] += 1
+                    continue
+
+                occ_id = build_occurrence_id(
+                    resolved_slug, occ_escopo, raw_it["link"], cls["titulo"], cls["data_local"]
+                )
+                geo = geocoder.geocode(
+                    city=resolved_city,
+                    bairro=cls.get("bairro", ""),
+                    endereco=cls.get("endereco", ""),
+                    local_nome=cls.get("local_nome", ""),
+                    titulo=cls["titulo"],
+                    resumo=cls.get("resumo", ""),
+                    seed_id=occ_id,
+                )
+
+                row = {
+                    "id": occ_id,
+                    "city_slug": resolved_slug,
+                    "escopo": occ_escopo,
+                    "esfera": cls["esfera"],
+                    "tipo": cls["tipo"],
+                    "titulo": cls["titulo"][:280],
+                    "resumo": (cls.get("resumo") or raw_it.get("resumo") or "")[:1000] or None,
+                    "data_hora_utc": raw_it["data_hora_utc"],
+                    "data_local": cls["data_local"],
+                    "hora_local": cls["hora_local"],
+                    "data_fim_local": cls.get("data_fim_local"),
+                    "hora_fim_local": None,
+                    "cidade_nome": resolved_city["nome"] if resolved_city else (cls.get("cidade_mencionada") or "Brasil"),
+                    "uf": resolved_city["uf"] if resolved_city else None,
+                    "local_nome": (cls.get("local_nome") or "")[:180] or None,
+                    "bairro": (geo.get("bairro") or cls.get("bairro") or "")[:140],
+                    "endereco": (cls.get("endereco") or "")[:260],
+                    "lat": geo["lat"],
+                    "lng": geo["lng"],
+                    "precisao": geo["precisao"],
+                    "geo_fonte": geo["geo_fonte"],
+                    "origem": default_origem,
+                    "gratuito": cls.get("gratuito"),
+                    "gravidade": cls.get("gravidade"),
+                    "fonte_principal": raw_it["fonte"][:140],
+                    "link_principal": raw_it["link"][:600],
+                    "dedup_fingerprint": fp,
+                }
+
+                new_occurrences[occ_id] = row
+                new_occ_sources.append({
+                    "occurrence_id": occ_id,
+                    "fonte": raw_it["fonte"][:140],
+                    "link": raw_it["link"][:600],
+                    "origem": default_origem,
+                    "publicado_em": raw_it["data_hora_utc"],
+                })
+                seen_links.add(raw_it["link"])
+                seen_fps.add(fp)
+
+    occ_rows = list(new_occurrences.values())
+    stats["novos"] = len(occ_rows)
+
+    if args.dry_run:
+        print(
+            f"[DRY-RUN] lidos={stats['itens_lidos']} | llm={stats['itens_llm']} | "
+            f"novos={stats['novos']} | duplicados={stats['duplicados']} | "
+            f"descartados={stats['descartados']} | erros={len(stats['erros'])}"
+        )
+        for sample in occ_rows[:8]:
+            print(
+                f"  + [{sample['escopo']}/{sample['tipo']}] ({sample['city_slug'] or 'BR'} | "
+                f"{sample['precisao']}/{sample['geo_fonte']}) {sample['titulo'][:90]}"
+            )
+        if stats["erros"]:
+            print("  Avisos de fontes:", "; ".join(stats["erros"][:5]))
+        return 0
+
+    # 4. Grava lotes no Supabase
+    final_status = "ok"
+    try:
+        if occ_rows:
+            sb.upsert("occurrences", "id", occ_rows)
+            sb.upsert("occurrence_sources", "occurrence_id,link", new_occ_sources, ignore_duplicates=True)
+        if stats["erros"]:
+            final_status = "partial"
+    except Exception as exc:
+        final_status = "error"
+        stats["erros"].append(f"Upsert Supabase: {str(exc)[:220]}")
+        raise
+    finally:
+        if run_id:
+            try:
+                sb.patch(
+                    f"/rest/v1/ingestion_runs?run_id=eq.{run_id}",
+                    {
+                        "status": final_status,
+                        "finished_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                        "itens_lidos": stats["itens_lidos"],
+                        "itens_llm": stats["itens_llm"],
+                        "novos": stats["novos"],
+                        "duplicados": stats["duplicados"],
+                        "tokens_groq": classifier.tokens_groq,
+                        "tokens_gemini": classifier.tokens_gemini,
+                        "google_geo_calls": geocoder.google_calls_used,
+                        "erros_json": stats["erros"][:30],
+                    },
+                )
+            except Exception:
+                pass
+
+    print(
+        f"Concluído [{final_status}] | lidos={stats['itens_lidos']} | llm={stats['itens_llm']} | "
+        f"novos={stats['novos']} | duplicados={stats['duplicados']} | descartados={stats['descartados']} | "
+        f"tokens_groq={classifier.tokens_groq} | tokens_gemini={classifier.tokens_gemini} | "
+        f"google_geo={geocoder.google_calls_used} | erros={len(stats['erros'])}"
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,0 +1,1006 @@
+#!/usr/bin/env python3
+"""
+RadarBR — Biblioteca compartilhada de ingestão (stdlib pura, zero dependências externas).
+
+Contém:
+  - Cliente REST para Supabase (compatível com sb_secret_ e service_role JWT)
+  - Normalização de texto, datas, deduplicação e catálogos oficiais do frontend
+  - Filtro pré-LLM + Classificação em lote (Groq Free -> Gemini Free -> Heurística)
+  - Geocodificação em 4 camadas (Cache Supabase -> Bairros -> OSM/Nominatim -> Google c/ trava mensal)
+"""
+
+from __future__ import annotations
+
+import email.utils
+import hashlib
+import html
+import json
+import math
+import os
+import re
+import time
+import unicodedata
+import urllib.error
+import urllib.parse
+import urllib.request
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any
+
+ROOT_DIR = Path(__file__).resolve().parent.parent
+
+# Catálogos idênticos aos definidos em assets/js/app.js
+CRIME_TYPES = {
+    "homicidio",
+    "roubo",
+    "furto",
+    "invasao",
+    "veiculo",
+    "trafico",
+    "agressao",
+    "violencia_domestica",
+    "violencia_sexual",
+    "arma",
+    "incendio",
+    "vandalismo",
+    "estelionato",
+    "operacao_policial",
+    "outro",
+}
+
+TRAFFIC_TYPES = {
+    "fatal",
+    "atropelamento",
+    "moto",
+    "colisao",
+    "capotamento",
+    "ciclista",
+    "onibus_caminhao",
+    "embriaguez",
+    "rodovia",
+    "outro",
+}
+
+EVENT_TYPES = {
+    "show_musica",
+    "teatro_standup",
+    "esporte_corrida",
+    "festival_feira",
+    "exposicao_arte",
+    "familia_infantil",
+    "comunidade_acao",
+    "outro_evento",
+}
+
+VALID_GRAVIDADES = {"fatal", "grave", "leve", "sem_vitimas"}
+
+TZ_OFFSETS: dict[str, str] = {
+    "America/Sao_Paulo": "-03:00",
+    "America/Fortaleza": "-03:00",
+    "America/Recife": "-03:00",
+    "America/Bahia": "-03:00",
+    "America/Maceio": "-03:00",
+    "America/Belem": "-03:00",
+    "America/Araguaina": "-03:00",
+    "America/Campo_Grande": "-04:00",
+    "America/Cuiaba": "-04:00",
+    "America/Manaus": "-04:00",
+    "America/Porto_Velho": "-04:00",
+    "America/Boa_Vista": "-04:00",
+    "America/Rio_Branco": "-05:00",
+}
+
+DEFAULT_USER_AGENT = "RadarBR-IngestBot/1.0 (+https://github.com/saiefert/radarbr)"
+
+
+# ---------------------------------------------------------------------------
+# Utilitários de ambiente e texto
+# ---------------------------------------------------------------------------
+
+def load_local_dev_vars() -> dict[str, str]:
+    """Lê variáveis locais de worker/.dev.vars, .dev.vars ou .env como fallback local."""
+    values: dict[str, str] = {}
+    for candidate in (ROOT_DIR / "worker" / ".dev.vars", ROOT_DIR / ".dev.vars", ROOT_DIR / ".env"):
+        if not candidate.exists():
+            continue
+        for raw_line in candidate.read_text(encoding="utf-8").splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            k, v = line.split("=", 1)
+            k = k.strip()
+            v = v.strip().strip('"').strip("'")
+            if k and k not in values:
+                values[k] = v
+    return values
+
+
+def get_env(name: str, dev_vars: dict[str, str] | None = None, default: str = "") -> str:
+    val = os.environ.get(name, "").strip()
+    if val:
+        return val
+    if dev_vars and dev_vars.get(name):
+        return dev_vars[name].strip()
+    return default
+
+
+def normalize_text(value: str) -> str:
+    text = unicodedata.normalize("NFD", str(value or "").strip().lower())
+    text = "".join(ch for ch in text if unicodedata.category(ch) != "Mn")
+    text = re.sub(r"[^a-z0-9\s-]", " ", text)
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def clean_html(raw: str) -> str:
+    if not raw:
+        return ""
+    text = html.unescape(str(raw))
+    text = re.sub(r"<[^>]+>", " ", text)
+    text = re.sub(r"\s+", " ", text).strip()
+    return text
+
+
+def tz_from_name(tz_name: str) -> tuple[timezone, str]:
+    offset_str = TZ_OFFSETS.get(tz_name, "-03:00")
+    sign = -1 if offset_str.startswith("-") else 1
+    hh, mm = offset_str[1:].split(":")
+    delta = timedelta(hours=int(hh), minutes=int(mm)) * sign
+    return timezone(delta), offset_str
+
+
+def parse_pub_date(raw_date: str, tz_name: str = "America/Sao_Paulo") -> tuple[str, str, str]:
+    """Retorna (data_hora_utc_iso, data_local_YYYY_MM_DD, hora_local_HH_MM)."""
+    local_tz, _ = tz_from_name(tz_name)
+    dt: datetime | None = None
+
+    if raw_date:
+        s = raw_date.strip()
+        try:
+            dt = email.utils.parsedate_to_datetime(s)
+        except Exception:
+            dt = None
+        if dt is None:
+            try:
+                dt = datetime.fromisoformat(s.replace("Z", "+00:00"))
+            except Exception:
+                dt = None
+
+    if dt is None:
+        dt = datetime.now(timezone.utc)
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+
+    dt_utc = dt.astimezone(timezone.utc)
+    dt_local = dt.astimezone(local_tz)
+    return (
+        dt_utc.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        dt_local.strftime("%Y-%m-%d"),
+        dt_local.strftime("%H:%M"),
+    )
+
+
+def build_dedup_fingerprint(
+    city_slug: str | None,
+    escopo: str,
+    data_local: str,
+    tipo: str,
+    bairro: str,
+    titulo: str,
+) -> str:
+    base = "|".join([
+        city_slug or "nacional",
+        escopo,
+        data_local,
+        normalize_text(tipo),
+        normalize_text(bairro),
+        normalize_text(titulo)[:80],
+    ])
+    return hashlib.sha256(base.encode("utf-8")).hexdigest()[:32]
+
+
+def build_occurrence_id(city_slug: str | None, escopo: str, link: str, titulo: str, data_local: str) -> str:
+    slug_part = (city_slug or "brasil-pf").replace("-", "")[:10]
+    seed = f"{city_slug or 'nacional'}|{escopo}|{link.strip() or normalize_text(titulo)}|{data_local}"
+    digest = hashlib.sha1(seed.encode("utf-8")).hexdigest()[:12]
+    return f"auto-{escopo[:3]}-{slug_part}-{digest}"
+
+
+def haversine_km(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
+    r = 6371.0
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    dp = math.radians(lat2 - lat1)
+    dl = math.radians(lng2 - lng1)
+    a = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
+    return 2 * r * math.asin(math.sqrt(min(1.0, a)))
+
+
+def deterministic_jitter(seed: str, radius_deg: float = 0.012) -> tuple[float, float]:
+    h = hashlib.sha256(seed.encode("utf-8")).digest()
+    angle = (int.from_bytes(h[:4], "big") / 0xFFFFFFFF) * 2 * math.pi
+    dist = (0.25 + 0.75 * (int.from_bytes(h[4:8], "big") / 0xFFFFFFFF)) * radius_deg
+    return round(math.sin(angle) * dist, 6), round(math.cos(angle) * dist, 6)
+
+
+# ---------------------------------------------------------------------------
+# Cliente Supabase (suporta sb_secret_ e JWT service_role)
+# ---------------------------------------------------------------------------
+
+class SupabaseClient:
+    def __init__(self, base_url: str, service_key: str) -> None:
+        self.base_url = base_url.rstrip("/")
+        self.service_key = service_key.strip()
+        if not self.base_url or not self.service_key:
+            raise ValueError("SUPABASE_URL e SUPABASE_SERVICE_ROLE_KEY são obrigatórios.")
+
+    def _headers(self, prefer: str | None = None) -> dict[str, str]:
+        headers = {
+            "apikey": self.service_key,
+            "Content-Type": "application/json",
+            "User-Agent": DEFAULT_USER_AGENT,
+        }
+        if not self.service_key.startswith("sb_secret_") and self.service_key.count(".") == 2:
+            headers["Authorization"] = f"Bearer {self.service_key}"
+        if prefer:
+            headers["Prefer"] = prefer
+        return headers
+
+    def request(
+        self,
+        path: str,
+        method: str = "GET",
+        body: Any = None,
+        prefer: str | None = None,
+        timeout: int = 30,
+    ) -> Any:
+        url = f"{self.base_url}{path}"
+        data = json.dumps(body, ensure_ascii=False).encode("utf-8") if body is not None else None
+        req = urllib.request.Request(url, data=data, method=method, headers=self._headers(prefer))
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                raw = resp.read().decode("utf-8", errors="replace").strip()
+                return json.loads(raw) if raw else None
+        except urllib.error.HTTPError as exc:
+            detail = exc.read().decode("utf-8", errors="replace")
+            raise RuntimeError(f"Supabase HTTP {exc.code} em {method} {path}: {detail[:350]}") from exc
+
+    def get(self, path: str) -> Any:
+        return self.request(path, method="GET")
+
+    def post(self, path: str, body: Any, prefer: str | None = "return=representation") -> Any:
+        return self.request(path, method="POST", body=body, prefer=prefer)
+
+    def patch(self, path: str, body: Any) -> Any:
+        return self.request(path, method="PATCH", body=body, prefer="return=minimal")
+
+    def rpc(self, fn_name: str, payload: dict[str, Any] | None = None) -> Any:
+        return self.request(f"/rest/v1/rpc/{fn_name}", method="POST", body=payload or {})
+
+    def upsert(
+        self,
+        table: str,
+        on_conflict: str,
+        rows: list[dict[str, Any]],
+        batch_size: int = 150,
+        ignore_duplicates: bool = False,
+    ) -> int:
+        if not rows:
+            return 0
+        resolution = "ignore-duplicates" if ignore_duplicates else "merge-duplicates"
+        path = f"/rest/v1/{table}?on_conflict={on_conflict}"
+        total = 0
+        for i in range(0, len(rows), batch_size):
+            chunk = rows[i : i + batch_size]
+            self.request(path, method="POST", body=chunk, prefer=f"resolution={resolution},return=minimal")
+            total += len(chunk)
+        return total
+
+
+# ---------------------------------------------------------------------------
+# Filtro pré-LLM e classificador heurístico de fallback
+# ---------------------------------------------------------------------------
+
+CRIME_KEYWORDS = (
+    "homicidio", "assassin", "morto a tiros", "baleado", "esfaquead", "latrocinio", "feminicidio",
+    "roubo", "assalto", "assaltante", "arrastao", "furto", "furtado", "arrombamento", "invasao",
+    "trafico", "drogas", "cocaina", "maconha", "crack", "entorpecente", "apreensao",
+    "preso", "prisao", "flagrante", "mandado", "operacao policial", "operacao da pf", "policia federal",
+    "policia civil", "policia militar", "bope", "rotam", "deic", "denarc", "dhpp", "garr",
+    "tiroteio", "disparo", "arma de fogo", "pistola", "revolver", "fuzil", "estupro", "abuso sexual",
+    "maria da penha", "violencia domestica", "agressao", "esfaquea", "estelionato", "golpe",
+    "sequestro", "extorsao", "receptacao", "veiculo roubado", "carro roubado", "moto roubada",
+    "incendio criminoso", "vandalismo", "depredacao", "execucao", "corpo encontrado", "chacina",
+)
+
+TRAFFIC_KEYWORDS = (
+    "acidente", "colisao", "batida", "atropelamento", "atropelad", "capotamento", "capota",
+    "tombamento", "tomba", "motociclista", "acidente de moto", "ciclista", "engavetamento",
+    "bateram", "bateu", "carro cai", "saida de pista", "embriaguez ao volante", "bafometro",
+    "racha", "fuga do local", "transito", "rodovia", "br-", "anel viario", "cruzamento",
+)
+
+EVENT_KEYWORDS = (
+    "show", "festival", "feira", "corrida de rua", "maratona", "meia maratona", "caminhada",
+    "teatro", "espetaculo", "stand-up", "standup", "comedia", "exposicao", "mostra", "museu",
+    "sesc", "cinema ao ar livre", "programacao cultural", "agenda cultural", "entrada gratuita",
+    "gratuito", "parque", "atracao", "atraçoes", "orquestra", "concerto", "musica ao vivo",
+    "carnaval", "arrai", "sao joao", "natal", "encantada", "gastronom", "mutirao", "adocao de pets",
+    "pedal", "ciclismo", "campeonato", "torneio", "virada cultural", "bienal", "sarau",
+)
+
+NOISE_KEYWORDS = (
+    "horoscopo", "bbb ", "novela", "resumo dos capitulos", "cotacao do dolar", "ibovespa",
+    "mega-sena", "lotofacil", "quina ", "previsao do tempo", "receita de ", "palpite ",
+    "escalacao", "onde assistir", "ao vivo com imagens", "tabela do brasileirao",
+)
+
+
+def passes_prefilter(titulo: str, resumo: str, target_escopo: str) -> bool:
+    txt = normalize_text(f"{titulo} {resumo}")
+    if len(txt) < 12:
+        return False
+    if any(nk in txt for nk in NOISE_KEYWORDS):
+        return False
+    if target_escopo == "crime":
+        return any(k in txt for k in CRIME_KEYWORDS)
+    if target_escopo == "transito":
+        return any(k in txt for k in TRAFFIC_KEYWORDS)
+    if target_escopo == "evento":
+        return any(k in txt for k in EVENT_KEYWORDS)
+    return any(k in txt for k in CRIME_KEYWORDS + TRAFFIC_KEYWORDS + EVENT_KEYWORDS)
+
+
+def heuristic_classify_item(item: dict[str, Any], target_escopo: str, default_esfera: str) -> dict[str, Any]:
+    """Classificador local rápido usado quando Groq/Gemini não estão configurados ou excedem cota."""
+    titulo = item["titulo"]
+    resumo = item.get("resumo", "")
+    txt = normalize_text(f"{titulo} {resumo}")
+
+    escopo = target_escopo if target_escopo in ("crime", "transito", "evento") else "crime"
+    if target_escopo == "mixed":
+        if any(k in txt for k in ("atropel", "capot", "colisao", "acidente de moto", "engavetamento")):
+            escopo = "transito"
+        elif any(k in txt for k in ("show ", "festival", "corrida de rua", "stand-up", "teatro", "exposicao")):
+            escopo = "evento"
+        else:
+            escopo = "crime"
+
+    tipo = "outro"
+    gravidade = None
+    gratuito = None
+
+    if escopo == "crime":
+        if any(k in txt for k in ("homicidio", "latrocinio", "feminicidio", "assassin", "morto a tiros", "executad", "chacina", "esfaqueado e morre")):
+            tipo = "homicidio"
+        elif any(k in txt for k in ("violencia domestica", "maria da penha", "medida protetiva", "agride a esposa", "agride a companheira")):
+            tipo = "violencia_domestica"
+        elif any(k in txt for k in ("estupro", "abuso sexual", "importunacao sexual", "assedio sexual", "pedofilia")):
+            tipo = "violencia_sexual"
+        elif any(k in txt for k in ("trafico", "entorpecent", "cocaina", "maconha", "crack", "boca de fumo", "apreensao de drogas")):
+            tipo = "trafico"
+        elif any(k in txt for k in ("carro roubado", "moto roubada", "veiculo roubado", "veiculo furtado", "furto de veiculo", "roubo de carro", "roubo de moto")):
+            tipo = "veiculo"
+        elif any(k in txt for k in ("arrombamento", "invade casa", "invasao domiciliar", "invadem residencia")):
+            tipo = "invasao"
+        elif any(k in txt for k in ("assalto", "roubo", "arrastao", "mao armada", "assaltante")):
+            tipo = "roubo"
+        elif any(k in txt for k in ("furto", "furtad", "furta ")):
+            tipo = "furto"
+        elif any(k in txt for k in ("tiroteio", "disparo", "porte ilegal", "arma de fogo", "fuzil", "pistola")):
+            tipo = "arma"
+        elif any(k in txt for k in ("incendio criminoso", "ateia fogo", "coloca fogo")):
+            tipo = "incendio"
+        elif any(k in txt for k in ("vandalismo", "depredacao", "pichacao")):
+            tipo = "vandalismo"
+        elif any(k in txt for k in ("estelionato", "golpe", "fraude", "extorsao")):
+            tipo = "estelionato"
+        elif any(k in txt for k in ("agressao", "lesao corporal", "briga", "esfaquea", "espanca")):
+            tipo = "agressao"
+        elif any(k in txt for k in ("operacao", "mandado", "prisao", "preso", "flagrante", "receptacao", "policia federal")):
+            tipo = "operacao_policial"
+        else:
+            tipo = "outro"
+
+    elif escopo == "transito":
+        if any(k in txt for k in ("morre", "morte", "obito", "vitima fatal", "fatal")):
+            tipo = "fatal"
+            gravidade = "fatal"
+        elif any(k in txt for k in ("atropel",)):
+            tipo = "atropelamento"
+            gravidade = "grave"
+        elif any(k in txt for k in ("embriaguez", "bafometro", "bebado", "racha", "foge sem prestar")):
+            tipo = "embriaguez"
+            gravidade = "grave"
+        elif any(k in txt for k in ("ciclista", "bicicleta", "ciclovia")):
+            tipo = "ciclista"
+            gravidade = "grave"
+        elif any(k in txt for k in ("moto", "motociclista", "motoboy")):
+            tipo = "moto"
+            gravidade = "grave"
+        elif any(k in txt for k in ("capot", "tombamento", "tomba", "saida de pista")):
+            tipo = "capotamento"
+            gravidade = "grave"
+        elif any(k in txt for k in ("onibus", "caminhao", "carreta", "bitrem")):
+            tipo = "onibus_caminhao"
+            gravidade = "grave"
+        elif any(k in txt for k in ("br-", "rodovia", "trevo", "anel viario")):
+            tipo = "rodovia"
+            gravidade = "leve"
+        elif any(k in txt for k in ("colisao", "batida", "bateu", "engavetamento", "cruzamento")):
+            tipo = "colisao"
+            gravidade = "leve"
+        else:
+            tipo = "outro"
+            gravidade = "leve"
+
+    elif escopo == "evento":
+        if any(k in txt for k in ("corrida", "maratona", "pedal", "ciclismo", "torneio", "campeonato", "esporte")):
+            tipo = "esporte_corrida"
+        elif any(k in txt for k in ("teatro", "stand-up", "standup", "comedia", "espetaculo", "circo")):
+            tipo = "teatro_standup"
+        elif any(k in txt for k in ("show", "musica", "concerto", "orquestra", "samba", "rock", "sertanejo")):
+            tipo = "show_musica"
+        elif any(k in txt for k in ("exposicao", "mostra", "museu", "galeria", "cinema")):
+            tipo = "exposicao_arte"
+        elif any(k in txt for k in ("infantil", "crianca", "familia", "parque")):
+            tipo = "familia_infantil"
+        elif any(k in txt for k in ("mutirao", "adocao", "vacinacao", "prefeitura", "comunitaria", "servico")):
+            tipo = "comunidade_acao"
+        elif any(k in txt for k in ("festival", "feira", "gastronom", "encantada", "natal", "arrai", "festa")):
+            tipo = "festival_feira"
+        else:
+            tipo = "outro_evento"
+
+        if any(k in txt for k in ("gratuit", "entrada franca", "de graca", "0800")):
+            gratuito = True
+        elif any(k in txt for k in ("ingresso", "r$", "bilheteria")):
+            gratuito = False
+
+    esfera = default_esfera
+    if re.search(r"\b(policia federal|operacao da pf|pf cumpre|pf prende|policia rodoviaria federal|prf)\b", txt):
+        esfera = "federal"
+    elif re.search(r"\b(policia civil|policia militar|bope|deic|denarc|dhpp|ssp)\b", txt) and esfera == "municipal":
+        esfera = "estadual"
+
+    # Extração heurística simples de rua/avenida
+    endereco = ""
+    street_m = re.search(
+        r"\b((?:Av\.|Avenida|Rua|R\.|Rodovia|BR-\d+|Alameda|Travessa|Estrada|Praça|Parque)\s+[A-ZÁÉÍÓÚÂÊÔÃÕÇ][A-Za-zÁÉÍÓÚÂÊÔÃÕÇáéíóúâêôãõç0-9\s-]{2,45})",
+        f"{titulo}. {resumo}",
+    )
+    if street_m:
+        endereco = street_m.group(1).strip(" ,.;:-")
+
+    return {
+        "relevant": True,
+        "escopo": escopo,
+        "tipo": tipo,
+        "titulo": titulo[:240],
+        "resumo": resumo[:480],
+        "bairro": "",
+        "endereco": endereco[:180],
+        "local_nome": "",
+        "data_local": item["data_local"],
+        "hora_local": item["hora_local"],
+        "data_fim_local": None,
+        "gratuito": gratuito,
+        "gravidade": gravidade,
+        "esfera": esfera,
+        "cidade_mencionada": "",
+    }
+
+
+# ---------------------------------------------------------------------------
+# Classificação em lote via Groq Free -> Fallback Gemini Free
+# ---------------------------------------------------------------------------
+
+LLM_SYSTEM_PROMPT = """Você é o classificador estruturado do RadarBR (mapa brasileiro de Crimes, Trânsito e Eventos Culturais/Esportivos).
+Receberá um JSON com uma lista de manchetes/resumos recentes de uma cidade (ou nacional PF/PRF).
+Responda APENAS com um objeto JSON válido no formato {"items": [ ... ]} contendo EXATAMENTE um objeto para cada item recebido (preservando "idx").
+
+Regras estritas por item:
+- "relevant": boolean. Marque false se NÃO for ocorrência real de crime/operação policial, acidente de trânsito ou evento cultural/esportivo/atração (ex.: política geral, fofoca, futebol sem crime/evento local, previsão do tempo, estatística antiga sem caso concreto), OU se o fato ocorreu claramente em OUTRA cidade diferente da informada em "cidade" (exceto quando "cidade" for "Brasil (Nacional PF/PRF)").
+- "escopo": "crime" | "transito" | "evento".
+- "tipo":
+  - Se crime: um de [homicidio, roubo, furto, invasao, veiculo, trafico, agressao, violencia_domestica, violencia_sexual, arma, incendio, vandalismo, estelionato, operacao_policial, outro]
+  - Se transito: um de [fatal, atropelamento, moto, colisao, capotamento, ciclista, onibus_caminhao, embriaguez, rodovia, outro]
+  - Se evento: um de [show_musica, teatro_standup, esporte_corrida, festival_feira, exposicao_arte, familia_infantil, comunidade_acao, outro_evento]
+- "esfera": "federal" (PF/PRF/operação federal), "estadual" (PC/PM/SSP) ou "municipal".
+- "titulo": título curto, objetivo e limpo em PT-BR (máx. 140 chars), sem nome do jornal no final.
+- "resumo": resumo factual de 1 frase (máx. 240 chars).
+- "bairro": nome exato do bairro se citado na notícia (senão "").
+- "endereco": rua/avenida/rodovia/cruzamento se citado (senão "").
+- "local_nome": parque/teatro/praça/estádio/sesc se citado (senão "").
+- "cidade_mencionada": nome da cidade principal se o lote for nacional (PF/PRF), senão "".
+- "data_fim_local": "YYYY-MM-DD" apenas para eventos com período de vários dias, senão null.
+- "gratuito": true/false apenas para eventos quando explícito, senão null.
+- "gravidade": "fatal" | "grave" | "leve" | "sem_vitimas" apenas para transito, senão null.
+Nunca invente bairro ou endereço que não esteja no texto."""
+
+
+def _extract_json_block(text: str) -> dict[str, Any] | None:
+    if not text:
+        return None
+    s = text.strip()
+    if s.startswith("```"):
+        s = re.sub(r"^```(?:json)?\s*", "", s)
+        s = re.sub(r"\s*```$", "", s)
+    try:
+        return json.loads(s)
+    except Exception:
+        m = re.search(r"\{.*\}", s, flags=re.S)
+        if m:
+            try:
+                return json.loads(m.group(0))
+            except Exception:
+                return None
+    return None
+
+
+class LLMClassifier:
+    def __init__(self, groq_key: str = "", gemini_key: str = "") -> None:
+        self.groq_key = groq_key.strip()
+        self.gemini_key = gemini_key.strip()
+        self.tokens_groq = 0
+        self.tokens_gemini = 0
+        self.groq_exhausted = False
+        self.gemini_exhausted = False
+
+    @property
+    def enabled(self) -> bool:
+        return bool((self.groq_key and not self.groq_exhausted) or (self.gemini_key and not self.gemini_exhausted))
+
+    def _call_groq(self, user_payload: str) -> dict[str, Any] | None:
+        if not self.groq_key or self.groq_exhausted:
+            return None
+        for model in ("llama-3.1-8b-instant", "llama-3.3-70b-versatile"):
+            body = {
+                "model": model,
+                "temperature": 0.1,
+                "response_format": {"type": "json_object"},
+                "messages": [
+                    {"role": "system", "content": LLM_SYSTEM_PROMPT},
+                    {"role": "user", "content": user_payload},
+                ],
+            }
+            req = urllib.request.Request(
+                "https://api.groq.com/openai/v1/chat/completions",
+                data=json.dumps(body).encode("utf-8"),
+                method="POST",
+                headers={
+                    "Authorization": f"Bearer {self.groq_key}",
+                    "Content-Type": "application/json",
+                    "User-Agent": DEFAULT_USER_AGENT,
+                },
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=35) as resp:
+                    data = json.loads(resp.read().decode("utf-8"))
+                usage = data.get("usage") or {}
+                self.tokens_groq += int(usage.get("total_tokens") or 0)
+                content = data["choices"][0]["message"]["content"]
+                parsed = _extract_json_block(content)
+                if parsed and isinstance(parsed.get("items"), list):
+                    return parsed
+            except urllib.error.HTTPError as exc:
+                if exc.code == 429:
+                    continue
+                if exc.code in (401, 403):
+                    self.groq_exhausted = True
+                    return None
+            except Exception:
+                continue
+        return None
+
+    def _call_gemini(self, user_payload: str) -> dict[str, Any] | None:
+        if not self.gemini_key or self.gemini_exhausted:
+            return None
+        for model in ("gemini-2.5-flash-lite", "gemini-2.0-flash-lite", "gemini-2.0-flash"):
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={urllib.parse.quote(self.gemini_key)}"
+            body = {
+                "systemInstruction": {"parts": [{"text": LLM_SYSTEM_PROMPT}]},
+                "contents": [{"role": "user", "parts": [{"text": user_payload}]}],
+                "generationConfig": {
+                    "temperature": 0.1,
+                    "responseMimeType": "application/json",
+                },
+            }
+            req = urllib.request.Request(
+                url,
+                data=json.dumps(body).encode("utf-8"),
+                method="POST",
+                headers={"Content-Type": "application/json", "User-Agent": DEFAULT_USER_AGENT},
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=40) as resp:
+                    data = json.loads(resp.read().decode("utf-8"))
+                meta = data.get("usageMetadata") or {}
+                self.tokens_gemini += int(meta.get("totalTokenCount") or 0)
+                candidates = data.get("candidates") or []
+                if not candidates:
+                    continue
+                parts = candidates[0].get("content", {}).get("parts") or []
+                text = "".join(p.get("text", "") for p in parts)
+                parsed = _extract_json_block(text)
+                if parsed and isinstance(parsed.get("items"), list):
+                    return parsed
+            except urllib.error.HTTPError as exc:
+                if exc.code in (401, 403):
+                    self.gemini_exhausted = True
+                    return None
+                continue
+            except Exception:
+                continue
+        return None
+
+    def classify_batch(
+        self,
+        batch: list[dict[str, Any]],
+        city_label: str,
+        target_escopo: str,
+        default_esfera: str,
+    ) -> tuple[list[dict[str, Any]], bool]:
+        """Retorna (lista_classificada, usou_llm)."""
+        if not batch:
+            return [], False
+
+        compact = [
+            {
+                "idx": idx,
+                "titulo": it["titulo"][:220],
+                "resumo": it.get("resumo", "")[:320],
+                "fonte": it.get("fonte", ""),
+                "data_local": it["data_local"],
+                "hora_local": it["hora_local"],
+                "escopo_sugerido": target_escopo,
+            }
+            for idx, it in enumerate(batch)
+        ]
+        user_payload = json.dumps({"cidade": city_label, "items": compact}, ensure_ascii=False)
+
+        parsed = self._call_groq(user_payload)
+        if parsed is None:
+            parsed = self._call_gemini(user_payload)
+
+        if parsed is None:
+            return [heuristic_classify_item(it, target_escopo, default_esfera) for it in batch], False
+
+        by_idx: dict[int, dict[str, Any]] = {}
+        for row in parsed.get("items", []):
+            if isinstance(row, dict) and isinstance(row.get("idx"), int):
+                by_idx[row["idx"]] = row
+
+        results: list[dict[str, Any]] = []
+        for idx, it in enumerate(batch):
+            raw = by_idx.get(idx)
+            if not raw:
+                results.append(heuristic_classify_item(it, target_escopo, default_esfera))
+                continue
+
+            relevant = bool(raw.get("relevant", True))
+            escopo = str(raw.get("escopo") or target_escopo).strip().lower()
+            if escopo not in ("crime", "transito", "evento"):
+                escopo = target_escopo if target_escopo in ("crime", "transito", "evento") else "crime"
+
+            tipo = str(raw.get("tipo") or "").strip().lower()
+            if escopo == "crime" and tipo not in CRIME_TYPES:
+                tipo = "outro"
+            elif escopo == "transito" and tipo not in TRAFFIC_TYPES:
+                tipo = "outro"
+            elif escopo == "evento" and tipo not in EVENT_TYPES:
+                tipo = "outro_evento"
+
+            esfera = str(raw.get("esfera") or default_esfera).strip().lower()
+            if esfera not in ("municipal", "estadual", "federal"):
+                esfera = default_esfera
+
+            gravidade = raw.get("gravidade")
+            if escopo != "transito" or gravidade not in VALID_GRAVIDADES:
+                gravidade = None
+
+            gratuito = raw.get("gratuito")
+            if escopo != "evento" or not isinstance(gratuito, bool):
+                gratuito = None
+
+            data_fim = str(raw.get("data_fim_local") or "").strip()
+            if not re.match(r"^\d{4}-\d{2}-\d{2}$", data_fim):
+                data_fim = None
+
+            results.append({
+                "relevant": relevant,
+                "escopo": escopo,
+                "tipo": tipo,
+                "titulo": str(raw.get("titulo") or it["titulo"]).strip()[:240],
+                "resumo": str(raw.get("resumo") or it.get("resumo") or "").strip()[:500],
+                "bairro": str(raw.get("bairro") or "").strip()[:120],
+                "endereco": str(raw.get("endereco") or "").strip()[:200],
+                "local_nome": str(raw.get("local_nome") or "").strip()[:150],
+                "data_local": it["data_local"],
+                "hora_local": it["hora_local"],
+                "data_fim_local": data_fim,
+                "gratuito": gratuito,
+                "gravidade": gravidade,
+                "esfera": esfera,
+                "cidade_mencionada": str(raw.get("cidade_mencionada") or "").strip()[:80],
+            })
+        return results, True
+
+
+# ---------------------------------------------------------------------------
+# Geocodificador em 4 camadas (Cache -> Bairros -> OSM -> Google c/ trava)
+# ---------------------------------------------------------------------------
+
+class LayeredGeocoder:
+    def __init__(
+        self,
+        sb: SupabaseClient | None,
+        google_api_key: str = "",
+        google_monthly_cap: int = 8500,
+        enable_osm: bool = True,
+        dry_run: bool = False,
+    ) -> None:
+        self.sb = sb
+        self.google_api_key = google_api_key.strip()
+        self.google_monthly_cap = google_monthly_cap
+        self.enable_osm = enable_osm
+        self.dry_run = dry_run
+        self.google_calls_used = 0
+        self._monthly_google_base: int | None = None
+        self._last_osm_ts = 0.0
+        self._cache_mem: dict[str, dict[str, Any]] = {}
+        self._neighborhoods_by_city: dict[str, list[tuple[str, str, float, float]]] = {}
+
+    def load_city_context(self, city_slug: str) -> None:
+        if not self.sb or city_slug in self._neighborhoods_by_city:
+            return
+        q = urllib.parse.quote(city_slug)
+        rows = self.sb.get(
+            f"/rest/v1/neighborhoods?select=nome_normalizado,nome_exibicao,lat,lng,aliases&city_slug=eq.{q}&limit=2000"
+        ) or []
+        entries: list[tuple[str, str, float, float]] = []
+        for r in rows:
+            norm = normalize_text(r.get("nome_normalizado", ""))
+            disp = str(r.get("nome_exibicao") or norm).strip()
+            lat, lng = r.get("lat"), r.get("lng")
+            if norm and lat is not None and lng is not None:
+                entries.append((norm, disp, float(lat), float(lng)))
+                for alias in r.get("aliases") or []:
+                    an = normalize_text(alias)
+                    if an and an != norm:
+                        entries.append((an, disp, float(lat), float(lng)))
+        # Ordena do maior para o menor nome para evitar falso positivo parcial (ex: "centro" vs "centro oeste")
+        entries.sort(key=lambda x: len(x[0]), reverse=True)
+        self._neighborhoods_by_city[city_slug] = entries
+
+        cache_rows = self.sb.get(
+            f"/rest/v1/geocode_cache?select=query_hash,lat,lng,precisao,provider&city_slug=eq.{q}&limit=5000"
+        ) or []
+        for c in cache_rows:
+            self._cache_mem[c["query_hash"]] = {
+                "lat": float(c["lat"]),
+                "lng": float(c["lng"]),
+                "precisao": c["precisao"],
+                "provider": c["provider"],
+            }
+
+    def _can_call_google(self) -> bool:
+        if not self.google_api_key or self.dry_run:
+            return False
+        if self._monthly_google_base is None and self.sb:
+            try:
+                val = self.sb.rpc("get_monthly_google_geo_calls")
+                self._monthly_google_base = int(val or 0)
+            except Exception:
+                self._monthly_google_base = 0
+        base = self._monthly_google_base or 0
+        return (base + self.google_calls_used) < self.google_monthly_cap
+
+    def _save_cache(
+        self,
+        query_hash: str,
+        city_slug: str,
+        query_norm: str,
+        lat: float,
+        lng: float,
+        precisao: str,
+        provider: str,
+        location_type: str = "",
+    ) -> None:
+        self._cache_mem[query_hash] = {
+            "lat": lat,
+            "lng": lng,
+            "precisao": precisao,
+            "provider": provider,
+        }
+        if self.sb and not self.dry_run:
+            try:
+                self.sb.upsert(
+                    "geocode_cache",
+                    "query_hash",
+                    [{
+                        "query_hash": query_hash,
+                        "city_slug": city_slug,
+                        "query_normalizada": query_norm[:240],
+                        "lat": lat,
+                        "lng": lng,
+                        "precisao": precisao,
+                        "provider": provider,
+                        "location_type": location_type[:60] or None,
+                    }],
+                )
+            except Exception:
+                pass
+
+    def _match_neighborhood(self, city_slug: str, text_pool: str) -> tuple[str, float, float] | None:
+        entries = self._neighborhoods_by_city.get(city_slug) or []
+        if not entries:
+            return None
+        norm_pool = f" {normalize_text(text_pool)} "
+        for norm_name, disp_name, lat, lng in entries:
+            if len(norm_name) < 4:
+                continue
+            if f" {norm_name} " in norm_pool:
+                return disp_name, lat, lng
+        return None
+
+    def _query_osm(self, query: str, city: dict[str, Any]) -> tuple[float, float] | None:
+        if not self.enable_osm:
+            return None
+        elapsed = time.time() - self._last_osm_ts
+        if elapsed < 1.15:
+            time.sleep(1.15 - elapsed)
+        self._last_osm_ts = time.time()
+
+        params = {
+            "q": f"{query}, {city['nome']}, {city['uf']}, Brasil",
+            "format": "json",
+            "limit": "1",
+            "countrycodes": "br",
+        }
+        bbox = city.get("bbox_json")
+        if isinstance(bbox, dict) and all(k in bbox for k in ("min_lng", "max_lat", "max_lng", "min_lat")):
+            params["viewbox"] = f"{bbox['min_lng']},{bbox['max_lat']},{bbox['max_lng']},{bbox['min_lat']}"
+            params["bounded"] = "1"
+
+        url = "https://nominatim.openstreetmap.org/search?" + urllib.parse.urlencode(params)
+        req = urllib.request.Request(url, headers={"User-Agent": DEFAULT_USER_AGENT})
+        try:
+            with urllib.request.urlopen(req, timeout=12) as resp:
+                rows = json.loads(resp.read().decode("utf-8"))
+            if not rows:
+                return None
+            lat, lng = float(rows[0]["lat"]), float(rows[0]["lon"])
+            if haversine_km(lat, lng, float(city["lat"]), float(city["lng"])) <= 55.0:
+                return lat, lng
+        except Exception:
+            return None
+        return None
+
+    def _query_google(self, query: str, city: dict[str, Any]) -> tuple[float, float, str] | None:
+        if not self._can_call_google():
+            return None
+        params = {
+            "address": f"{query}, {city['nome']} - {city['uf']}, Brasil",
+            "region": "br",
+            "key": self.google_api_key,
+        }
+        url = "https://maps.googleapis.com/maps/api/geocode/json?" + urllib.parse.urlencode(params)
+        req = urllib.request.Request(url, headers={"User-Agent": DEFAULT_USER_AGENT})
+        try:
+            self.google_calls_used += 1
+            with urllib.request.urlopen(req, timeout=12) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+            if data.get("status") != "OK" or not data.get("results"):
+                return None
+            top = data["results"][0]
+            loc = top["geometry"]["location"]
+            loc_type = top["geometry"].get("location_type", "")
+            lat, lng = float(loc["lat"]), float(loc["lng"])
+            if haversine_km(lat, lng, float(city["lat"]), float(city["lng"])) <= 55.0:
+                return lat, lng, loc_type
+        except Exception:
+            return None
+        return None
+
+    def geocode(
+        self,
+        city: dict[str, Any] | None,
+        bairro: str,
+        endereco: str,
+        local_nome: str,
+        titulo: str,
+        resumo: str,
+        seed_id: str,
+    ) -> dict[str, Any]:
+        """Retorna {lat, lng, precisao, geo_fonte, bairro}."""
+        if not city:
+            # Operação federal sem cidade única mapeada (centro geográfico de Brasília c/ jitter)
+            jlat, jlng = deterministic_jitter(seed_id, radius_deg=0.05)
+            return {
+                "lat": round(-15.7939 + jlat, 6),
+                "lng": round(-47.8828 + jlng, 6),
+                "precisao": "cidade",
+                "geo_fonte": "manual",
+                "bairro": bairro,
+            }
+
+        city_slug = city["slug"]
+        self.load_city_context(city_slug)
+
+        addr_parts = [p for p in (local_nome, endereco, bairro) if p]
+        query_raw = ", ".join(addr_parts).strip()
+        query_norm = f"{city_slug}|{normalize_text(bairro)}|{normalize_text(local_nome or endereco)}"
+        query_hash = hashlib.sha256(query_norm.encode("utf-8")).hexdigest()
+
+        # Camada 1: Cache persistente no Supabase / memória
+        if query_raw and query_hash in self._cache_mem:
+            hit = self._cache_mem[query_hash]
+            return {
+                "lat": hit["lat"],
+                "lng": hit["lng"],
+                "precisao": hit["precisao"],
+                "geo_fonte": "cache",
+                "bairro": bairro,
+            }
+
+        # Se há rua ou local específico: Camada 3 (OSM) -> Camada 4 (Google c/ trava)
+        specific = (local_nome or endereco).strip()
+        if specific:
+            osm_query = f"{specific}, {bairro}" if bairro else specific
+            osm_res = self._query_osm(osm_query, city)
+            if osm_res:
+                self._save_cache(query_hash, city_slug, query_norm, osm_res[0], osm_res[1], "rua", "osm")
+                return {
+                    "lat": round(osm_res[0], 6),
+                    "lng": round(osm_res[1], 6),
+                    "precisao": "rua",
+                    "geo_fonte": "osm",
+                    "bairro": bairro,
+                }
+
+            g_res = self._query_google(osm_query, city)
+            if g_res:
+                prec = "rua" if g_res[2] in ("ROOFTOP", "RANGE_INTERPOLATED", "GEOMETRIC_CENTER") else "bairro"
+                self._save_cache(query_hash, city_slug, query_norm, g_res[0], g_res[1], prec, "google", g_res[2])
+                return {
+                    "lat": round(g_res[0], 6),
+                    "lng": round(g_res[1], 6),
+                    "precisao": prec,
+                    "geo_fonte": "google",
+                    "bairro": bairro,
+                }
+
+        # Camada 2: Dicionário de bairros (IBGE / cidade.json no Supabase)
+        nb_match = self._match_neighborhood(city_slug, f"{bairro} {endereco} {titulo} {resumo}")
+        if nb_match:
+            disp_b, b_lat, b_lng = nb_match
+            jlat, jlng = deterministic_jitter(seed_id, radius_deg=0.004)
+            return {
+                "lat": round(b_lat + jlat, 6),
+                "lng": round(b_lng + jlng, 6),
+                "precisao": "bairro",
+                "geo_fonte": "ibge",
+                "bairro": bairro or disp_b,
+            }
+
+        # Se bairro foi citado pela IA mas não está na tabela neighborhoods: tentar OSM no bairro
+        if bairro:
+            osm_b = self._query_osm(f"Bairro {bairro}", city)
+            if osm_b:
+                self._save_cache(query_hash, city_slug, query_norm, osm_b[0], osm_b[1], "bairro", "osm")
+                return {
+                    "lat": round(osm_b[0], 6),
+                    "lng": round(osm_b[1], 6),
+                    "precisao": "bairro",
+                    "geo_fonte": "osm",
+                    "bairro": bairro,
+                }
+
+        # Fallback seguro: centro da cidade com pequeno espalhamento determinístico
+        jlat, jlng = deterministic_jitter(seed_id, radius_deg=0.015)
+        return {
+            "lat": round(float(city["lat"]) + jlat, 6),
+            "lng": round(float(city["lng"]) + jlng, 6),
+            "precisao": "cidade",
+            "geo_fonte": "manual",
+            "bairro": bairro,
+        }
