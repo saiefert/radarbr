@@ -383,7 +383,7 @@ def read_ibge_gpkg(
                     "aliases": [],
                     "fonte": fonte_label,
                 }
-                if poly is not None:
+                if include_polygons:
                     entry["polygon_json"] = poly
                 bucket[norm] = entry
         return {slug: list(items.values()) for slug, items in results.items()}
@@ -552,6 +552,7 @@ def main() -> int:
                 "neighborhoods",
                 "city_slug,nome_normalizado",
                 rows,
+                batch_size=40,
                 ignore_duplicates=not args.update_polygons,
             )
         total_sent += len(rows)
