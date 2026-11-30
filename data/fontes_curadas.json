@@ -334,6 +334,285 @@
       "rss_diretos": [
         {"nome": "Aratu On Salvador — RSS", "url": "https://aratuon.com.br/feed/", "target_escopo": "mixed"}
       ]
+    },
+    "boa-vista-rr": {
+      "portais_gerais": [
+        "folhabv.com.br",
+        "roraimaemtempo.com.br",
+        "roraima1.com.br",
+        "roraimanarede.com.br",
+        "jornalroraimaagora.com.br",
+        "jornalroraimahoje.com.br",
+        "hora1roraima.com.br",
+        "roraimaemfoco.com",
+        "boavistaja.com",
+        "roraimanoticias.com.br"
+      ],
+      "policiais_e_bairros": [
+        "panoramicanews.com",
+        "estadaororaima.com.br"
+      ],
+      "prefeitura_e_agenda": [
+        "boavista.rr.gov.br"
+      ],
+      "rss_diretos": []
+    },
+    "macapa-ap": {
+      "portais_gerais": [
+        "correioamapaense.com.br",
+        "portalamapa.com.br",
+        "chicoterra.com",
+        "debubuia.com.br",
+        "revistadiario.com.br",
+        "cleberbarbosa.net",
+        "alcilenecavalcante.com.br",
+        "blogderocha.com.br",
+        "equinocioplay.com.br"
+      ],
+      "policiais_e_bairros": [
+        "portalnabalada.com.br"
+      ],
+      "prefeitura_e_agenda": [
+        "sescamapa.com.br"
+      ],
+      "rss_diretos": []
+    },
+    "palmas-to": {
+      "portais_gerais": [
+        "jornaldotocantins.com.br",
+        "conexaoto.com.br",
+        "gazetadocerrado.com.br",
+        "t1noticias.com.br",
+        "agenciatocantins.com.br",
+        "folhacapital.com.br",
+        "ogirassol.com.br",
+        "correiodotocantins.com.br",
+        "oestadodotocantins.com.br",
+        "agora-to.com.br"
+      ],
+      "policiais_e_bairros": [
+        "virounoticias.com.br",
+        "conectatocantins.com.br"
+      ],
+      "prefeitura_e_agenda": [
+        "agenciapalmas.com",
+        "palmas.to.gov.br"
+      ],
+      "rss_diretos": []
+    },
+    "porto-velho-ro": {
+      "portais_gerais": [
+        "diariodaamazonia.com.br",
+        "diarioro.com.br",
+        "folharondoniense.com.br",
+        "gazetaderondonia.com.br",
+        "alorondonia.com.br",
+        "onortao.com.br",
+        "oestadoderondonia.com.br",
+        "madeiraoweb.com.br",
+        "correiodenoticia.com.br",
+        "efato.com.br"
+      ],
+      "policiais_e_bairros": [
+        "alertanoticia.com.br",
+        "ocombatente.com.br"
+      ],
+      "prefeitura_e_agenda": [],
+      "rss_diretos": []
+    },
+    "rio-branco-ac": {
+      "portais_gerais": [
+        "ac24horas.com",
+        "contilnetnoticias.com.br",
+        "agazetadoacre.com",
+        "oriobranco.net",
+        "acreaovivo.com",
+        "ecosdanoticia.net.br",
+        "noticiasdahora.com.br",
+        "nahoradanoticia.com.br",
+        "acrenews.com.br",
+        "atribunadoacre.com.br"
+      ],
+      "policiais_e_bairros": [
+        "cidadeacnews.com.br",
+        "acreagora.com"
+      ],
+      "prefeitura_e_agenda": [
+        "riobranco.ac.gov.br"
+      ],
+      "rss_diretos": []
+    },
+    "brasilia-df": {
+      "portais_gerais": [
+        "metropoles.com",
+        "correiobraziliense.com.br",
+        "jornaldebrasilia.com.br",
+        "odiadf.com.br",
+        "alobrasilia.com.br",
+        "acontecedf.com.br",
+        "egnews.com.br",
+        "dfinforma.com.br",
+        "capitaldigital.com.br"
+      ],
+      "policiais_e_bairros": [
+        "alo.com.br"
+      ],
+      "prefeitura_e_agenda": [],
+      "rss_diretos": []
+    },
+    "cuiaba-mt": {
+      "portais_gerais": [
+        "gazetadigital.com.br",
+        "folhamax.com",
+        "diariodecuiaba.com.br",
+        "estadaomatogrosso.com.br",
+        "noticiamax.com.br",
+        "cidadeverdenews.com.br",
+        "circuitomt.com.br",
+        "folhadoestado.com.br",
+        "capitalnoticia.com.br",
+        "correiodematogrosso.com.br"
+      ],
+      "policiais_e_bairros": [
+        "anoticiamt.com.br"
+      ],
+      "prefeitura_e_agenda": [
+        "cuiaba.mt.gov.br"
+      ],
+      "rss_diretos": []
+    },
+    "goiania-go": {
+      "portais_gerais": [
+        "opopular.com.br",
+        "dm.com.br",
+        "jornalopcao.com.br",
+        "diariodegoias.com.br",
+        "oestadodegoias.com.br",
+        "folhaz.com.br",
+        "goiasnews.com",
+        "tribunadoplanalto.com.br",
+        "falagoias.net.br",
+        "jornalogoias.com.br"
+      ],
+      "policiais_e_bairros": [
+        "vivergoias.com.br"
+      ],
+      "prefeitura_e_agenda": [],
+      "rss_diretos": []
+    },
+    "belo-horizonte-mg": {
+      "portais_gerais": [
+        "otempo.com.br",
+        "em.com.br",
+        "itatiaia.com.br",
+        "hojeemdia.com.br",
+        "diariodocomercio.com.br",
+        "diariodeminas.com.br",
+        "edicaodobrasil.com.br",
+        "aqui.uai.com.br"
+      ],
+      "policiais_e_bairros": [
+        "jornaldasavassi.com.br",
+        "jornalbelvedere.com.br",
+        "jornaldoburitis.com.br",
+        "jornaldopadreeustaquio.com.br",
+        "jornalplanetaserra.com.br",
+        "jornalsaogeraldo.com.br",
+        "jornalcaicaras.com"
+      ],
+      "prefeitura_e_agenda": [],
+      "rss_diretos": []
+    },
+    "vitoria-es": {
+      "portais_gerais": [
+        "agazeta.com.br",
+        "folhavitoria.com.br",
+        "tribunaonline.com.br",
+        "eshoje.com.br",
+        "seculodiario.com.br",
+        "simnoticias.com.br",
+        "vitorianews.com.br",
+        "es24horas.com.br",
+        "esbrasil.com.br",
+        "diariocapixaba.com.br"
+      ],
+      "policiais_e_bairros": [
+        "centrodevitoria.com.br",
+        "euamomeubairro.com.br"
+      ],
+      "prefeitura_e_agenda": [
+        "culturacapixaba.com.br",
+        "vitoria.es.gov.br"
+      ],
+      "rss_diretos": []
+    },
+    "curitiba-pr": {
+      "portais_gerais": [
+        "bandab.com.br",
+        "tribunapr.com.br",
+        "bemparana.com.br",
+        "ric.com.br",
+        "gazetadopovo.com.br",
+        "massa.com.br",
+        "maiscuritiba.com",
+        "noticiasdecuritiba.com.br",
+        "folhadecuritiba.com.br",
+        "nossodia.com.br"
+      ],
+      "policiais_e_bairros": [
+        "jornalbairrosecidades.com.br",
+        "omoradoronline.com.br"
+      ],
+      "prefeitura_e_agenda": [
+        "curitiba.pr.gov.br"
+      ],
+      "rss_diretos": []
+    },
+    "florianopolis-sc": {
+      "portais_gerais": [
+        "ndmais.com.br",
+        "nsctotal.com.br",
+        "scc10.com.br",
+        "diariocatarinense.com.br",
+        "floripanoticias.com.br",
+        "informefloripa.com",
+        "correiosc.com.br",
+        "agorafloripa.com.br",
+        "noticiasfloripa.com"
+      ],
+      "policiais_e_bairros": [
+        "folhanortedailha.com.br",
+        "jornaldocampeche.com.br",
+        "jornaltrindade.com.br",
+        "suldefloripa.com.br",
+        "deolhonailha.com.br",
+        "portaldailha.com.br"
+      ],
+      "prefeitura_e_agenda": [],
+      "rss_diretos": []
+    },
+    "porto-alegre-rs": {
+      "portais_gerais": [
+        "correiodopovo.com.br",
+        "zh.com.br",
+        "clicrbs.com.br",
+        "diariogaucho.com.br",
+        "osul.com.br",
+        "sul21.com.br",
+        "jornaldocomercio.com",
+        "brasildefators.com.br",
+        "portoalegrenoticias.com.br"
+      ],
+      "policiais_e_bairros": [
+        "poa24horas.com.br",
+        "correiobrigadiano.com.br",
+        "jornalfloresta.com.br"
+      ],
+      "prefeitura_e_agenda": [
+        "prefeitura.poa.br",
+        "curtindoportoalegre.com.br"
+      ],
+      "rss_diretos": []
     }
   }
 }
