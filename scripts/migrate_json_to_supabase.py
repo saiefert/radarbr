@@ -248,6 +248,23 @@ def sb_upsert(base_url: str, service_key: str, table: str, on_conflict: str, row
     return total
 
 
+def load_local_dev_vars() -> dict[str, str]:
+    values: dict[str, str] = {}
+    for candidate in (ROOT_DIR / "worker" / ".dev.vars", ROOT_DIR / ".dev.vars", ROOT_DIR / ".env"):
+        if not candidate.exists():
+            continue
+        for line in candidate.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            k, v = line.split("=", 1)
+            k = k.strip()
+            v = v.strip().strip('"').strip("'")
+            if k and k not in values:
+                values[k] = v
+    return values
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Migra dados JSON do RadarBR para o Supabase.")
     parser.add_argument("--dry-run", action="store_true", help="Valida e contabiliza sem enviar ao Supabase.")
@@ -259,8 +276,9 @@ def main() -> int:
         print("Erro: data/cidades.json ausente ou inválido.", file=sys.stderr)
         return 1
 
-    base_url = os.environ.get("SUPABASE_URL", "").strip()
-    service_key = os.environ.get("SUPABASE_SERVICE_ROLE_KEY", "").strip()
+    dev_vars = load_local_dev_vars()
+    base_url = (os.environ.get("SUPABASE_URL") or dev_vars.get("SUPABASE_URL") or "").strip()
+    service_key = (os.environ.get("SUPABASE_SERVICE_ROLE_KEY") or dev_vars.get("SUPABASE_SERVICE_ROLE_KEY") or "").strip()
     if not args.dry_run and (not base_url or not service_key):
         print("Erro: defina SUPABASE_URL e SUPABASE_SERVICE_ROLE_KEY ou rode com --dry-run.", file=sys.stderr)
         return 1

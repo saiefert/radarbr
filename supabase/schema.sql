@@ -337,6 +337,19 @@ ALTER TABLE public.occurrence_sources ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.geocode_cache      ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.ingestion_runs     ENABLE ROW LEVEL SECURITY;
 
+-- Garante privilégios completos apenas para service_role (necessário em projetos Supabase recentes)
+GRANT USAGE ON SCHEMA public TO service_role;
+GRANT ALL PRIVILEGES ON TABLE
+  public.cities,
+  public.neighborhoods,
+  public.sources,
+  public.occurrences,
+  public.occurrence_sources,
+  public.geocode_cache,
+  public.ingestion_runs
+TO service_role;
+GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO service_role;
+
 -- Restringe execução das RPCs ao service_role (bloqueando chamada direta via anon key)
 REVOKE ALL ON FUNCTION public.get_public_feed(TEXT, TEXT, INTEGER, INTEGER) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.get_public_feed(TEXT, TEXT, INTEGER, INTEGER) TO service_role;
