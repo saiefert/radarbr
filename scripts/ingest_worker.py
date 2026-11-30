@@ -473,24 +473,27 @@ def load_recent_dedup_state(
     if city_slugs:
         for i in range(0, len(city_slugs), 10):
             chunk = ",".join(city_slugs[i : i + 10])
-            rows = sb.get(
+            rows = sb.get_all(
                 f"/rest/v1/occurrences?select=id,city_slug,escopo,tipo,data_local,titulo,link_principal,dedup_fingerprint"
                 f"&city_slug=in.({urllib.parse.quote(chunk, safe=',')})"
-                f"&data_hora_utc=gte.{urllib.parse.quote(since_iso)}&limit=5000"
-            ) or []
+                f"&data_hora_utc=gte.{urllib.parse.quote(since_iso)}",
+                order="id",
+            )
             ingest_rows(rows)
     else:
-        rows = sb.get(
+        rows = sb.get_all(
             f"/rest/v1/occurrences?select=id,city_slug,escopo,tipo,data_local,titulo,link_principal,dedup_fingerprint"
-            f"&esfera=eq.federal&escopo=eq.crime&data_hora_utc=gte.{urllib.parse.quote(since_iso)}&limit=1000"
-        ) or []
+            f"&esfera=eq.federal&escopo=eq.crime&data_hora_utc=gte.{urllib.parse.quote(since_iso)}",
+            order="id",
+        )
         ingest_rows(rows)
 
     # Também evita reprocessar links já anexados em occurrence_sources
     try:
-        src_rows = sb.get(
-            f"/rest/v1/occurrence_sources?select=link&created_at=gte.{urllib.parse.quote(since_iso)}&limit=5000"
-        ) or []
+        src_rows = sb.get_all(
+            f"/rest/v1/occurrence_sources?select=id,link&created_at=gte.{urllib.parse.quote(since_iso)}",
+            order="id",
+        )
         for sr in src_rows:
             if sr.get("link"):
                 links.add(sr["link"].strip())
@@ -532,15 +535,17 @@ def main() -> int:
 
     # 1. Carrega cidades ativas ordenadas por prioridade: Capitais mais populosas -> Cidades mais populosas
     try:
-        all_cities = sb.get(
+        # Todos os 5.570 municípios (paginado): também servem para reconhecer a cidade citada na notícia
+        all_cities = sb.get_all(
             "/rest/v1/cities?select=slug,nome,uf,regiao,rotulo,capital,populacao,prioridade_coleta,lat,lng,timezone,bbox_json,ativa"
-            "&ativa=eq.true&order=capital.desc,populacao.desc,nome.asc&limit=6000"
-        ) or []
+            "&ativa=eq.true",
+            order="slug",
+        )
     except Exception:
-        all_cities = sb.get(
-            "/rest/v1/cities?select=slug,nome,uf,regiao,rotulo,capital,lat,lng,timezone,bbox_json,ativa"
-            "&ativa=eq.true&order=capital.desc,nome.asc&limit=6000"
-        ) or []
+        all_cities = sb.get_all(
+            "/rest/v1/cities?select=slug,nome,uf,regiao,rotulo,capital,lat,lng,timezone,bbox_json,ativa&ativa=eq.true",
+            order="slug",
+        )
     all_cities = sort_cities_by_priority(all_cities)
     cities_by_slug = {c["slug"]: c for c in all_cities}
     city_rank = {c["slug"]: idx for idx, c in enumerate(all_cities)}
@@ -564,9 +569,10 @@ def main() -> int:
         raw_sources = []
         for i in range(0, len(target_slugs), 60):
             slug_csv = ",".join(target_slugs[i : i + 60])
-            chunk_rows = sb.get(
-                f"/rest/v1/sources?select=*&ativa=eq.true&city_slug=in.({urllib.parse.quote(slug_csv, safe=',')})&limit=1000"
-            ) or []
+            chunk_rows = sb.get_all(
+                f"/rest/v1/sources?select=*&ativa=eq.true&city_slug=in.({urllib.parse.quote(slug_csv, safe=',')})",
+                order="id",
+            )
             raw_sources.extend(chunk_rows)
     else:
         raw_sources = []

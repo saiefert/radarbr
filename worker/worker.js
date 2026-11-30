@@ -95,6 +95,17 @@ async function sbFetch(env, path, { method = "GET", body = null, prefer = null }
   return text ? JSON.parse(text) : null;
 }
 
+// Contagem feita no banco (Content-Range), sem baixar linhas: o PostgREST corta listas em 1000 linhas
+async function sbCount(env, path) {
+  const { url, key } = requireSupabase(env);
+  const headers = { apikey: key, Prefer: "count=exact", Range: "0-0" };
+  if (isJwtKey(key)) headers.Authorization = `Bearer ${key}`;
+  const res = await fetch(`${url}${path}`, { method: "HEAD", headers });
+  if (!res.ok && res.status !== 206) throw new Error(`Supabase HTTP ${res.status} (count)`);
+  const total = Number(String(res.headers.get("content-range") || "").split("/")[1]);
+  return Number.isFinite(total) ? total : 0;
+}
+
 async function withEdgeCache(request, ctx, ttlSeconds, producer) {
   const url = new URL(request.url);
   const bypass = url.searchParams.get("nocache") === "1";
@@ -725,24 +736,22 @@ async function handleIngest(request, env) {
 
 async function handleStatus(request, env, ctx) {
   return withEdgeCache(request, ctx, 60, async () => {
-    const [runs, cities, sources, googleCalls] = await Promise.all([
+    const [runs, activeCities, activeSources, degradedSources, googleCalls] = await Promise.all([
       sbFetch(
         env,
         "/rest/v1/ingestion_runs?select=run_id,worker_name,regiao,escopo,status,started_at,finished_at,itens_lidos,itens_llm,novos,duplicados,tokens_groq,tokens_gemini,google_geo_calls&order=started_at.desc&limit=15"
       ),
-      sbFetch(env, "/rest/v1/cities?select=slug&ativa=eq.true&limit=6000"),
-      sbFetch(env, "/rest/v1/sources?select=id,ativa,falhas_consecutivas&limit=1000"),
+      sbCount(env, "/rest/v1/cities?select=slug&ativa=eq.true"),
+      sbCount(env, "/rest/v1/sources?select=id&ativa=eq.true"),
+      sbCount(env, "/rest/v1/sources?select=id&ativa=eq.true&falhas_consecutivas=gte.3"),
       sbFetch(env, "/rest/v1/rpc/get_monthly_google_geo_calls", { method: "POST", body: {} }).catch(() => 0),
     ]);
-
-    const activeSources = (sources || []).filter((s) => s.ativa).length;
-    const degradedSources = (sources || []).filter((s) => s.ativa && Number(s.falhas_consecutivas || 0) >= 3).length;
 
     return jsonResponse(
       {
         ok: true,
         atualizado_em: new Date().toISOString(),
-        cidades_ativas: (cities || []).length,
+        cidades_ativas: activeCities,
         fontes_ativas: activeSources,
         fontes_com_falha: degradedSources,
         google_geo_mes: Number(googleCalls || 0),

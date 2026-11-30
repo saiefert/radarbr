@@ -590,9 +590,10 @@ def read_ibge_gpkg(
 
 def regeocode_city_level_occurrences(sb: SupabaseClient, dry_run: bool = False) -> int:
     """Atualiza ocorrências com precisao='cidade' que agora casam com um bairro em public.neighborhoods."""
-    rows = sb.get(
-        "/rest/v1/occurrences?select=id,city_slug,titulo,resumo,bairro,endereco&precisao=eq.cidade&city_slug=not.is.null&limit=2000"
-    ) or []
+    rows = sb.get_all(
+        "/rest/v1/occurrences?select=id,city_slug,titulo,resumo,bairro,endereco&precisao=eq.cidade&city_slug=not.is.null",
+        order="id",
+    )
     if not rows:
         print("Re-geocodificação: nenhuma ocorrência com precisao='cidade' encontrada.")
         return 0

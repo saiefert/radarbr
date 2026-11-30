@@ -296,6 +296,21 @@ class SupabaseClient:
     def get(self, path: str) -> Any:
         return self.request(path, method="GET")
 
+    def get_all(self, path: str, order: str, page_size: int = 1000, max_rows: int = 200_000) -> list[Any]:
+        """GET paginado: o PostgREST do Supabase devolve no máximo 1000 linhas por requisição (max-rows),
+        e um `limit` maior é cortado sem erro. `order` (ex.: "id") precisa ser uma ordem estável e única.
+        Não passe `limit`/`offset`/`order` no path."""
+        sep = "&" if "?" in path else "?"
+        rows: list[Any] = []
+        offset = 0
+        while offset < max_rows:
+            page = self.get(f"{path}{sep}order={order}&limit={page_size}&offset={offset}") or []
+            rows.extend(page)
+            if len(page) < page_size:
+                break
+            offset += page_size
+        return rows
+
     def post(self, path: str, body: Any, prefer: str | None = "return=representation") -> Any:
         return self.request(path, method="POST", body=body, prefer=prefer)
 
@@ -439,11 +454,11 @@ def select_monitored_cities(
 
 
 def load_monitored_cities(sb: "SupabaseClient", min_pop: int) -> list[dict[str, Any]]:
-    all_cities = sb.get(
-        "/rest/v1/cities?select=slug,codigo_ibge,nome,uf,capital,populacao,lat,lng,timezone"
-        "&ativa=eq.true&limit=6000"
-    ) or []
-    src_rows = sb.get("/rest/v1/sources?select=city_slug&ativa=eq.true&city_slug=not.is.null&limit=10000") or []
+    all_cities = sb.get_all(
+        "/rest/v1/cities?select=slug,codigo_ibge,nome,uf,capital,populacao,lat,lng,timezone&ativa=eq.true",
+        order="slug",
+    )
+    src_rows = sb.get_all("/rest/v1/sources?select=id,city_slug&ativa=eq.true&city_slug=not.is.null", order="id")
     sourced = {r["city_slug"] for r in src_rows if r.get("city_slug")}
     return select_monitored_cities(all_cities, sourced, min_pop)
 
@@ -1075,10 +1090,12 @@ def tokens_used_last_24h(sb: "SupabaseClient") -> dict[str, int]:
     since = urllib.parse.quote((datetime.now(timezone.utc) - timedelta(hours=24)).strftime("%Y-%m-%dT%H:%M:%SZ"))
     cols = ",".join(TOKEN_COLUMNS.values())
     try:
-        rows = sb.get(f"/rest/v1/ingestion_runs?select={cols}&started_at=gte.{since}&limit=5000") or []
+        rows = sb.get_all(f"/rest/v1/ingestion_runs?select=run_id,{cols}&started_at=gte.{since}", order="run_id")
     except Exception:
         # Banco sem a coluna tokens_workers_ai (schema.sql não reaplicado): soma só Groq e Gemini
-        rows = sb.get(f"/rest/v1/ingestion_runs?select=tokens_groq,tokens_gemini&started_at=gte.{since}&limit=5000") or []
+        rows = sb.get_all(
+            f"/rest/v1/ingestion_runs?select=run_id,tokens_groq,tokens_gemini&started_at=gte.{since}", order="run_id"
+        )
     return {prov: sum(int(r.get(col) or 0) for r in rows) for prov, col in TOKEN_COLUMNS.items()}
 
 
@@ -1519,9 +1536,10 @@ class LayeredGeocoder:
         if not self.sb or city_slug in self._neighborhoods_by_city:
             return
         q = urllib.parse.quote(city_slug)
-        rows = self.sb.get(
-            f"/rest/v1/neighborhoods?select=nome_normalizado,nome_exibicao,lat,lng,aliases&city_slug=eq.{q}&limit=2000"
-        ) or []
+        rows = self.sb.get_all(
+            f"/rest/v1/neighborhoods?select=id,nome_normalizado,nome_exibicao,lat,lng,aliases&city_slug=eq.{q}",
+            order="id",
+        )
         entries: list[tuple[str, str, float, float]] = []
         for r in rows:
             norm = normalize_text(r.get("nome_normalizado", ""))
@@ -1537,9 +1555,10 @@ class LayeredGeocoder:
         entries.sort(key=lambda x: len(x[0]), reverse=True)
         self._neighborhoods_by_city[city_slug] = entries
 
-        cache_rows = self.sb.get(
-            f"/rest/v1/geocode_cache?select=query_hash,lat,lng,precisao,provider&city_slug=eq.{q}&limit=5000"
-        ) or []
+        cache_rows = self.sb.get_all(
+            f"/rest/v1/geocode_cache?select=query_hash,lat,lng,precisao,provider&city_slug=eq.{q}",
+            order="query_hash",
+        )
         for c in cache_rows:
             self._cache_mem[c["query_hash"]] = {
                 "lat": float(c["lat"]),
