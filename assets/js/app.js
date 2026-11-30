@@ -1171,64 +1171,76 @@
     const statsByKey = new Map(stats.bairros.map((b) => [b.key, b]));
     const maxCount = stats.bairros[0]?.total || 1;
 
-    if (state.showBairrosLayer) {
-      // Combine neighborhoods with official IBGE polygons + any neighborhood that has occurrences
-      const allKeys = new Set();
-      const geoMap = state.cityGeo?.bairros || {};
-      for (const [k, v] of Object.entries(geoMap)) {
-        if (v?.polygon) allKeys.add(k);
-      }
-      for (const b of stats.bairros) allKeys.add(b.key);
+    // Combine all neighborhoods with official IBGE polygons + any neighborhood that has occurrences
+    const allKeys = new Set();
+    const geoMap = state.cityGeo?.bairros || {};
+    for (const [k, v] of Object.entries(geoMap)) {
+      if (v?.polygon) allKeys.add(k);
+    }
+    for (const b of stats.bairros) allKeys.add(b.key);
 
-      for (const key of allKeys) {
-        const entry = statsByKey.get(key) || null;
-        const geoInfo = geoMap[key] || null;
-        const label = entry?.label || geoInfo?.nome || key.replace(/\b\w/g, (c) => c.toUpperCase());
-        const count = entry?.total || 0;
-        const geom = getNeighborhoodGeoJson(key, entry);
-        if (!geom) continue;
+    for (const key of allKeys) {
+      // Selected neighborhood is rendered exclusively in selectedBairroLayer (avoids duplicate hit layers)
+      if (key === state.selectedBairro) continue;
 
-        const baseStyle = getChoroplethFill(count, maxCount);
-        const layer = L.geoJSON(geom, {
-          style: () => baseStyle,
-          onEachFeature: (_feat, lyr) => {
-            const sub =
-              count === 0
-                ? "Sem ocorrências no período"
-                : `${count} ${count === 1 ? "ocorrência" : "ocorrências"} · Clique para filtrar`;
-            lyr.bindTooltip(
-              `<div class="bairro-tip"><strong>${escapeHtml(label)}</strong><span>${escapeHtml(sub)}</span></div>`,
-              { sticky: true, direction: "top", opacity: 0.96, className: "bairro-tooltip-wrap" }
-            );
-            lyr.on("mouseover", () => {
-              lyr.setStyle({ weight: 2, fillOpacity: Math.min(baseStyle.fillOpacity + 0.12, 0.38) });
-            });
-            lyr.on("mouseout", () => {
-              lyr.setStyle(baseStyle);
-            });
-            lyr.on("click", (ev) => {
-              L.DomEvent.stopPropagation(ev);
-              selectBairro(key, label, { fly: true });
-            });
-          },
-        }).addTo(neighborhoodLayer);
+      const entry = statsByKey.get(key) || null;
+      const geoInfo = geoMap[key] || null;
+      const label = entry?.label || geoInfo?.nome || key.replace(/\b\w/g, (c) => c.toUpperCase());
+      const count = entry?.total || 0;
+      const geom = getNeighborhoodGeoJson(key, entry);
+      if (!geom) continue;
 
-        // Compact neighborhood badge (e.g., "Centro 2") for neighborhoods with occurrences
-        if (count > 0) {
-          const center = getNeighborhoodCenter(key) || [layer.getBounds().getCenter().lat, layer.getBounds().getCenter().lng];
-          const isSel = state.selectedBairro === key;
-          const badgeIcon = L.divIcon({
-            className: "bairro-badge-wrap",
-            html: `<button type="button" class="bairro-map-badge ${isSel ? "is-selected" : ""}"><span>${escapeHtml(label)}</span><strong>${count}</strong></button>`,
-            iconSize: [0, 0],
+      const baseStyle = state.showBairrosLayer
+        ? getChoroplethFill(count, maxCount)
+        : { fill: true, fillColor: "#0f172a", fillOpacity: 0.001, color: "#0f172a", weight: 0, opacity: 0 };
+
+      const hoverStyle = state.showBairrosLayer
+        ? { weight: 2, opacity: 0.85, fillOpacity: Math.min(baseStyle.fillOpacity + 0.12, 0.36) }
+        : { fill: true, fillColor: "#0f172a", fillOpacity: 0.09, color: "#0f172a", weight: 1.8, opacity: 0.72, dashArray: "4 4" };
+
+      const layer = L.geoJSON(geom, {
+        style: () => baseStyle,
+        onEachFeature: (_feat, lyr) => {
+          const sub =
+            count === 0
+              ? "Sem ocorrências no período · Clique para destacar"
+              : `${count} ${count === 1 ? "ocorrência" : "ocorrências"} · Clique para filtrar`;
+          lyr.bindTooltip(
+            `<div class="bairro-tip"><strong>${escapeHtml(label)}</strong><span>${escapeHtml(sub)}</span></div>`,
+            { sticky: true, direction: "top", opacity: 0.96, className: "bairro-tooltip-wrap" }
+          );
+          lyr.on("mouseover", () => {
+            lyr.setStyle(hoverStyle);
+            const elPath = lyr.getElement?.();
+            if (elPath) elPath.style.cursor = "pointer";
           });
-          const badgeMarker = L.marker(center, { icon: badgeIcon, zIndexOffset: isSel ? 290 : 120 }).addTo(neighborhoodLabelLayer);
-          badgeMarker.on("click", () => selectBairro(key, label, { fly: true }));
-        }
+          lyr.on("mouseout", () => {
+            lyr.setStyle(baseStyle);
+          });
+          lyr.on("click", (ev) => {
+            L.DomEvent.stopPropagation(ev);
+            selectBairro(key, label, { fly: false });
+          });
+        },
+      }).addTo(neighborhoodLayer);
+
+      // Compact neighborhood badge (e.g., "Centro 2") when Bairros overlay is ON
+      if (state.showBairrosLayer && count > 0) {
+        const center = getNeighborhoodCenter(key) || [layer.getBounds().getCenter().lat, layer.getBounds().getCenter().lng];
+        const badgeIcon = L.divIcon({
+          className: "bairro-badge-wrap",
+          html: `<button type="button" class="bairro-map-badge"><span>${escapeHtml(label)}</span><strong>${count}</strong></button>`,
+          iconSize: [0, 0],
+        });
+        const badgeMarker = L.marker(center, { icon: badgeIcon, zIndexOffset: 120 }).addTo(neighborhoodLabelLayer);
+        badgeMarker.on("click", (ev) => {
+          L.DomEvent.stopPropagation(ev);
+          selectBairro(key, label, { fly: false });
+        });
       }
     }
 
-    // Always highlight the selected neighborhood with a crisp dashed outline (even if Bairros layer is OFF!)
+    // Selected neighborhood: crisp dashed highlight + clickable interior to deselect immediately
     if (state.selectedBairro) {
       const selEntry = statsByKey.get(state.selectedBairro) || null;
       const selLabel = state.selectedBairroLabel || selEntry?.label || state.selectedBairro;
@@ -1236,49 +1248,62 @@
       const selGeom = getNeighborhoodGeoJson(state.selectedBairro, selEntry);
 
       if (selGeom) {
-        // Subtle halo underneath + crisp dashed contour on top for legibility across Clean, Streets, and Satellite
+        // White halo stroke underneath for legibility across Clean, Streets, and Satellite
         L.geoJSON(selGeom, {
           interactive: false,
           style: {
+            fill: false,
             color: "#ffffff",
             weight: 5,
-            opacity: 0.72,
-            fillColor: "#0f172a",
-            fillOpacity: state.showBairrosLayer ? 0.1 : 0.08,
+            opacity: 0.78,
           },
         }).addTo(selectedBairroLayer);
 
+        const selBaseStyle = {
+          fill: true,
+          fillColor: "#0f172a",
+          fillOpacity: state.showBairrosLayer ? 0.14 : 0.08,
+          color: "#0f172a",
+          weight: 2.5,
+          opacity: 0.95,
+          dashArray: "7 5",
+        };
+
         const topOutline = L.geoJSON(selGeom, {
-          style: {
-            color: "#0f172a",
-            weight: 2.4,
-            opacity: 0.95,
-            dashArray: "7 5",
-            fillOpacity: 0,
-          },
+          style: () => selBaseStyle,
           onEachFeature: (_feat, lyr) => {
             lyr.bindTooltip(
-              `<div class="bairro-tip"><strong>${escapeHtml(selLabel)}</strong><span>${selCount} ${selCount === 1 ? "ocorrência" : "ocorrências"} · Clique de novo para mostrar tudo</span></div>`,
+              `<div class="bairro-tip"><strong>${escapeHtml(selLabel)}</strong><span>${selCount} ${selCount === 1 ? "ocorrência" : "ocorrências"} · Clique de novo para desselecionar</span></div>`,
               { sticky: true, direction: "top", opacity: 0.96, className: "bairro-tooltip-wrap" }
             );
+            lyr.on("mouseover", () => {
+              lyr.setStyle({ ...selBaseStyle, fillOpacity: selBaseStyle.fillOpacity + 0.06, weight: 3 });
+            });
+            lyr.on("mouseout", () => {
+              lyr.setStyle(selBaseStyle);
+            });
             lyr.on("click", (ev) => {
               L.DomEvent.stopPropagation(ev);
-              selectBairro("", "", { fly: true });
+              selectBairro("", "", { fly: false });
             });
           },
         }).addTo(selectedBairroLayer);
 
-        if (!state.showBairrosLayer) {
-          const bCenter = topOutline.getBounds().getCenter();
-          const badgeIcon = L.divIcon({
-            className: "bairro-badge-wrap",
-            html: `<button type="button" class="bairro-map-badge is-selected"><span>${escapeHtml(selLabel)}</span><strong>${selCount}</strong></button>`,
-            iconSize: [0, 0],
-          });
-          L.marker([bCenter.lat, bCenter.lng], { icon: badgeIcon, zIndexOffset: 290 })
-            .on("click", () => selectBairro("", "", { fly: true }))
-            .addTo(neighborhoodLabelLayer);
-        }
+        const bCenter = getNeighborhoodCenter(state.selectedBairro) || [
+          topOutline.getBounds().getCenter().lat,
+          topOutline.getBounds().getCenter().lng,
+        ];
+        const badgeIcon = L.divIcon({
+          className: "bairro-badge-wrap",
+          html: `<button type="button" class="bairro-map-badge is-selected" title="Clique para desselecionar"><span>${escapeHtml(selLabel)}</span><strong>${selCount}</strong></button>`,
+          iconSize: [0, 0],
+        });
+        L.marker(bCenter, { icon: badgeIcon, zIndexOffset: 290 })
+          .on("click", (ev) => {
+            L.DomEvent.stopPropagation(ev);
+            selectBairro("", "", { fly: false });
+          })
+          .addTo(neighborhoodLabelLayer);
       }
     }
   }
