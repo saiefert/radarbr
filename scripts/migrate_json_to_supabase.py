@@ -7,8 +7,8 @@ Uso:
   python scripts/migrate_json_to_supabase.py --dry-run
 
   # Migrar todas as cidades para o Supabase:
-  $env:SUPABASE_URL="https://SEU-PROJETO.supabase.co"
-  $env:SUPABASE_SERVICE_ROLE_KEY="sua-service-role-key"
+  $env:SUPABASE_URL="https://hvtgmzkttvtvqbnotfjj.supabase.co"
+  $env:SUPABASE_SERVICE_ROLE_KEY="sb_publishable_CnFBgq8TXpY3GX39F0Q2SA_atCUcLP5"
   python scripts/migrate_json_to_supabase.py
 
   # Migrar apenas uma cidade:
@@ -211,6 +211,18 @@ def map_occurrence(
     }
 
 
+def sb_headers(service_key: str, prefer: str | None = None) -> dict[str, str]:
+    headers = {
+        "apikey": service_key,
+        "Content-Type": "application/json",
+    }
+    if not service_key.startswith("sb_secret_") and service_key.count(".") == 2:
+        headers["Authorization"] = f"Bearer {service_key}"
+    if prefer:
+        headers["Prefer"] = prefer
+    return headers
+
+
 def sb_upsert(base_url: str, service_key: str, table: str, on_conflict: str, rows: list[dict[str, Any]], batch_size: int = 200) -> int:
     if not rows:
         return 0
@@ -223,12 +235,7 @@ def sb_upsert(base_url: str, service_key: str, table: str, on_conflict: str, row
             endpoint,
             data=data,
             method="POST",
-            headers={
-                "apikey": service_key,
-                "Authorization": f"Bearer {service_key}",
-                "Content-Type": "application/json",
-                "Prefer": "resolution=merge-duplicates,return=minimal",
-            },
+            headers=sb_headers(service_key, prefer="resolution=merge-duplicates,return=minimal"),
         )
         try:
             with urllib.request.urlopen(req, timeout=30) as resp:

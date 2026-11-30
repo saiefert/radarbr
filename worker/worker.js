@@ -63,13 +63,19 @@ function requireSupabase(env) {
   return { url, key };
 }
 
+function isJwtKey(key) {
+  return typeof key === "string" && key.split(".").length === 3 && !key.startsWith("sb_secret_");
+}
+
 async function sbFetch(env, path, { method = "GET", body = null, prefer = null } = {}) {
   const { url, key } = requireSupabase(env);
   const headers = {
     apikey: key,
-    Authorization: `Bearer ${key}`,
     "Content-Type": "application/json",
   };
+  if (isJwtKey(key)) {
+    headers.Authorization = `Bearer ${key}`;
+  }
   if (prefer) headers.Prefer = prefer;
 
   const res = await fetch(`${url}${path}`, {
@@ -147,6 +153,7 @@ function mapRowToFrontendOccurrence(row) {
 
 async function handleHealth(request, env) {
   let dbOk = false;
+  let dbError = null;
   let lastRun = null;
 
   if (env.SUPABASE_URL && env.SUPABASE_SERVICE_ROLE_KEY) {
@@ -157,8 +164,9 @@ async function handleHealth(request, env) {
       );
       dbOk = true;
       lastRun = Array.isArray(runs) && runs.length ? runs[0] : null;
-    } catch {
+    } catch (err) {
       dbOk = false;
+      dbError = String(err?.message || "Erro ao consultar Supabase").slice(0, 180);
     }
   }
 
@@ -167,6 +175,7 @@ async function handleHealth(request, env) {
       ok: true,
       worker: true,
       dbConnected: dbOk,
+      ...(dbError ? { dbError } : {}),
       hasSupabase: Boolean(env.SUPABASE_URL && env.SUPABASE_SERVICE_ROLE_KEY),
       hasGroq: Boolean(env.GROQ_API_KEY),
       hasGemini: Boolean(env.GEMINI_API_KEY),
