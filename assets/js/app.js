@@ -210,13 +210,15 @@
     traffic: [],
 
     reportKind: "todos", // "todos" | "crimes" | "eventos" | "transito"
+    filterPanelKind: "crimes", // "crimes" | "eventos" | "transito"
+    leftFiltersCollapsed: false,
+    mobileFiltersOpen: false,
     timeWindow: "0",
     dateFrom: "",
     dateTo: "",
     query: "",
     precisao: "todas",
     sort: "recente",
-    typesExpanded: false,
     activeCrimeTypes: new Set(Object.keys(CRIME_TYPES)),
     activeEventTypes: new Set(Object.keys(EVENT_TYPES)),
     activeTrafficTypes: new Set(Object.keys(TRAFFIC_TYPES)),
@@ -242,6 +244,16 @@
     cycleBasemapLabel: document.getElementById("cycleBasemapLabel"),
     fitBoundsBtn: document.getElementById("fitBoundsBtn"),
     fitBoundsMobileBtn: document.getElementById("fitBoundsMobileBtn"),
+    leftFiltersPanel: document.getElementById("leftFiltersPanel"),
+    leftFiltersBackdrop: document.getElementById("leftFiltersBackdrop"),
+    leftFiltersRatio: document.getElementById("leftFiltersRatio"),
+    leftFiltersHint: document.getElementById("leftFiltersHint"),
+    leftFiltersList: document.getElementById("leftFiltersList"),
+    collapseFiltersBtn: document.getElementById("collapseFiltersBtn"),
+    openFiltersBtn: document.getElementById("openFiltersBtn"),
+    openFiltersBadge: document.getElementById("openFiltersBadge"),
+    leftAllTypesBtn: document.getElementById("leftAllTypesBtn"),
+    leftClearTypesBtn: document.getElementById("leftClearTypesBtn"),
     reportView: document.getElementById("reportView"),
     navReportsCount: document.getElementById("navReportsCount"),
     toast: document.getElementById("toast"),
@@ -834,7 +846,7 @@
       zoomControl: false,
       preferCanvas: true,
     });
-    L.control.zoom({ position: "topleft" }).addTo(map);
+    L.control.zoom({ position: "topright" }).addTo(map);
 
     baseLayers = {
       clean: L.layerGroup([
@@ -1160,18 +1172,6 @@
           </div>
         </div>
 
-        <div class="filter-block" id="reportTypesBlock" hidden>
-          <div class="filter-block__head">
-            <span id="reportTypesHeading">Tipos</span>
-            <span class="filter-block__links">
-              <button type="button" id="reportAllTypesBtn">Todos</button>
-              <button type="button" id="reportClearTypesBtn">Nenhum</button>
-              <button type="button" id="reportExpandTypesBtn">Ver todos ▾</button>
-            </span>
-          </div>
-          <div class="type-chips" id="reportTypeChips" role="group" aria-label="Filtrar por tipo"></div>
-        </div>
-
         <div class="controls-row">
           <div class="segmented" role="group" aria-label="Precisão do local">
             <button type="button" class="segmented__btn is-active" data-prec="todas">Todas</button>
@@ -1199,7 +1199,9 @@
     el.reportView.querySelectorAll("[data-report-kind]").forEach((btn) => {
       btn.addEventListener("click", () => {
         state.reportKind = btn.dataset.reportKind;
-        state.typesExpanded = false;
+        if (state.reportKind !== "todos") {
+          state.filterPanelKind = state.reportKind;
+        }
         refreshRadarViews();
       });
     });
@@ -1234,23 +1236,6 @@
       state.dateTo = e.target.value;
       state.timeWindow = "custom";
       refreshRadarViews();
-    });
-
-    document.getElementById("reportAllTypesBtn").addEventListener("click", () => {
-      if (state.reportKind === "transito") state.activeTrafficTypes = new Set(Object.keys(TRAFFIC_TYPES));
-      else if (state.reportKind === "eventos") state.activeEventTypes = new Set(Object.keys(EVENT_TYPES));
-      else state.activeCrimeTypes = new Set(Object.keys(CRIME_TYPES));
-      refreshRadarViews();
-    });
-    document.getElementById("reportClearTypesBtn").addEventListener("click", () => {
-      if (state.reportKind === "transito") state.activeTrafficTypes.clear();
-      else if (state.reportKind === "eventos") state.activeEventTypes.clear();
-      else state.activeCrimeTypes.clear();
-      refreshRadarViews();
-    });
-    document.getElementById("reportExpandTypesBtn").addEventListener("click", () => {
-      state.typesExpanded = !state.typesExpanded;
-      renderReportContent();
     });
 
     el.reportView.querySelectorAll("[data-prec]").forEach((btn) => {
@@ -1320,62 +1305,6 @@
     });
     document.getElementById("reportSortSelect").value = state.sort;
     document.getElementById("clearReportSearchBtn").hidden = !state.query;
-
-    const typesBlock = document.getElementById("reportTypesBlock");
-    if (state.reportKind === "todos") {
-      typesBlock.hidden = true;
-    } else {
-      typesBlock.hidden = false;
-      const catalog = getCatalogByKind(state.reportKind);
-      const activeSet = getActiveSetByKind(state.reportKind);
-      const rawSource =
-        state.reportKind === "transito"
-          ? state.traffic
-          : state.reportKind === "eventos"
-          ? state.events
-          : state.crimes;
-      const baseList = filterItems(rawSource, {
-        kind: state.reportKind,
-        ignoreTypes: true,
-      });
-      const counts = {};
-      for (const it of baseList) counts[it.tipo] = (counts[it.tipo] || 0) + 1;
-
-      const totalCatalog = Object.keys(catalog).length;
-      document.getElementById("reportTypesHeading").textContent =
-        state.reportKind === "transito"
-          ? "Tipos de acidente"
-          : state.reportKind === "eventos"
-          ? "Tipos de evento"
-          : "Tipos de crime";
-      document.getElementById("reportExpandTypesBtn").textContent = state.typesExpanded ? "Recolher ▴" : `Ver ${totalCatalog} ▾`;
-
-      const chipsEl = document.getElementById("reportTypeChips");
-      chipsEl.classList.toggle("is-expanded", state.typesExpanded);
-      const ordered = Object.values(catalog).sort((a, b) => (counts[b.id] || 0) - (counts[a.id] || 0));
-      chipsEl.innerHTML = ordered
-        .map((meta) => {
-          const cnt = counts[meta.id] || 0;
-          const on = activeSet.has(meta.id);
-          return `
-            <button type="button" class="type-chip ${on ? "" : "is-off"} ${cnt === 0 ? "is-empty" : ""}" data-type-id="${meta.id}" aria-pressed="${on}">
-              <span class="type-chip__ico" style="background:${meta.color}">${meta.icon}</span>
-              <span>${escapeHtml(meta.label)}</span>
-              <span class="type-chip__cnt">${cnt}</span>
-            </button>
-          `;
-        })
-        .join("");
-
-      chipsEl.querySelectorAll("[data-type-id]").forEach((btn) => {
-        btn.addEventListener("click", () => {
-          const id = btn.dataset.typeId;
-          if (activeSet.has(id)) activeSet.delete(id);
-          else activeSet.add(id);
-          refreshRadarViews();
-        });
-      });
-    }
 
     const totalRaw =
       state.reportKind === "crimes"
@@ -1535,9 +1464,100 @@
     });
   }
 
+  // ==================== LEFT COLLAPSIBLE TYPE FILTERS PANEL ====================
+  function applyLeftFiltersState() {
+    document.body.classList.toggle("is-filters-collapsed", state.leftFiltersCollapsed);
+    document.body.classList.toggle("is-mobile-filters-open", state.mobileFiltersOpen);
+    if (el.leftFiltersBackdrop) {
+      el.leftFiltersBackdrop.hidden = !state.mobileFiltersOpen;
+    }
+    if (map) {
+      setTimeout(() => map.invalidateSize(), 220);
+    }
+  }
+
+  function renderLeftFilters() {
+    if (!el.leftFiltersList) return;
+    const kind = state.filterPanelKind;
+    const catalog = getCatalogByKind(kind);
+    const activeSet = getActiveSetByKind(kind);
+    const rawSource = kind === "transito" ? state.traffic : kind === "eventos" ? state.events : state.crimes;
+    const baseList = filterItems(rawSource, { kind, ignoreTypes: true });
+
+    const counts = {};
+    for (const it of baseList) counts[it.tipo] = (counts[it.tipo] || 0) + 1;
+
+    const allMeta = Object.values(catalog);
+    const totalTypes = allMeta.length;
+    const activeCount = activeSet.size;
+
+    if (el.leftFiltersRatio) {
+      el.leftFiltersRatio.textContent = `${activeCount}/${totalTypes}`;
+    }
+    if (el.leftFiltersHint) {
+      el.leftFiltersHint.textContent =
+        kind === "transito"
+          ? `${totalTypes} tipos de trânsito`
+          : kind === "eventos"
+          ? `${totalTypes} tipos de evento`
+          : `${totalTypes} tipos de crime`;
+    }
+
+    if (el.leftFiltersPanel) {
+      el.leftFiltersPanel.querySelectorAll("[data-filter-kind]").forEach((tab) => {
+        const on = tab.dataset.filterKind === kind;
+        tab.classList.toggle("is-active", on);
+        tab.setAttribute("aria-selected", String(on));
+      });
+    }
+
+    // Badge no botão flutuante "Filtros" indicando quantas categorias têm filtro restrito
+    const restrictedCount =
+      (Object.keys(CRIME_TYPES).length - state.activeCrimeTypes.size) +
+      (Object.keys(EVENT_TYPES).length - state.activeEventTypes.size) +
+      (Object.keys(TRAFFIC_TYPES).length - state.activeTrafficTypes.size);
+    if (el.openFiltersBadge) {
+      el.openFiltersBadge.hidden = restrictedCount === 0;
+      el.openFiltersBadge.textContent = String(restrictedCount);
+    }
+
+    const kindMod = kind === "eventos" ? "left-filter-item--evento" : kind === "transito" ? "left-filter-item--transito" : "";
+    const icoMod = kind === "eventos" ? "left-filter-item__ico--evento" : kind === "transito" ? "left-filter-item__ico--transito" : "";
+    const checkSvg = `<svg viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M2.2 6.2L4.8 8.8L9.8 3.4" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+
+    // Mantém a ordem do catálogo com contagem ao lado, listando TODOS os tipos sem cortar
+    el.leftFiltersList.innerHTML = allMeta
+      .map((meta) => {
+        const cnt = counts[meta.id] || 0;
+        const on = activeSet.has(meta.id);
+        return `
+          <button type="button" class="left-filter-item ${kindMod} ${on ? "" : "is-off"} ${cnt === 0 ? "is-empty" : ""}" data-left-type-id="${meta.id}" aria-pressed="${on}" title="${escapeHtml(meta.label)} — ${escapeHtml(meta.short || "")}">
+            <span class="left-filter-item__ico ${icoMod}" style="background:${meta.color}">${meta.icon}</span>
+            <span class="left-filter-item__body">
+              <span class="left-filter-item__label">${escapeHtml(meta.label)}</span>
+              <span class="left-filter-item__short">${escapeHtml(meta.short || "")}</span>
+            </span>
+            <span class="left-filter-item__cnt">${cnt}</span>
+            <span class="left-filter-item__check">${checkSvg}</span>
+          </button>
+        `;
+      })
+      .join("");
+
+    el.leftFiltersList.querySelectorAll("[data-left-type-id]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const id = btn.dataset.leftTypeId;
+        if (activeSet.has(id)) activeSet.delete(id);
+        else activeSet.add(id);
+        refreshRadarViews();
+      });
+    });
+  }
+
   function refreshRadarViews() {
     updateStatusPills();
     renderMapLayerBar();
+    renderLeftFilters();
     renderRadarMapLayers();
     renderReportContent();
   }
@@ -1652,12 +1672,88 @@
     el.fitBoundsBtn.addEventListener("click", () => fitMapToCity(true));
     el.fitBoundsMobileBtn.addEventListener("click", () => fitMapToCity(true));
 
+    if (el.collapseFiltersBtn) {
+      el.collapseFiltersBtn.addEventListener("click", () => {
+        if (isDesktop()) {
+          state.leftFiltersCollapsed = true;
+          try { localStorage.setItem("radarbr_filters_collapsed", "1"); } catch {}
+        } else {
+          state.mobileFiltersOpen = false;
+        }
+        applyLeftFiltersState();
+      });
+    }
+
+    if (el.openFiltersBtn) {
+      el.openFiltersBtn.addEventListener("click", () => {
+        if (isDesktop()) {
+          state.leftFiltersCollapsed = false;
+          try { localStorage.setItem("radarbr_filters_collapsed", "0"); } catch {}
+        } else {
+          state.mobileFiltersOpen = true;
+        }
+        applyLeftFiltersState();
+      });
+    }
+
+    if (el.leftFiltersBackdrop) {
+      el.leftFiltersBackdrop.addEventListener("click", () => {
+        state.mobileFiltersOpen = false;
+        applyLeftFiltersState();
+      });
+    }
+
+    if (el.leftFiltersPanel) {
+      el.leftFiltersPanel.querySelectorAll("[data-filter-kind]").forEach((tab) => {
+        tab.addEventListener("click", () => {
+          state.filterPanelKind = tab.dataset.filterKind;
+          renderLeftFilters();
+        });
+      });
+    }
+
+    if (el.leftAllTypesBtn) {
+      el.leftAllTypesBtn.addEventListener("click", () => {
+        if (state.filterPanelKind === "transito") state.activeTrafficTypes = new Set(Object.keys(TRAFFIC_TYPES));
+        else if (state.filterPanelKind === "eventos") state.activeEventTypes = new Set(Object.keys(EVENT_TYPES));
+        else state.activeCrimeTypes = new Set(Object.keys(CRIME_TYPES));
+        refreshRadarViews();
+      });
+    }
+
+    if (el.leftClearTypesBtn) {
+      el.leftClearTypesBtn.addEventListener("click", () => {
+        if (state.filterPanelKind === "transito") state.activeTrafficTypes.clear();
+        else if (state.filterPanelKind === "eventos") state.activeEventTypes.clear();
+        else state.activeCrimeTypes.clear();
+        refreshRadarViews();
+      });
+    }
+
+    window.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && state.mobileFiltersOpen) {
+        state.mobileFiltersOpen = false;
+        applyLeftFiltersState();
+      }
+    });
+
     window.addEventListener("resize", () => {
+      if (isDesktop() && state.mobileFiltersOpen) {
+        state.mobileFiltersOpen = false;
+        applyLeftFiltersState();
+      }
       if (map) map.invalidateSize();
     });
   }
 
   async function init() {
+    try {
+      const savedCollapsed = localStorage.getItem("radarbr_filters_collapsed");
+      state.leftFiltersCollapsed = savedCollapsed !== null ? savedCollapsed === "1" : window.innerWidth < 1040;
+    } catch {
+      state.leftFiltersCollapsed = window.innerWidth < 1040;
+    }
+    applyLeftFiltersState();
     bindEvents();
 
     try {
