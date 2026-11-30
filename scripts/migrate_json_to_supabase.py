@@ -7,8 +7,8 @@ Uso:
   python scripts/migrate_json_to_supabase.py --dry-run
 
   # Migrar todas as cidades para o Supabase:
-  $env:SUPABASE_URL="https://hvtgmzkttvtvqbnotfjj.supabase.co"
-  $env:SUPABASE_SERVICE_ROLE_KEY="sb_publishable_CnFBgq8TXpY3GX39F0Q2SA_atCUcLP5"
+  $env:SUPABASE_URL="https://SEU-PROJETO.supabase.co"
+  $env:SUPABASE_SERVICE_ROLE_KEY="sb_secret_SUA_CHAVE_PRIVADA"
   python scripts/migrate_json_to_supabase.py
 
   # Migrar apenas uma cidade:

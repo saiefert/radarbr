@@ -627,6 +627,7 @@ def main() -> int:
         f"Concluído [{final_status}] | lidos={stats['itens_lidos']} | llm={stats['itens_llm']} | "
         f"novos={stats['novos']} | duplicados={stats['duplicados']} | descartados={stats['descartados']} | "
         f"tokens_groq={classifier.tokens_groq} | tokens_gemini={classifier.tokens_gemini} | "
+        f"schema_violations={classifier.schema_violations} | injection_signals={classifier.injection_signals} | "
         f"google_geo={geocoder.google_calls_used} | erros={len(stats['erros'])}"
     )
     return 0

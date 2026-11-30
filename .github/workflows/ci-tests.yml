@@ -1,0 +1,27 @@
+name: RadarBR — Testes & Eval CI
+
+on:
+  push:
+    branches: [master, main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test-and-eval:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repositório
+        uses: actions/checkout@v4
+
+      - name: Configurar Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Executar testes unitários e de segurança de IA
+        run: python -m unittest discover -s tests -v
+
+      - name: Executar eval offline (baseline heurístico)
+        run: python scripts/run_eval.py --providers heuristic --verbose

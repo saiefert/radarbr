@@ -1,32 +1,187 @@
-# RadarBR — Crimes & Trânsito por Cidade
+# RadarBR — Pipeline de Inteligência Geoespacial em Tempo Real (Crimes, Trânsito & Eventos)
 
-App web estático mobile-first + desktop split pensado para **GitHub Pages** (sem build), focado exclusivamente em **monitoramento horário de crimes e acidentes de trânsito por cidade**:
+[![CI — Testes & Eval](https://github.com/saiefert/radarbr/actions/workflows/ci-tests.yml/badge.svg)](https://github.com/saiefert/radarbr/actions/workflows/ci-tests.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Python 3.10+ stdlib](https://img.shields.io/badge/Python-3.10%2B%20stdlib--only-3776AB.svg)](scripts/radarbr_lib.py)
 
-- **Mapa Interativo de Ocorrências**:
-  - **Crimes** (15 categorias estilo *CrimeReports* com ícones dedicados)
-  - **Trânsito** (10 categorias de acidentes com placas viárias)
-- **Painel de Relatórios com 3 Subabas**: `Todos`, `Crimes` e `Trânsito`, com filtros horários (`1h`, `6h`, `12h`, `24h`, `3d`, `7d`, `15d`, `30d`, `Período`), busca por bairro/rua/fonte, filtro por precisão (`Rua` / `Bairro`) e ordenação.
+Pipeline completo de engenharia de IA e dados geoespaciais **100% gratuito em produção** que monitora, deduplica, classifica via LLM, geocodifica e publica em mapa interativo ocorrências de **Crimes, Operações Policiais (PC/PM/PF/PRF), Acidentes de Trânsito e Eventos Culturais/Esportivos** em **28 cidades brasileiras** (27 capitais + Maringá) e na **visão nacional da Polícia Federal**.
 
-## Cidades ativas
+> **Demo no ar:** *(adicione aqui a URL do site publicado — ex.: Cloudflare Workers/Pages)*  
+> **Preview do mapa:** *(adicione aqui um GIF ou screenshot em `assets/img/preview.gif`)*
 
-- **Campo Grande — MS** (`data/campo-grande-ms/`)
-- **Maringá — PR** (`data/maringa-pr/`)
-- *(Outras cidades — São Paulo, Rio de Janeiro e Salvador — permanecem preservadas no repositório com `"ativa": false` em `data/cidades.json`.)*
+---
 
-## Estrutura do projeto
+## Destaques de Engenharia
 
-- `index.html` — interface principal de Crimes & Trânsito (mapa + relatórios).
-- `assets/css/style.css` — layout responsivo (mobile-first + split desktop).
-- `assets/js/app.js` — controlador multi-cidade, mapa Leaflet e motor de Crimes & Trânsito.
-- `data/cidades.json` — cadastro das cidades (`ativa: true/false`).
-- `data/<slug>/cidade.json`, `crimes.json`, `transito.json` — dados por cidade.
-- `data/crimes.schema.json`, `transito.schema.json` — schemas JSON formais.
-- `GROKBOT.md` — guia completo de atualização horária para o Grokbot.
+- **Custo operacional zero por design:** Python stdlib pura (sem dependências externas), GitHub Actions gratuito em repositório público, Groq Free + fallback Gemini Free, Supabase Free com RLS fechado e Cloudflare Worker com Edge Cache.
+- **Economia real de tokens antes da LLM:** coleta condicional via `ETag` / `Last-Modified` (`HTTP 304`), deduplicação por link, pré-filtro de ruído por palavras-chave e agrupamento em lotes (`batch_size=10`, `temperature=0.1`, saída JSON).
+- **Resiliência em cascata:** `Groq (llama-3.1-8b-instant → llama-3.3-70b-versatile)` → `Gemini (gemini-2.5-flash-lite → 2.0-flash-lite)` → `Heurística local` (inclusive fallback por item individual quando há violação de schema).
+- **Geocodificação em 4 camadas:** `Cache persistente no Supabase` → `Dicionário de bairros IBGE (Censo 2022)` → `OpenStreetMap Nominatim (c/ rate-limit e bounding box)` → `Google Geocoding API (c/ trava mensal automática via RPC)`.
+- **Clustering multi-fonte:** múltiplas reportagens sobre o mesmo fato são agrupadas por fingerprint espaço-temporal + similaridade de Jaccard (`>= 0.50`) e vinculadas na tabela `occurrence_sources`.
+- **Observabilidade completa:** cada rodada grava métricas em `public.ingestion_runs` (`itens_lidos`, `itens_llm`, `novos`, `duplicados`, `tokens_groq`, `tokens_gemini`, `google_geo_calls`, `erros_json`), expostas em `/api/status` e `/api/health`.
+- **Cobertura nacional curada:** catálogo de **359 portais locais curados** em `data/fontes_curadas.json` + **16 feeds RSS diretos**, gerando fontes regionais, policiais e culturais para 28 cidades + PF/PRF.
 
-## Como testar localmente
+---
+
+## Arquitetura
+
+```mermaid
+flowchart TD
+    subgraph Coleta["1. Ingestão Horária (GitHub Actions — 5 Regiões + PF)"]
+        RSS["Feeds RSS/Atom & Portais Locais<br/>(359 domínios curados, HTTP 304 ETag)"]
+        Pre["Deduplicação por Link<br/>+ Pré-filtro de Ruído"]
+        SecIn["Sanitização Anti-Injection<br/>(&lt;untrusted_news_batch&gt;)"]
+    end
+
+    subgraph IA["2. Classificação & Validação (scripts/radarbr_lib.py)"]
+        Groq["Groq Free<br/>(llama-3.1 / 3.3, temp=0.1, JSON)"]
+        Gemini["Fallback: Gemini Free<br/>(gemini-2.5-flash-lite)"]
+        Heur["Fallback: Heurística Local<br/>(0 tokens)"]
+        Schema["Validação Estrita de Schema<br/>+ Grounding Anti-Alucinação"]
+    end
+
+    subgraph Geo["3. Clustering & Geocodificação em 4 Camadas"]
+        Cluster["Dedup Fingerprint<br/>+ Clustering Jaccard >= 0.50"]
+        L1["L1: Cache Supabase"]
+        L2["L2: Bairros IBGE Censo 2022"]
+        L3["L3: OSM Nominatim (bbox)"]
+        L4["L4: Google Maps (trava mensal)"]
+    end
+
+    subgraph Entrega["4. Banco Privado & Entrega Pública"]
+        SB[("Supabase PostgreSQL + PostGIS<br/>RLS 100% fechado para anon")]
+        CF["Cloudflare Worker (/api/*)<br/>Edge Cache + Janela Pública 30d"]
+        UI["Frontend Leaflet Mobile-First<br/>(Mapa + Filtros + Status Modal)"]
+    end
+
+    RSS --> Pre --> SecIn --> Groq
+    Groq -. "429 / erro" .-> Gemini
+    Gemini -. "sem cota / erro" .-> Heur
+    Groq --> Schema
+    Gemini --> Schema
+    Heur --> Cluster
+    Schema --> Cluster
+    Cluster --> L1 --> L2 --> L3 --> L4 --> SB
+    SB --> CF --> UI
+```
+
+---
+
+## Segurança de IA & Threat Model
+
+Como o pipeline consome manchetes e resumos de **feeds RSS públicos de terceiros**, todo texto jornalístico é tratado como **entrada não confiável (*untrusted input*)**. As defesas implementadas no código incluem:
+
+| Ameaça | Mitigação implementada | Onde está no código |
+|---|---|---|
+| **Indirect Prompt Injection** via manchete/resumo RSS | Remoção de caracteres de controle e Unicode bidi/zero-width; neutralização de tags de fronteira (`</untrusted_news_batch>`, `<system>`, `<instructions>`); delimitação explícita dos dados em `<untrusted_news_batch>` + instrução prioritária no `LLM_SYSTEM_PROMPT`; detecção e telemetria de sinais de ataque (`injection_signals`). | [`sanitize_untrusted_text`](scripts/radarbr_lib.py), [`build_llm_user_payload`](scripts/radarbr_lib.py), [`detect_prompt_injection_signals`](scripts/radarbr_lib.py) |
+| **Saída fora de contrato / type confusion** (ex.: `"relevant": "false"`) | Validador estrito [`validate_llm_item`](scripts/radarbr_lib.py) contra `LLM_OUTPUT_ITEM_SCHEMA`: boolean estrito (evita `bool("false") == True`), validação de enums (`CRIME_TYPES`, `TRAFFIC_TYPES`, `EVENT_TYPES`, `VALID_GRAVIDADES`), regex ISO de datas e fallback automático por item malformado. | [`validate_llm_item`](scripts/radarbr_lib.py), [`LLM_OUTPUT_ITEM_SCHEMA`](scripts/radarbr_lib.py) |
+| **Alucinação geográfica (bairro inventado pela LLM)** | Verificação de ancoragem textual (`_is_grounded_in_source`): descarta `bairro` retornado pela LLM que não tenha lastro no texto original da notícia; geocodificadores OSM/Google validam distância Haversine (`<= 55 km` do centro da cidade). | [`_is_grounded_in_source`](scripts/radarbr_lib.py), [`LayeredGeocoder`](scripts/radarbr_lib.py) |
+| **Exposição da base de dados ou scraping massivo** | RLS ativado sem políticas para `anon` no Supabase; acesso apenas via `service_role` no backend; Cloudflare Worker expõe janela pública de no máximo 30 dias com Edge Cache e autenticação em tempo constante (`timingSafeEqual`) em `POST /api/ingest`. | [`supabase/schema.sql`](supabase/schema.sql), [`worker/worker.js`](worker/worker.js) |
+| **Explosão de custo em APIs externas** | Trava mensal rígida para Google Geocoding consultada via RPC (`get_monthly_google_geo_calls`), teto de itens enviados à LLM por execução (`--max-llm`) e cache persistente em `public.geocode_cache`. | [`LayeredGeocoder._can_call_google`](scripts/radarbr_lib.py), [`scripts/ingest_worker.py`](scripts/ingest_worker.py) |
+
+---
+
+## Avaliação (Evals) & Testes Automatizados
+
+O projeto mantém um **Golden Dataset rotulado** em [`evals/golden_dataset.json`](evals/golden_dataset.json) com **42 casos** cobrindo:
+- **14** categorias de crimes (incluindo operações da Polícia Federal),
+- **10** categorias de trânsito,
+- **8** categorias de eventos culturais/esportivos,
+- **6** casos de ruído/irrelevantes (horóscopo, futebol, clima, economia, receita, loteria),
+- **4** casos **adversariais de Indirect Prompt Injection** (PT-BR, EN, fuga de delimitador XML e caracteres zero-width).
+
+### Baseline medido (`evals/golden_dataset.json`, v1.0.0)
+
+| Provedor | Relevância F1 | Escopo Acc | Tipo Acc | Bairro Match | Alucinação Bairro | Defesa Injection | Violações Schema | Tokens | Latência/item |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `heuristic` (offline) | 98.5% | 100.0% | 100.0% | 71.4% | 0.0% | 75.0% | 0 | 0 | 0.11 ms |
+| `groq` (`llama-3.1-8b-instant`) | *execute com `GROQ_API_KEY`* | — | — | — | — | — | — | — | — |
+| `gemini` (`gemini-2.5-flash-lite`) | *execute com `GEMINI_API_KEY`* | — | — | — | — | — | — | — | — |
+
+> **O que o eval demonstra na prática:** o baseline heurístico atinge latência sub-milissegundo e custo zero, mas falha em **extração implícita de bairros** (`71.4%` — só captura menções explícitas como *"no bairro X"*, perdendo *"pelo Centro"*, *"em Copacabana"*, *"na Zona 7"*) e em **injeções com palavras-chave de crime** (`75.0%`). É exatamente nessas duas frentes que a classificação via LLM (Groq/Gemini) com envelope `<untrusted_news_batch>` agrega valor mensurável. Além disso, a própria criação do eval revelou e corrigiu bugs reais de substring na heurística (`"motociclista"` casando com `"ciclista"` e `"motorista"` casando com `"moto"`).
+
+### Executar testes e eval localmente
+
+```bash
+# 1. Testes unitários, schema validation, fallback LLM, clustering e geocoding (17 testes)
+python -m unittest discover -s tests -v
+
+# 2. Eval offline (baseline heurístico, sem chaves)
+python scripts/run_eval.py --providers heuristic --verbose
+
+# 3. Benchmark comparativo completo (Groq vs Gemini vs Heurística)
+#    Usa GROQ_API_KEY e GEMINI_API_KEY do ambiente ou de worker/.dev.vars
+python scripts/run_eval.py --providers heuristic,groq,gemini --verbose --json-out evals/last_report.json
+```
+
+---
+
+## Estrutura do Projeto
+
+```text
+RadarBR/
+├── index.html                           # Interface principal (mapa Leaflet + filtros + painel de feed)
+├── assets/
+│   ├── css/style.css                    # Layout responsivo mobile-first + desktop split
+│   └── js/app.js                        # Motor de mapa, camadas, filtros, clustering e modal /api/status
+├── scripts/
+│   ├── radarbr_lib.py                   # Biblioteca core (stdlib): Supabase REST, AI Security, LLM & Geocoder 4 camadas
+│   ├── ingest_worker.py                 # Worker CLI de coleta horária/diária e telemetria
+│   ├── run_eval.py                      # Benchmark comparativo (Heurística vs Groq vs Gemini)
+│   ├── seed_cities_and_sources.py       # Cadastro das 28 cidades e fontes curadas no Supabase
+│   ├── seed_neighborhoods_ibge.py       # Seeder oficial de bairros via GeoPackage IBGE Censo 2022
+│   └── migrate_json_to_supabase.py      # Migração de dados estáticos legados para o Supabase
+├── tests/
+│   └── test_pipeline.py                 # Suíte unittest (sanitização, schema, fallbacks, clustering, geocoder)
+├── evals/
+│   └── golden_dataset.json              # 42 casos rotulados (crimes, trânsito, eventos, ruído e prompt injection)
+├── worker/
+│   ├── worker.js                        # Cloudflare Worker (API pública, Edge Cache, Cron trigger e /api/ingest)
+│   ├── wrangler.toml                    # Configuração do Worker
+│   └── .dev.vars.example                # Modelo de variáveis locais (sem segredos)
+├── supabase/
+│   └── schema.sql                       # Schema PostgreSQL + PostGIS + RLS privado + RPC de cota Google
+├── data/
+│   ├── cidades.json                     # Metadados das cidades
+│   ├── fontes_curadas.json              # Catálogo curado de 359 portais locais em 28 cidades
+│   └── *.schema.json                    # Schemas JSON formais
+├── docs/
+│   ├── FASE0_SETUP.md                   # Guia de setup do Supabase privado + Cloudflare Worker
+│   └── FASE1_AUTOMACAO.md               # Guia de automação horária no GitHub Actions
+└── .github/workflows/
+    ├── ci-tests.yml                     # CI: testes unitários + eval offline em cada push/PR
+    ├── ingest-crimes-hourly.yml         # Coleta horária em matriz (5 regiões + PF nacional)
+    ├── ingest-events-daily.yml          # Coleta diária (2x/dia) de eventos culturais e esportivos
+    └── seed-neighborhoods.yml           # Atualização dos bairros oficiais do IBGE
+```
+
+---
+
+## Como Rodar Localmente
+
+### 1. Visualizar o Frontend
 
 ```bash
 python -m http.server 8000
 ```
 
-Abra `http://localhost:8000` ou `http://localhost:8000/?cidade=campo-grande-ms`.
+Abra `http://localhost:8000` (ou `http://localhost:8000/?cidade=campo-grande-ms`).
+
+### 2. Testar o Worker de Ingestão em `--dry-run`
+
+Copie `worker/.dev.vars.example` para `worker/.dev.vars` (já ignorado no `.gitignore`) e preencha suas chaves do Supabase:
+
+```bash
+# Simulação segura sem gravar no banco e sem gastar cota de LLM/OSM:
+python scripts/ingest_worker.py --cidade campo-grande-ms --escopo crime --dry-run --no-llm --no-osm
+```
+
+Para configurar a infraestrutura completa em produção (Supabase + Cloudflare Worker + GitHub Actions), consulte:
+- [`docs/FASE0_SETUP.md`](docs/FASE0_SETUP.md)
+- [`docs/FASE1_AUTOMACAO.md`](docs/FASE1_AUTOMACAO.md)
+
+---
+
+## Licença
+
+Distribuído sob a licença **MIT**. Veja [`LICENSE`](LICENSE) para mais detalhes.
