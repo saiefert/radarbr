@@ -1,4 +1,4 @@
-name: RadarBR — Seed de Bairros das 27 Capitais (OSM/Overpass)
+name: RadarBR — Seed de Bairros das 27 Capitais (IBGE Censo 2022)
 
 on:
   workflow_dispatch:
