@@ -113,7 +113,7 @@
     },
     agressao: {
       id: "agressao", label: "Agressão", short: "Lesão corporal, briga, ameaça", color: "#b45309",
-      icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 3.5L5.5 13h6l-1 7.5L18.5 11h-6l.5-7.5z"/></svg>`,
+      icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 13.5V8.5a1.5 1.5 0 0 1 3 0a1.5 1.5 0 0 1 3 0a1.5 1.5 0 0 1 3 0a1.5 1.5 0 0 1 3 0v6c0 2.2-1.2 3.6-2.5 4.3V21M6 13.5c0 2.3 1.2 4 2.5 4.8V21"/><path d="M9 8.5v2.5M12 8.5v2.5M15 8.5v2.5"/><path d="M6 11.5h7.5a1.6 1.6 0 0 1 0 3.2H11"/><path d="M3.5 4.5l1.3 1.3M12 2.5v1.6M20.5 4.5l-1.3 1.3"/></svg>`,
     },
     violencia_domestica: {
       id: "violencia_domestica", label: "Doméstica", short: "Lei Maria da Penha, medida protetiva", color: "#9f1239",
