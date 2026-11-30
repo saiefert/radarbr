@@ -3,11 +3,11 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>RadarBR — Crimes, Eventos &amp; Trânsito por Cidade</title>
-  <meta name="description" content="Mapa interativo atualizado de hora em hora com ocorrências policiais (PC/PM/PF), eventos culturais/esportivos e trânsito por cidade no Brasil.">
+  <title>RadarBR — Radar Urbano por Cidade &amp; Bairro</title>
+  <meta name="description" content="Mapa interativo em tempo real com segurança, trânsito, eventos e estatísticas por bairro nas cidades do Brasil.">
   <!-- Opcional: informe a URL do seu Cloudflare Worker (ex: https://radarbr-api.seu-subdominio.workers.dev) -->
   <meta name="radarbr-api-base" content="">
-  <meta name="theme-color" content="#991b1b">
+  <meta name="theme-color" content="#0f172a">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
@@ -28,33 +28,47 @@
     <a class="brand" href="./" aria-label="RadarBR — Início">
       <span class="brand__mark" aria-hidden="true">
         <svg viewBox="0 0 36 36" fill="none">
-          <rect width="36" height="36" rx="10" fill="#111827"/>
-          <circle cx="18" cy="18" r="12.5" stroke="#ef4444" stroke-opacity="0.38" stroke-width="1.8"/>
-          <circle cx="18" cy="18" r="7.5" stroke="#f59e0b" stroke-opacity="0.65" stroke-width="1.8"/>
-          <path d="M18 18L26.5 10.5" stroke="#f87171" stroke-width="2" stroke-linecap="round"/>
-          <circle cx="18" cy="18" r="2.8" fill="#ef4444"/>
-          <circle cx="24.5" cy="12.5" r="1.9" fill="#fbbf24"/>
+          <rect width="36" height="36" rx="10" fill="#0f172a"/>
+          <circle cx="18" cy="18" r="12" stroke="#94a3b8" stroke-opacity="0.32" stroke-width="1.6"/>
+          <circle cx="18" cy="18" r="7" stroke="#cbd5e1" stroke-opacity="0.52" stroke-width="1.6"/>
+          <path d="M18 18L26 10.5" stroke="#e2e8f0" stroke-width="1.9" stroke-linecap="round"/>
+          <circle cx="18" cy="18" r="2.5" fill="#dc2626"/>
+          <circle cx="24.5" cy="12" r="1.8" fill="#f59e0b"/>
         </svg>
       </span>
       <span class="brand__text">
         <strong>RadarBR</strong>
-        <small id="brandSubtitle">Crimes, Eventos &amp; Trânsito · Tempo Real</small>
+        <small id="brandSubtitle">Radar Urbano · Tempo Real</small>
       </span>
     </a>
 
+    <!-- Searchable City Selector (scales cleanly from 28 to 5,570 municipalities) -->
     <div class="city-bar">
-      <label class="city-picker" aria-label="Selecionar cidade">
-        <svg class="ico city-picker__ico" viewBox="0 0 20 20" fill="none" aria-hidden="true">
-          <path d="M10 17.5s5.5-4.7 5.5-9.2a5.5 5.5 0 1 0-11 0c0 4.5 5.5 9.2 5.5 9.2z" stroke="currentColor" stroke-width="1.8"/>
-          <circle cx="10" cy="8.3" r="2" stroke="currentColor" stroke-width="1.6"/>
-        </svg>
-        <select id="citySelect" aria-label="Cidade ativa">
-          <option value="campo-grande-ms">Campo Grande — MS</option>
-          <option value="maringa-pr">Maringá — PR</option>
-        </select>
-      </label>
+      <div class="city-combo" id="cityCombo">
+        <button type="button" class="city-combo__trigger" id="cityComboTrigger" aria-haspopup="listbox" aria-expanded="false" aria-label="Selecionar cidade">
+          <svg class="ico city-combo__pin" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+            <path d="M10 17.5s5.5-4.7 5.5-9.2a5.5 5.5 0 1 0-11 0c0 4.5 5.5 9.2 5.5 9.2z" stroke="currentColor" stroke-width="1.7"/>
+            <circle cx="10" cy="8.3" r="2" stroke="currentColor" stroke-width="1.6"/>
+          </svg>
+          <span class="city-combo__value" id="cityComboValue">Campo Grande — MS</span>
+          <svg class="ico city-combo__chev" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+            <path d="M5.5 7.75L10 12.25l4.5-4.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </button>
 
-      <button type="button" class="refresh-pill-btn" id="refreshFeedBtn" title="Verificar atualizações agora" aria-label="Atualizar dados">
+        <div class="city-combo__popover" id="cityComboPopover" hidden>
+          <div class="city-combo__search">
+            <svg class="ico" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+              <circle cx="9" cy="9" r="5.8" stroke="currentColor" stroke-width="1.7"/>
+              <path d="M13.5 13.5L17 17" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+            </svg>
+            <input id="citySearchInput" type="search" placeholder="Buscar cidade ou UF…" autocomplete="off" aria-label="Filtrar cidades">
+          </div>
+          <div class="city-combo__list" id="cityComboList" role="listbox" aria-label="Cidades disponíveis"></div>
+        </div>
+      </div>
+
+      <button type="button" class="icon-pill-btn" id="refreshFeedBtn" title="Verificar atualizações agora" aria-label="Atualizar dados">
         <svg class="ico" viewBox="0 0 20 20" fill="none" aria-hidden="true">
           <path d="M16.2 10a6.2 6.2 0 1 1-1.6-4.2M16.2 3.8v2.9h-2.9" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
         </svg>
@@ -66,6 +80,15 @@
         <span class="feed-pill__dot"></span>
         <span id="feedStatusText">Carregando…</span>
       </button>
+
+      <button type="button" class="feed-toggle-btn" id="toggleFeedPanelBtn" title="Mostrar ou recolher lista de notícias" aria-expanded="true">
+        <svg class="ico" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+          <rect x="3" y="4" width="14" height="12" rx="2.2" stroke="currentColor" stroke-width="1.7"/>
+          <path d="M12.5 4v12" stroke="currentColor" stroke-width="1.7"/>
+        </svg>
+        <span>Notícias</span>
+        <span class="feed-toggle-btn__cnt" id="headerFeedCount">0</span>
+      </button>
     </div>
   </header>
 
@@ -73,40 +96,59 @@
   <main class="workspace" id="workspace">
 
     <!-- MAP STAGE -->
-    <section class="map-stage" id="mapStage" aria-label="Mapa interativo de crimes, eventos e trânsito">
+    <section class="map-stage" id="mapStage" aria-label="Mapa interativo de ocorrências urbanas">
       <div id="map" class="map-canvas"></div>
 
-      <!-- Mobile backdrop for floating filters drawer -->
-      <div class="left-filters-backdrop" id="leftFiltersBackdrop" hidden></div>
+      <!-- Mobile backdrop for floating left control drawer -->
+      <div class="left-panel-backdrop" id="leftPanelBackdrop" hidden></div>
 
-      <!-- Floating button to expand filters card (when collapsed on desktop or on mobile) -->
-      <button type="button" class="filters-open-btn" id="openFiltersBtn" title="Abrir camadas e filtros" aria-label="Abrir camadas e filtros">
+      <!-- Floating button to expand left controls (collapsed on desktop or closed on mobile) -->
+      <button type="button" class="panel-open-btn panel-open-btn--left" id="openLeftPanelBtn" title="Abrir filtros e bairros" aria-label="Abrir filtros e bairros">
         <svg class="ico" viewBox="0 0 20 20" fill="none" aria-hidden="true">
-          <path d="M3 5h14l-5.2 6.1v4.4l-3.6-1.6v-2.8L3 5z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+          <path d="M3.5 5.5h13M5.5 10h9M7.5 14.5h5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
         </svg>
-        <span>Camadas &amp; Filtros</span>
-        <span class="filters-open-btn__count" id="openFiltersCount">0</span>
-        <span class="filters-open-btn__badge" id="openFiltersBadge" hidden>0</span>
+        <span>Filtros &amp; Bairros</span>
+        <span class="panel-open-btn__count" id="openLeftCount">0</span>
+        <span class="panel-open-btn__badge" id="openLeftBadge" hidden>0</span>
       </button>
 
-      <!-- FLOATING COLLAPSIBLE ACCORDION CARD: LAYERS + FULL ICON FILTERS -->
-      <aside class="left-filters" id="leftFiltersPanel" aria-label="Camadas e filtros por tipo">
-        <div class="left-filters__head">
-          <div class="left-filters__title">
-            <svg class="ico" viewBox="0 0 20 20" fill="none" aria-hidden="true">
-              <path d="M3 5h14l-5.2 6.1v4.4l-3.6-1.6v-2.8L3 5z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>
-            </svg>
-            <strong>Camadas &amp; Filtros</strong>
-            <span class="left-filters__ratio" id="leftFiltersTotal">0</span>
+      <!-- Floating button to re-open right feed drawer when collapsed on desktop -->
+      <button type="button" class="panel-open-btn panel-open-btn--right" id="openRightFeedBtn" title="Abrir lista de notícias" aria-label="Abrir lista de notícias">
+        <svg class="ico" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+          <path d="M4 5.5h12M4 10h12M4 14.5h8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+        </svg>
+        <span>Notícias</span>
+        <span class="panel-open-btn__count" id="openRightCount">0</span>
+      </button>
+
+      <!-- LEFT CONTROL PANEL: FILTROS (CLICK-TO-FOCUS) + BAIRROS (STATS) -->
+      <aside class="left-panel" id="leftPanel" aria-label="Filtros, camadas e estatísticas por bairro">
+        <div class="left-panel__head">
+          <div class="left-panel__tabs" role="tablist" aria-label="Seções do menu">
+            <button type="button" class="left-panel__tab is-active" data-left-tab="filtros" role="tab" aria-selected="true">
+              <span>Filtros</span>
+              <span class="left-panel__tab-cnt" id="leftPanelTotal">0</span>
+            </button>
+            <button type="button" class="left-panel__tab" data-left-tab="bairros" role="tab" aria-selected="false">
+              <span>Bairros</span>
+              <span class="left-panel__tab-cnt" id="leftBairrosTotal">0</span>
+            </button>
           </div>
-          <button type="button" class="left-filters__collapse" id="collapseFiltersBtn" title="Recolher filtros" aria-label="Recolher filtros">
+          <button type="button" class="left-panel__collapse" id="collapseLeftPanelBtn" title="Recolher menu" aria-label="Recolher menu">
             <svg class="ico" viewBox="0 0 20 20" fill="none" aria-hidden="true">
-              <path d="M12.5 5L7.5 10l5 5" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+              <path d="M12.5 5L7.5 10l5 5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
             </svg>
           </button>
         </div>
 
-        <div class="left-filters__body" id="leftFiltersBody"></div>
+        <!-- Active neighborhood / focus banner (shown only when filtered) -->
+        <div class="left-panel__active-bar" id="leftActiveBar" hidden></div>
+
+        <!-- Tab 1: Filters (Time window, precision, layers + click-to-focus categories) -->
+        <div class="left-panel__body" id="leftFiltersBody" role="tabpanel"></div>
+
+        <!-- Tab 2: Neighborhood statistics & ranking -->
+        <div class="left-panel__body" id="leftBairrosBody" role="tabpanel" hidden></div>
       </aside>
 
       <!-- Mobile floating update pill -->
@@ -121,7 +163,7 @@
           <svg class="ico" viewBox="0 0 20 20" fill="none" aria-hidden="true">
             <path d="M10 3L2.5 7L10 11L17.5 7L10 3Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>
             <path d="M2.5 10.5L10 14.5L17.5 10.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
-            <path d="M2.5 14L10 18L17.5 14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" opacity="0.65"/>
+            <path d="M2.5 14L10 18L17.5 14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" opacity="0.6"/>
           </svg>
           <small id="cycleBasemapLabel">Clean</small>
         </button>
@@ -141,7 +183,7 @@
           <button type="button" class="map-pill" data-basemap="satellite">Satélite</button>
         </div>
 
-        <button type="button" class="map-fit-btn" id="fitBoundsBtn" title="Enquadrar pontos da cidade">
+        <button type="button" class="map-fit-btn" id="fitBoundsBtn" title="Enquadrar pontos no mapa">
           <svg class="ico" viewBox="0 0 20 20" fill="none" aria-hidden="true">
             <path d="M4 8V4H8M12 4H16V8M16 12V16H12M8 16H4V12" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
           </svg>
@@ -149,17 +191,17 @@
         </button>
 
         <span class="map-legend-inline">
-          <span class="map-legend-chip"><span class="map-legend-shape map-legend-shape--crime"></span>Crimes</span>
-          <span class="map-legend-chip"><span class="map-legend-shape map-legend-shape--evento"></span>Eventos</span>
+          <span class="map-legend-chip"><span class="map-legend-shape map-legend-shape--crime"></span>Segurança</span>
           <span class="map-legend-chip"><span class="map-legend-shape map-legend-shape--traffic"></span>Trânsito</span>
+          <span class="map-legend-chip"><span class="map-legend-shape map-legend-shape--evento"></span>Eventos</span>
           <span class="map-legend-chip"><span class="map-legend-shape map-legend-shape--approx"></span>Aprox.</span>
         </span>
       </div>
     </section>
 
-    <!-- RIGHT SIDEBAR: RADAR REPORTS (TODOS / CRIMES / TRÂNSITO) -->
-    <aside class="sidebar" id="sidebar" aria-label="Painel de relatórios">
-      <section class="report-view" id="reportView" aria-label="Relatórios de crimes e trânsito"></section>
+    <!-- RIGHT COLLAPSIBLE FEED DRAWER (NEWS LIST ONLY) -->
+    <aside class="feed-drawer" id="feedDrawer" aria-label="Lista de notícias e ocorrências">
+      <section class="report-view" id="reportView" aria-label="Feed de notícias"></section>
     </aside>
   </main>
 
@@ -167,19 +209,27 @@
   <nav class="bottom-nav" id="bottomNav" aria-label="Navegação mobile">
     <button type="button" class="bottom-nav__btn is-active" data-tab-btn="mapa">
       <svg class="ico" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-        <path d="M3.5 6.5L9 4L15 6.5L20.5 4V17.5L15 20L9 17.5L3.5 20V6.5Z" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"/>
-        <path d="M9 4V17.5M15 6.5V20" stroke="currentColor" stroke-width="1.7"/>
+        <path d="M3.5 6.5L9 4L15 6.5L20.5 4V17.5L15 20L9 17.5L3.5 20V6.5Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+        <path d="M9 4V17.5M15 6.5V20" stroke="currentColor" stroke-width="1.6"/>
       </svg>
       <span>Mapa</span>
     </button>
 
-    <button type="button" class="bottom-nav__btn bottom-nav__btn--reports" data-tab-btn="relatorios">
-      <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-        <path d="M12 3l7.5 3v5.5c0 4.8-3.2 8.7-7.5 9.8-4.3-1.1-7.5-5-7.5-9.8V6L12 3z"/>
-        <path d="M12 8.5v4.5"/>
-        <circle cx="12" cy="16.2" r="0.9" fill="currentColor" stroke="none"/>
+    <button type="button" class="bottom-nav__btn" data-tab-btn="bairros">
+      <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M4 19.5h16"/>
+        <path d="M6.5 19.5V12h3.5v7.5"/>
+        <path d="M11.5 19.5V7.5H15v12"/>
+        <path d="M16.5 19.5V14H20v5.5"/>
       </svg>
-      <span>Relatórios</span>
+      <span>Bairros</span>
+    </button>
+
+    <button type="button" class="bottom-nav__btn bottom-nav__btn--reports" data-tab-btn="relatorios">
+      <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M5 6h14M5 12h14M5 18h9"/>
+      </svg>
+      <span>Notícias</span>
       <span class="bottom-nav__pill" id="navReportsCount" hidden>0</span>
     </button>
   </nav>

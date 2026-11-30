@@ -1,4 +1,4 @@
-/* RadarBR — Multi-City Real-Time Crime, Events & Traffic Radar (Todos / Crimes / Eventos / Trânsito) */
+/* RadarBR — Editorial Urban Radar (Left Controls + Neighborhood Stats + Collapsible Right Feed) */
 (() => {
   "use strict";
 
@@ -23,6 +23,38 @@
     { id: "satellite", label: "Satélite" },
   ];
 
+  // Censo 2022 population order: most populous capitals first, then most populous cities
+  const CITY_POPULATION_FALLBACK = {
+    "sao-paulo-sp": 11451999,
+    "rio-de-janeiro-rj": 6211223,
+    "brasilia-df": 2817381,
+    "fortaleza-ce": 2428708,
+    "salvador-ba": 2417678,
+    "belo-horizonte-mg": 2315560,
+    "manaus-am": 2063689,
+    "curitiba-pr": 1773718,
+    "recife-pe": 1488920,
+    "goiania-go": 1437366,
+    "porto-alegre-rs": 1332845,
+    "belem-pa": 1303403,
+    "sao-luis-ma": 1037775,
+    "maceio-al": 957916,
+    "campo-grande-ms": 898100,
+    "teresina-pi": 866300,
+    "joao-pessoa-pb": 833932,
+    "natal-rn": 751300,
+    "cuiaba-mt": 650877,
+    "aracaju-se": 602757,
+    "florianopolis-sc": 537211,
+    "porto-velho-ro": 460434,
+    "macapa-ap": 442933,
+    "maringa-pr": 409657,
+    "boa-vista-rr": 413486,
+    "rio-branco-ac": 364756,
+    "vitoria-es": 322869,
+    "palmas-to": 302692,
+  };
+
   const NATIONAL_PF_CITY = {
     slug: "brasil-pf",
     nome: "Brasil",
@@ -31,159 +63,161 @@
     rotulo: "Brasil — Polícia Federal / PRF",
     capital: false,
     national: true,
+    populacao: 203080756,
     centro: { lat: -14.235, lng: -51.9253 },
     zoom: 4,
     ativa: true,
   };
 
   const UI_ICONS = {
-    shieldAlert: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l7.5 3v5.5c0 4.8-3.2 8.7-7.5 9.8-4.3-1.1-7.5-5-7.5-9.8V6L12 3z"/><path d="M12 8.5v4.5"/><circle cx="12" cy="16.2" r="0.9" fill="currentColor" stroke="none"/></svg>`,
-    sparkle: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l2.2 6.2L20.5 11l-6.3 1.8L12 19l-2.2-6.2L3.5 11l6.3-1.8L12 3z" fill="currentColor" fill-opacity="0.2"/></svg>`,
-    trafficAlert: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3L21 12L12 21L3 12L12 3z"/><path d="M12 8.2v4.3"/><circle cx="12" cy="15.8" r="0.9" fill="currentColor" stroke="none"/></svg>`,
-    radar: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><path d="M12 12l6.2-6.2"/><circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none"/></svg>`,
+    shield: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5l7 2.8v5.2c0 4.5-3 8.2-7 9.2-4-1-7-4.7-7-9.2V6.3l7-2.8z"/></svg>`,
+    traffic: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5L20.5 12 12 20.5 3.5 12 12 3.5z"/><path d="M12 8.5v4"/><circle cx="12" cy="15.5" r="0.8" fill="currentColor" stroke="none"/></svg>`,
+    calendar: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="5.5" width="16" height="14.5" rx="2"/><path d="M8 3.5v3.5M16 3.5v3.5M4 10h16"/></svg>`,
+    news: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 6.5h14M5 12h14M5 17.5h9"/></svg>`,
+    pin: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20.5s6.5-5.3 6.5-10.5a6.5 6.5 0 1 0-13 0c0 5.2 6.5 10.5 6.5 10.5z"/><circle cx="12" cy="10" r="2.2"/></svg>`,
   };
 
-  // CrimeReports-style catalog (15 categories)
+  // Sober, editorial civic palette + crisp 1.8px stroke icons (15 crime categories)
   const CRIME_TYPES = {
     homicidio: {
-      id: "homicidio", label: "Homicídio / Letal", short: "Homicídio, latrocínio, feminicídio", color: "#991b1b",
-      icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19.8 4.2C19.8 8.6 17.4 12.2 12.6 16.2L9.4 13L19.8 4.2z" fill="currentColor"/><path d="M8 11.8l5.8 5.8" stroke-width="2.1"/><path d="M10.2 15.2L5.5 19.9" stroke-width="3.2"/></svg>`,
+      id: "homicidio", label: "Homicídio / Letal", short: "Homicídio, latrocínio, feminicídio", color: "#7f1d1d",
+      icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M9 9l6 6M15 9l-6 6"/></svg>`,
     },
     roubo: {
-      id: "roubo", label: "Roubo / Assalto", short: "Assalto, mão armada, arrastão", color: "#dc2626",
-      icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 11c0-3.5 3.4-6 8-6s8 2.5 8 6v2.2c0 3.2-3.4 5.8-8 5.8s-8-2.6-8-5.8V11z"/><path d="M4.5 11.5h15v2.2c0 .6-.5 1.1-1.1 1.1h-3.3c-.9 0-1.5-.5-2-1.2l-1.1-1.4-1.1 1.4c-.5.7-1.1 1.2-2 1.2H5.6c-.6 0-1.1-.5-1.1-1.1v-2.2z" fill="currentColor" fill-opacity="0.3"/><circle cx="8.8" cy="12.6" r="1" fill="currentColor" stroke="none"/><circle cx="15.2" cy="12.6" r="1" fill="currentColor" stroke="none"/></svg>`,
+      id: "roubo", label: "Roubo / Assalto", short: "Assalto, mão armada, arrastão", color: "#991b1b",
+      icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 10.5c0-3 3.2-5 7.5-5s7.5 2 7.5 5v2c0 2.8-3.2 5-7.5 5s-7.5-2.2-7.5-5v-2z"/><path d="M5.5 11.2h13"/><circle cx="9.2" cy="12.5" r="0.9" fill="currentColor" stroke="none"/><circle cx="14.8" cy="12.5" r="0.9" fill="currentColor" stroke="none"/></svg>`,
     },
     furto: {
-      id: "furto", label: "Furto", short: "Celular, bike, comércio, fios", color: "#d97706",
-      icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="14.5" cy="5.5" r="2"/><path d="M12.5 9.5l-3 2.5-2.5-.5"/><path d="M12.5 9.5l3 2 2.5-1"/><path d="M12.5 9.5l-1.5 5 3.5 2.5-.5 3.5"/><path d="M11 14.5l-3.5 2.5-2 3"/><path d="M4.5 9.5c0-1 .8-1.8 1.8-1.8h1.4c1 0 1.8.8 1.8 1.8v2.2a2.5 2.5 0 0 1-5 0V9.5z" fill="currentColor" fill-opacity="0.28"/></svg>`,
+      id: "furto", label: "Furto", short: "Celular, comércio, bicicleta, fios", color: "#b45309",
+      icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.5 9.5h11l-1 10H7.5l-1-10z"/><path d="M9 9.5V7.5a3 3 0 0 1 6 0v2"/><path d="M12 13v3"/></svg>`,
     },
     invasao: {
-      id: "invasao", label: "Invasão / Arromb.", short: "Arrombamento, invasão domiciliar", color: "#b45309",
-      icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 11L12 4l8.5 7"/><path d="M5.5 10.5V20h13v-9.5"/><path d="M9.5 20v-7.5l4.8-1.4V20" fill="currentColor" fill-opacity="0.28"/><circle cx="12.6" cy="15.8" r="0.9" fill="currentColor" stroke="none"/></svg>`,
+      id: "invasao", label: "Invasão / Arromb.", short: "Arrombamento residencial ou comercial", color: "#9a3412",
+      icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 10.5L12 4.5l8 6"/><path d="M6 10v9.5h12V10"/><path d="M10 19.5v-5.5h4v5.5"/></svg>`,
     },
     veiculo: {
-      id: "veiculo", label: "Veículo (Furto/Roubo)", short: "Carro, moto, caminhonete", color: "#ca8a04",
-      icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 13.5l1.6-4.4A2 2 0 0 1 7 7.8h6.2"/><path d="M3.5 13.5h17v4h-2v-1.3H5.5v1.3h-2v-4z"/><path d="M20.5 13.5l-1.1-3"/><circle cx="7" cy="13.5" r="1.2" fill="currentColor" stroke="none"/><circle cx="17" cy="13.5" r="1.2" fill="currentColor" stroke="none"/><path d="M18.5 4v4"/><circle cx="18.5" cy="10.2" r="0.9" fill="currentColor" stroke="none"/></svg>`,
+      id: "veiculo", label: "Veículo", short: "Furto ou roubo de carro e moto", color: "#854d0e",
+      icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 13.5l1.6-4.2A1.8 1.8 0 0 1 7.8 8h8.4a1.8 1.8 0 0 1 1.7 1.3l1.6 4.2"/><rect x="4" y="13.5" width="16" height="4.2" rx="1.2"/><circle cx="7.5" cy="15.6" r="0.9" fill="currentColor" stroke="none"/><circle cx="16.5" cy="15.6" r="0.9" fill="currentColor" stroke="none"/></svg>`,
     },
     trafico: {
-      id: "trafico", label: "Tráfico / Drogas", short: "Entorpecentes, ponto de tráfico", color: "#7c3aed",
-      icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.5 6.5l7 7a4.2 4.2 0 1 1-6 6l-7-7a4.2 4.2 0 1 1 6-6z"/><path d="M8.5 15.5l7-7"/><path d="M11.5 18.5a4.2 4.2 0 0 0 6-6l-2-2-6 6 2 2z" fill="currentColor" fill-opacity="0.3"/></svg>`,
+      id: "trafico", label: "Tráfico / Drogas", short: "Entorpecentes e apreensões", color: "#5b21b6",
+      icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.5 6.5l7 7a4 4 0 1 1-5.7 5.7l-7-7a4 4 0 1 1 5.7-5.7z"/><path d="M8.5 15.5l7-7"/></svg>`,
     },
     agressao: {
-      id: "agressao", label: "Agressão / Violência", short: "Lesão corporal, briga, ameaça", color: "#ea580c",
-      icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 11.5V8.3a1.5 1.5 0 0 1 3 0V11M9 11V7a1.5 1.5 0 0 1 3 0v4M12 11V7.3a1.5 1.5 0 0 1 3 0V11M15 11V8.5a1.5 1.5 0 0 1 3 0v5c0 2.9-1.9 5-4.8 5.4V21H8.8v-2.2C6.9 18 6 16.3 6 14.3v-2.8z" fill="currentColor" fill-opacity="0.22"/><path d="M6 11.5h6.5a1.5 1.5 0 0 1 0 3H9.2"/></svg>`,
+      id: "agressao", label: "Agressão / Lesão", short: "Lesão corporal, briga, ameaça", color: "#c2410c",
+      icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 3.5L5.5 13h6l-1 7.5L18.5 11h-6l.5-7.5z"/></svg>`,
     },
     violencia_domestica: {
-      id: "violencia_domestica", label: "Violência Doméstica", short: "Maria da Penha, medida protetiva", color: "#e11d48",
-      icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 11L12 4l8.5 7"/><path d="M6 10.5V20h12v-9.5"/><path d="M12 10.5v4"/><circle cx="12" cy="17.2" r="1" fill="currentColor" stroke="none"/></svg>`,
+      id: "violencia_domestica", label: "Violência Doméstica", short: "Lei Maria da Penha, medida protetiva", color: "#881337",
+      icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 10.5L12 4.5l8 6"/><path d="M6.5 10.5v9h11v-9"/><path d="M12 10.5v3.5"/><circle cx="12" cy="16.5" r="0.8" fill="currentColor" stroke="none"/></svg>`,
     },
     violencia_sexual: {
-      id: "violencia_sexual", label: "Crime Sexual", short: "Estupro, importunação, assédio", color: "#9d174d",
-      icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l7.5 3v5.5c0 4.8-3.2 8.7-7.5 9.8-4.3-1.1-7.5-5-7.5-9.8V6L12 3z"/><path d="M9.2 9.2l5.6 5.6M14.8 9.2l-5.6 5.6"/></svg>`,
+      id: "violencia_sexual", label: "Crime Sexual", short: "Estupro, importunação, assédio", color: "#701a75",
+      icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5l7 2.8v5.2c0 4.5-3 8.2-7 9.2-4-1-7-4.7-7-9.2V6.3l7-2.8z"/><path d="M9.5 9.5l5 5M14.5 9.5l-5 5"/></svg>`,
     },
     arma: {
-      id: "arma", label: "Arma / Disparo", short: "Tiroteio, disparo, porte ilegal", color: "#be123c",
-      icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.8 7.5h16.4a.8.8 0 0 1 .8.8v2.7a.8.8 0 0 1-.8.8h-9.7l-1.8 6.9a1 1 0 0 1-1 .8H4.9a.9.9 0 0 1-.9-1.1L5.6 12H3.8a.8.8 0 0 1-.8-.8V8.3a.8.8 0 0 1 .8-.8z" fill="currentColor"/><path d="M10.2 11.8h4.5a1.2 1.2 0 0 1 1.1 1.6l-.5 1.4a1.2 1.2 0 0 1-1.1.8H9.6"/><path d="M12.7 12l-.6 2"/><path d="M19.2 7.5V6.2M4.4 7.5L3.2 6.3"/></svg>`,
+      id: "arma", label: "Arma / Disparo", short: "Tiroteio, disparo, porte ilegal", color: "#9f1239",
+      icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="6.5"/><circle cx="12" cy="12" r="2.2"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3"/></svg>`,
     },
     incendio: {
-      id: "incendio", label: "Incêndio Criminoso", short: "Fogo criminoso, explosivo", color: "#c2410c",
-      icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.5 3.5c.8 3.2-1.8 4.8-1.8 7 0 1.2.9 2 2 2 1.5 0 2.3-1.3 2.5-3 2 1.8 3.3 4.1 3.3 6.5a6.5 6.5 0 1 1-13 0c0-3.2 2-5.6 4.2-7.8 1-1 2.1-2.5 2.8-4.7z" fill="currentColor" fill-opacity="0.25"/></svg>`,
+      id: "incendio", label: "Incêndio Criminoso", short: "Fogo criminoso, explosivo", color: "#9a3412",
+      icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.5 4c.6 2.8-1.6 4.4-1.6 6.4 0 1 .8 1.8 1.8 1.8 1.3 0 2.1-1.1 2.3-2.6 1.8 1.6 2.9 3.6 2.9 5.8a6 6 0 1 1-12 0c0-2.9 1.8-5.1 3.8-7.1 1-1 2.1-2.3 2.8-4.3z"/></svg>`,
     },
     vandalismo: {
       id: "vandalismo", label: "Vandalismo / Dano", short: "Depredação, pichação, dano", color: "#475569",
-      icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="7.5" y="9" width="9" height="11.5" rx="1.8"/><path d="M9.5 9V6.8a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1V9"/><path d="M12 5.8V4.2M15.5 4.5l2-1M16.5 7h2"/></svg>`,
+      icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="7.5" y="9" width="9" height="10.5" rx="1.6"/><path d="M9.5 9V7a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1v2"/><path d="M15.5 5l2-1M16.5 7.5h2"/></svg>`,
     },
     estelionato: {
-      id: "estelionato", label: "Estelionato / Golpe", short: "Golpe presencial, fraude, extorsão", color: "#0369a1",
-      icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="6" width="17" height="12" rx="2.2"/><path d="M3.5 10.2h17"/><path d="M14.2 13.3l2.6 2.6M16.8 13.3l-2.6 2.6"/></svg>`,
+      id: "estelionato", label: "Estelionato / Golpe", short: "Golpe, fraude, extorsão", color: "#1e40af",
+      icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="6.5" width="16" height="11" rx="2"/><path d="M4 10.5h16"/><path d="M14.5 13.5l2.2 2.2M16.7 13.5l-2.2 2.2"/></svg>`,
     },
     operacao_policial: {
-      id: "operacao_policial", label: "Operação / Prisão", short: "Mandado, flagrante, receptação", color: "#1d4ed8",
-      icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="7.5" cy="14.5" r="3.8"/><circle cx="16.5" cy="14.5" r="3.8"/><path d="M9.6 11.3l1.2-2.8a1.4 1.4 0 0 1 2.4 0l1.2 2.8"/><path d="M11 8.5h2"/></svg>`,
+      id: "operacao_policial", label: "Operação / Prisão", short: "Mandado, flagrante, PF/PC/PM", color: "#1e3a5f",
+      icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5l7 2.8v5.2c0 4.5-3 8.2-7 9.2-4-1-7-4.7-7-9.2V6.3l7-2.8z"/><path d="M9.5 12l1.8 1.8 3.6-3.8"/></svg>`,
     },
     outro: {
       id: "outro", label: "Outra Ocorrência", short: "Outros registros policiais", color: "#334155",
-      icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4L3.5 19h17L12 4z" fill="currentColor" fill-opacity="0.2"/><path d="M12 10v4.2"/><circle cx="12" cy="16.8" r="0.9" fill="currentColor" stroke="none"/></svg>`,
+      icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4.5L4 18.5h16L12 4.5z"/><path d="M12 10v3.8"/><circle cx="12" cy="16.2" r="0.8" fill="currentColor" stroke="none"/></svg>`,
     },
   };
 
-  // Traffic accidents catalog (10 road-warning sign icons)
+  // Sober traffic catalog (10 categories)
   const TRAFFIC_TYPES = {
     fatal: {
-      id: "fatal", label: "Acidente Fatal", short: "Acidente com óbito / vítima fatal", color: "#991b1b",
-      icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4.5v15M7 9.5h10"/></svg>`,
+      id: "fatal", label: "Acidente Fatal", short: "Acidente com óbito", color: "#7f1d1d",
+      icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M7.5 9.5h9"/></svg>`,
     },
     atropelamento: {
-      id: "atropelamento", label: "Atropelamento", short: "Pedestre atropelado na via", color: "#dc2626",
-      icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="5.5" r="2"/><path d="M12 8.5l-1 5.5-3 4.5M11 14l4.5 1.5 2 3M8.5 11l3.5-1.5 3.5 1.5"/></svg>`,
+      id: "atropelamento", label: "Atropelamento", short: "Pedestre atingido na via", color: "#9a3412",
+      icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="5.8" r="1.8"/><path d="M12 8.5l-1 5-2.8 4.5M11 13.5l4.2 1.5 1.8 3M8.8 11l3.2-1.2 3.2 1.2"/></svg>`,
     },
     moto: {
-      id: "moto", label: "Acidente de Moto", short: "Queda ou colisão com motocicleta", color: "#ea580c",
-      icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6.2" cy="16.5" r="2.8"/><circle cx="17.8" cy="16.5" r="2.8"/><path d="M9 16.5h4.2l2.3-5.2h-4l-1.5 3H8M14.2 7.5h3l1.3 3.8"/></svg>`,
+      id: "moto", label: "Acidente de Moto", short: "Queda ou colisão de moto", color: "#b45309",
+      icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6.5" cy="16" r="2.6"/><circle cx="17.5" cy="16" r="2.6"/><path d="M9.2 16h3.8l2.2-5h-3.8l-1.4 2.8H8M14 7.8h2.8l1.2 3.4"/></svg>`,
     },
     colisao: {
-      id: "colisao", label: "Colisão / Batida", short: "Batida entre veículos, cruzamento", color: "#d97706",
-      icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 15l1.3-3.8a1.6 1.6 0 0 1 1.5-1.1h4.2l1.2 2.4H3.5v3.5h1.5v-1h5.8"/><path d="M20.5 15l-1.3-3.8a1.6 1.6 0 0 0-1.5-1.1h-3.2l-.8 2.4h6.8v3.5h-1.5v-1h-4.8"/><path d="M12 4.5v3M9.5 6l1.5 1.8M14.5 6L13 7.8"/></svg>`,
+      id: "colisao", label: "Colisão / Batida", short: "Batida entre veículos, cruzamento", color: "#a16207",
+      icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 15.5l1.4-3.5A1.5 1.5 0 0 1 6.8 11h3.5l1 2.2H4v2.3z"/><path d="M20 15.5l-1.4-3.5A1.5 1.5 0 0 0 17.2 11h-3.5l-1 2.2H20v2.3z"/><path d="M12 5v2.8M9.8 6.5l1.3 1.5M14.2 6.5l-1.3 1.5"/></svg>`,
     },
     capotamento: {
-      id: "capotamento", label: "Capotamento / Tomb.", short: "Veículo capotado ou saída de pista", color: "#b45309",
-      icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5.5 14.5l1.5-3.5a2 2 0 0 1 1.8-1.2h6.4a2 2 0 0 1 1.8 1.2l1.5 3.5H5.5z" transform="rotate(180 12 13)"/><path d="M18.5 7.5A7.5 7.5 0 0 0 6 7.5"/><path d="M16 4.8l2.8 2.7-3.2.8"/></svg>`,
+      id: "capotamento", label: "Capotamento", short: "Capotamento ou saída de pista", color: "#92400e",
+      icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a7 7 0 0 0-12 0"/><path d="M15.8 5.5L18.2 8l-2.8.8"/><rect x="6.5" y="13" width="11" height="4" rx="1.2"/></svg>`,
     },
     ciclista: {
-      id: "ciclista", label: "Ciclista / Bike", short: "Bicicleta, bike elétrica, ciclovia", color: "#0d9488",
-      icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6.2" cy="16.2" r="3"/><circle cx="17.8" cy="16.2" r="3"/><path d="M6.2 16.2L10.3 9.5h4l3.5 6.7M10.3 9.5l1.7 6.7H6.2M9.2 7h2.8M14.3 9.5l1.1-2.5H18"/></svg>`,
+      id: "ciclista", label: "Ciclista / Bike", short: "Bicicleta ou ciclovia", color: "#0f766e",
+      icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6.5" cy="16" r="2.8"/><circle cx="17.5" cy="16" r="2.8"/><path d="M6.5 16l3.8-6h3.8l3.4 6M10.3 10l1.5 6H6.5"/></svg>`,
     },
     onibus_caminhao: {
-      id: "onibus_caminhao", label: "Ônibus / Caminhão", short: "Veículo pesado, carreta, ônibus", color: "#0369a1",
-      icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="7" width="11.5" height="9" rx="1.5"/><path d="M14.5 10h3.8l2.2 2.8V16h-6v-6z"/><circle cx="7" cy="17.2" r="1.7"/><circle cx="17.5" cy="17.2" r="1.7"/></svg>`,
+      id: "onibus_caminhao", label: "Ônibus / Caminhão", short: "Veículo pesado, carreta", color: "#1e40af",
+      icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="7.5" width="11" height="8.5" rx="1.4"/><path d="M14.5 10.2h3.5l2 2.6V16h-5.5v-5.8z"/><circle cx="7.2" cy="17.2" r="1.5"/><circle cx="17.2" cy="17.2" r="1.5"/></svg>`,
     },
     embriaguez: {
-      id: "embriaguez", label: "Embriaguez / Perigo", short: "Bafômetro, racha, fuga do local", color: "#7c3aed",
-      icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="7.5"/><circle cx="12" cy="12" r="2"/><path d="M5 11h5M14 11h5M12 14v5.5"/><path d="M4.5 4.5l15 15"/></svg>`,
+      id: "embriaguez", label: "Embriaguez / Perigo", short: "Bafômetro, racha, fuga", color: "#5b21b6",
+      icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="7"/><path d="M6.5 6.5l11 11"/></svg>`,
     },
     rodovia: {
-      id: "rodovia", label: "Rodovia / Trevo", short: "Rodovia, trevo, anel viário", color: "#475569",
-      icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 20L10 4M17 20L14 4M12 6.5v2.5M12 12v2.5M12 17.5V20"/></svg>`,
+      id: "rodovia", label: "Rodovia / Trevo", short: "BR, rodovia, anel viário", color: "#475569",
+      icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7.5 19.5L10 4.5M16.5 19.5L14 4.5M12 7v2.3M12 12v2.3M12 17v2.5"/></svg>`,
     },
     outro: {
-      id: "outro", label: "Outro Acidente", short: "Pane/incêndio, carga, animal na via", color: "#ca8a04",
-      icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4.5L3.8 19h16.4L12 4.5z" fill="currentColor" fill-opacity="0.22"/><path d="M12 10v4"/><circle cx="12" cy="16.5" r="0.9" fill="currentColor" stroke="none"/></svg>`,
+      id: "outro", label: "Outro Acidente", short: "Pane, carga ou via obstruída", color: "#64748b",
+      icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4.5L4 18.5h16L12 4.5z"/><path d="M12 10v3.8"/><circle cx="12" cy="16.2" r="0.8" fill="currentColor" stroke="none"/></svg>`,
     },
   };
 
-  // Cultural, Sports & Attractions catalog (8 categories)
+  // Sober civic/cultural events catalog (8 categories)
   const EVENT_TYPES = {
     show_musica: {
-      id: "show_musica", label: "Shows & Música", short: "Shows, música ao vivo, festivais", color: "#059669",
-      icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg>`,
+      id: "show_musica", label: "Shows & Música", short: "Shows, concertos, música ao vivo", color: "#166534",
+      icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 17.5V6l10-2v11.5"/><circle cx="6.5" cy="17.5" r="2.5"/><circle cx="16.5" cy="15.5" r="2.5"/></svg>`,
     },
     teatro_standup: {
-      id: "teatro_standup", label: "Teatro & Stand-up", short: "Teatro, comédia, espetáculos", color: "#7c3aed",
-      icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v5a8 8 0 0 1-16 0V6z"/><circle cx="9" cy="9.5" r="1" fill="currentColor" stroke="none"/><circle cx="15" cy="9.5" r="1" fill="currentColor" stroke="none"/><path d="M9 13.5c1 1.2 5 1.2 6 0"/></svg>`,
+      id: "teatro_standup", label: "Teatro & Stand-up", short: "Teatro, comédia, espetáculos", color: "#4338ca",
+      icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 6.5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v4.5a7 7 0 0 1-14 0V6.5z"/><circle cx="9.5" cy="9.5" r="0.9" fill="currentColor" stroke="none"/><circle cx="14.5" cy="9.5" r="0.9" fill="currentColor" stroke="none"/><path d="M9.5 13c1 1 4 1 5 0"/></svg>`,
     },
     esporte_corrida: {
-      id: "esporte_corrida", label: "Corrida & Esportes", short: "Corrida de rua, pedal, torneios", color: "#0284c7",
-      icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="15" cy="5" r="2"/><path d="M9 11l3-2 3 2 3-1"/><path d="M12 9l-2 6 4 2 1 4"/><path d="M10 15l-4 3"/></svg>`,
+      id: "esporte_corrida", label: "Corrida & Esportes", short: "Corrida de rua, pedal, torneios", color: "#0369a1",
+      icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="14.5" cy="5.5" r="1.8"/><path d="M9 11l3-1.8 2.8 1.8 2.7-.8M12 9.2l-1.8 5.5 3.6 1.8.8 3.5M10.2 14.7L6.5 17.5"/></svg>`,
     },
     festival_feira: {
-      id: "festival_feira", label: "Festivais & Feiras", short: "Festas sazonais, gastronomia, feiras", color: "#15803d",
-      icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10l9-6 9 6"/><path d="M5 10v9h14v-9"/><path d="M9 19v-5h6v5"/></svg>`,
+      id: "festival_feira", label: "Festivais & Feiras", short: "Festas, gastronomia, feiras", color: "#15803d",
+      icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 10l8-5.5L20 10"/><path d="M6 10v8.5h12V10"/><path d="M10 18.5v-4.5h4v4.5"/></svg>`,
     },
     exposicao_arte: {
-      id: "exposicao_arte", label: "Exposições & Arte", short: "Museus, galerias, cinema ao ar livre", color: "#db2777",
-      icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><circle cx="9" cy="10" r="1.5"/><path d="M4.5 17l5-5 4 4 3-3 3.5 3.5"/></svg>`,
+      id: "exposicao_arte", label: "Exposições & Arte", short: "Museus, galerias, cinema", color: "#6d28d9",
+      icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="5" width="16" height="14" rx="2"/><circle cx="9" cy="10" r="1.4"/><path d="M5 17l4.5-4.5 3.5 3.5 2.5-2.5L19 17"/></svg>`,
     },
     familia_infantil: {
-      id: "familia_infantil", label: "Família & Parques", short: "Atrações infantis, parques, lazer", color: "#0d9488",
-      icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l2.2 5.2L20 9l-4.2 3.8L17 19l-5-3-5 3 1.2-6.2L4 9l5.8-.8L12 3z"/></svg>`,
+      id: "familia_infantil", label: "Família & Parques", short: "Atrações infantis, parques, lazer", color: "#0f766e",
+      icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4l2 4.8 5.2.6-3.9 3.4 1.2 5.2-4.5-2.8-4.5 2.8 1.2-5.2L4.8 9.4 10 8.8 12 4z"/></svg>`,
     },
     comunidade_acao: {
-      id: "comunidade_acao", label: "Ações Comunitárias", short: "Mutirões, prefeitura, serviços, adoção", color: "#2563eb",
-      icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="2.5"/><circle cx="16" cy="9" r="2"/><path d="M4 19a5 5 0 0 1 10 0"/><path d="M14 19a4 4 0 0 1 6 0"/></svg>`,
+      id: "comunidade_acao", label: "Ações Comunitárias", short: "Mutirões, serviços, vacinação, pets", color: "#1d4ed8",
+      icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8.5" r="2.3"/><circle cx="15.8" cy="9.2" r="1.8"/><path d="M4.5 18.5a4.5 4.5 0 0 1 9 0"/><path d="M14 18.5a3.5 3.5 0 0 1 5.5 0"/></svg>`,
     },
     outro_evento: {
-      id: "outro_evento", label: "Outras Atrações", short: "Agenda cultural e atrações locais", color: "#047857",
-      icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M8 3v4M16 3v4M4 10h16"/></svg>`,
+      id: "outro_evento", label: "Outras Atrações", short: "Agenda cultural local", color: "#047857",
+      icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4.5" y="5.5" width="15" height="14" rx="2"/><path d="M8.5 3.5v3.5M15.5 3.5v3.5M4.5 10h15"/></svg>`,
     },
   };
 
@@ -193,17 +227,16 @@
     { id: "0", label: "Todos", hourly: false },
     { id: "1h", label: "1h", hours: 1, hourly: true },
     { id: "6h", label: "6h", hours: 6, hourly: true },
-    { id: "12h", label: "12h", hours: 12, hourly: true },
     { id: "24h", label: "24h", hours: 24, hourly: true },
-    { id: "3d", label: "3 dias", days: 3, hourly: false },
-    { id: "7d", label: "7 dias", days: 7, hourly: false },
-    { id: "15d", label: "15 dias", days: 15, hourly: false },
-    { id: "30d", label: "30 dias", days: 30, hourly: false },
+    { id: "3d", label: "3d", days: 3, hourly: false },
+    { id: "7d", label: "7d", days: 7, hourly: false },
+    { id: "30d", label: "30d", days: 30, hourly: false },
     { id: "custom", label: "Período", hourly: false },
   ];
 
   const state = {
-    mobileTab: "mapa", // "mapa" | "relatorios"
+    mobileTab: "mapa", // "mapa" | "bairros" | "relatorios"
+    leftTab: "filtros", // "filtros" | "bairros"
     cities: [],
     currentCitySlug: "campo-grande-ms",
     cityMeta: null,
@@ -211,9 +244,19 @@
     basemap: "clean",
     usingApi: Boolean(API_BASE),
 
+    cityComboOpen: false,
+    citySearchQuery: "",
+    cityHighlightedIndex: 0,
+
     showCrimes: true,
-    showEvents: true,
     showTraffic: true,
+    showEvents: true,
+
+    // Click-to-focus set: empty = show all enabled layers; non-empty = show ONLY focused "kind:tipo" items!
+    focusedTypes: new Set(),
+    selectedBairro: "", // normalized bairro key
+    selectedBairroLabel: "",
+    bairroSearchQuery: "",
 
     crimesFeed: null,
     crimes: [],
@@ -222,18 +265,17 @@
     trafficFeed: null,
     traffic: [],
 
-    expandedLayers: new Set(["crimes"]), // acordeão aberto por padrão em Crimes
-    leftFiltersCollapsed: false,
-    mobileFiltersOpen: false,
+    expandedLayers: new Set(["crimes"]),
+    leftPanelCollapsed: false,
+    mobileLeftOpen: false,
+    rightFeedCollapsed: false,
+
     timeWindow: "0",
     dateFrom: "",
     dateTo: "",
     query: "",
     precisao: "todas",
     sort: "recente",
-    activeCrimeTypes: new Set(Object.keys(CRIME_TYPES)),
-    activeEventTypes: new Set(Object.keys(EVENT_TYPES)),
-    activeTrafficTypes: new Set(Object.keys(TRAFFIC_TYPES)),
   };
 
   let map = null;
@@ -247,29 +289,48 @@
   const trafficMarkers = new Map();
 
   const el = {
-    citySelect: document.getElementById("citySelect"),
+    cityCombo: document.getElementById("cityCombo"),
+    cityComboTrigger: document.getElementById("cityComboTrigger"),
+    cityComboValue: document.getElementById("cityComboValue"),
+    cityComboPopover: document.getElementById("cityComboPopover"),
+    citySearchInput: document.getElementById("citySearchInput"),
+    cityComboList: document.getElementById("cityComboList"),
+
     refreshFeedBtn: document.getElementById("refreshFeedBtn"),
     feedStatus: document.getElementById("feedStatus"),
     feedStatusText: document.getElementById("feedStatusText"),
+    toggleFeedPanelBtn: document.getElementById("toggleFeedPanelBtn"),
+    headerFeedCount: document.getElementById("headerFeedCount"),
     mobileStatusStrip: document.getElementById("mobileStatusStrip"),
     mobileStatusText: document.getElementById("mobileStatusText"),
+
     statusModal: document.getElementById("statusModal"),
     statusModalBackdrop: document.getElementById("statusModalBackdrop"),
     statusModalClose: document.getElementById("statusModalClose"),
     statusModalRefresh: document.getElementById("statusModalRefresh"),
     statusModalBody: document.getElementById("statusModalBody"),
+
     cycleBasemapBtn: document.getElementById("cycleBasemapBtn"),
     cycleBasemapLabel: document.getElementById("cycleBasemapLabel"),
     fitBoundsBtn: document.getElementById("fitBoundsBtn"),
     fitBoundsMobileBtn: document.getElementById("fitBoundsMobileBtn"),
-    leftFiltersPanel: document.getElementById("leftFiltersPanel"),
-    leftFiltersBackdrop: document.getElementById("leftFiltersBackdrop"),
-    leftFiltersTotal: document.getElementById("leftFiltersTotal"),
+
+    leftPanel: document.getElementById("leftPanel"),
+    leftPanelBackdrop: document.getElementById("leftPanelBackdrop"),
+    leftPanelTotal: document.getElementById("leftPanelTotal"),
+    leftBairrosTotal: document.getElementById("leftBairrosTotal"),
+    leftActiveBar: document.getElementById("leftActiveBar"),
     leftFiltersBody: document.getElementById("leftFiltersBody"),
-    collapseFiltersBtn: document.getElementById("collapseFiltersBtn"),
-    openFiltersBtn: document.getElementById("openFiltersBtn"),
-    openFiltersCount: document.getElementById("openFiltersCount"),
-    openFiltersBadge: document.getElementById("openFiltersBadge"),
+    leftBairrosBody: document.getElementById("leftBairrosBody"),
+    collapseLeftPanelBtn: document.getElementById("collapseLeftPanelBtn"),
+    openLeftPanelBtn: document.getElementById("openLeftPanelBtn"),
+    openLeftCount: document.getElementById("openLeftCount"),
+    openLeftBadge: document.getElementById("openLeftBadge"),
+
+    feedDrawer: document.getElementById("feedDrawer"),
+    openRightFeedBtn: document.getElementById("openRightFeedBtn"),
+    openRightCount: document.getElementById("openRightCount"),
+
     reportView: document.getElementById("reportView"),
     navReportsCount: document.getElementById("navReportsCount"),
     toast: document.getElementById("toast"),
@@ -293,6 +354,7 @@
       .toLowerCase()
       .normalize("NFD")
       .replace(/[\u0300-\u036f]/g, "")
+      .replace(/\s+/g, " ")
       .trim();
   }
 
@@ -313,7 +375,20 @@
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => {
       el.toast.hidden = true;
-    }, 2600);
+    }, 2400);
+  }
+
+  function sortCitiesByPopulation(list) {
+    return [...list].sort((a, b) => {
+      if (Boolean(a.national) !== Boolean(b.national)) return a.national ? -1 : 1;
+      const capA = Boolean(a.capital);
+      const capB = Boolean(b.capital);
+      if (capA !== capB) return capA ? -1 : 1;
+      const popA = Number(a.populacao) || CITY_POPULATION_FALLBACK[a.slug] || 0;
+      const popB = Number(b.populacao) || CITY_POPULATION_FALLBACK[b.slug] || 0;
+      if (popB !== popA) return popB - popA;
+      return String(a.nome || "").localeCompare(String(b.nome || ""), "pt-BR");
+    });
   }
 
   // ==================== TIMESTAMP HELPERS ====================
@@ -368,7 +443,7 @@
     const diffDays = Math.round((today.getTime() - ms) / 86400000);
     if (diffDays <= 0) return "hoje";
     if (diffDays === 1) return "ontem";
-    if (diffDays < 30) return `há ${diffDays}d`;
+    if (diffDays < 90) return `há ${diffDays}d`;
     return "";
   }
 
@@ -388,12 +463,12 @@
     const d = new Date(t);
     const hhmm = d.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
     const diffMin = Math.max(0, Math.round((Date.now() - t) / 60000));
-    if (diffMin < 2) return `Atualizado às ${hhmm} · agora`;
-    if (diffMin < 60) return `Atualizado às ${hhmm} · há ${diffMin} min`;
+    if (diffMin < 2) return `Atualizado ${hhmm} · agora`;
+    if (diffMin < 60) return `Atualizado ${hhmm} · há ${diffMin}m`;
     const diffH = Math.round(diffMin / 60);
-    if (diffH < 24) return `Atualizado às ${hhmm} · há ${diffH}h`;
+    if (diffH < 24) return `Atualizado ${hhmm} · há ${diffH}h`;
     const dd = d.toLocaleDateString("pt-BR", { day: "2-digit", month: "short" });
-    return `Atualizado ${dd} às ${hhmm}`;
+    return `Atualizado ${dd} ${hhmm}`;
   }
 
   // ==================== TYPE RESOLVERS & GEOCODING ====================
@@ -524,7 +599,7 @@
     }
   }
 
-  // ==================== RADAR INGESTION ====================
+  // ==================== DATA INGESTION ====================
   function ingestCrimes(rawData) {
     if (!rawData) {
       state.crimesFeed = null;
@@ -549,6 +624,7 @@
         const ts = parseEventTimestamp(raw);
         const linkRaw = typeof raw.link === "string" ? raw.link.trim() : "";
         const link = /^https?:\/\//i.test(linkRaw) ? linkRaw : "";
+        const bairro = String(raw.bairro || "").trim();
         return {
           kind: "crimes",
           id: String(raw.id || `crime-${idx + 1}-${hashString(`${raw.titulo || tipo}-${ts.data}-${ts.hora}`)}`),
@@ -561,8 +637,9 @@
           titulo: String(raw.titulo || CRIME_TYPES[tipo].label),
           cidade: String(raw.cidade || cityName),
           uf: String(raw.uf || ""),
-          bairro: String(raw.bairro || ""),
-          endereco: String(raw.endereco || ""),
+          bairro,
+          bairroNorm: normalizeText(bairro),
+          endereco: String(raw.endereco || "").trim(),
           lat: coords.lat,
           lng: coords.lng,
           displayLat: coords.lat,
@@ -618,6 +695,7 @@
         const link = /^https?:\/\//i.test(linkRaw) ? linkRaw : "";
         const dataFim = typeof raw.data_fim === "string" ? raw.data_fim.trim() : "";
         const endTs = dataFim ? parseEventTimestamp({ data: dataFim, hora: raw.hora_fim || "23:59" }).ms : ts.ms;
+        const bairro = String(raw.bairro || "").trim();
         return {
           kind: "eventos",
           id: String(raw.id || `evento-${idx + 1}-${hashString(`${raw.titulo || tipo}-${ts.data}-${ts.hora}`)}`),
@@ -633,8 +711,9 @@
           titulo: String(raw.titulo || EVENT_TYPES[tipo].label),
           cidade: String(raw.cidade || cityName),
           localNome: String(raw.local_nome || "").trim(),
-          bairro: String(raw.bairro || ""),
-          endereco: String(raw.endereco || ""),
+          bairro,
+          bairroNorm: normalizeText(bairro),
+          endereco: String(raw.endereco || "").trim(),
           lat: coords.lat,
           lng: coords.lng,
           displayLat: coords.lat,
@@ -679,6 +758,7 @@
         const ts = parseEventTimestamp(raw);
         const linkRaw = typeof raw.link === "string" ? raw.link.trim() : "";
         const link = /^https?:\/\//i.test(linkRaw) ? linkRaw : "";
+        const bairro = String(raw.bairro || "").trim();
         return {
           kind: "transito",
           id: String(raw.id || `transito-${idx + 1}-${hashString(`${raw.titulo || tipo}-${ts.data}-${ts.hora}`)}`),
@@ -691,8 +771,9 @@
           gravidade: resolveGravidade(raw.gravidade, tipo),
           titulo: String(raw.titulo || TRAFFIC_TYPES[tipo].label),
           cidade: String(raw.cidade || cityName),
-          bairro: String(raw.bairro || ""),
-          endereco: String(raw.endereco || ""),
+          bairro,
+          bairroNorm: normalizeText(bairro),
+          endereco: String(raw.endereco || "").trim(),
           lat: coords.lat,
           lng: coords.lng,
           displayLat: coords.lat,
@@ -710,17 +791,28 @@
     state.traffic = normalized;
   }
 
-  // ==================== RADAR FILTERING ====================
+  // ==================== FILTERING (CLICK-TO-FOCUS + NEIGHBORHOOD) ====================
   function getCatalogByKind(kind) {
     if (kind === "transito") return TRAFFIC_TYPES;
     if (kind === "eventos") return EVENT_TYPES;
     return CRIME_TYPES;
   }
 
-  function getActiveSetByKind(kind) {
-    if (kind === "transito") return state.activeTrafficTypes;
-    if (kind === "eventos") return state.activeEventTypes;
-    return state.activeCrimeTypes;
+  function isLayerEnabled(kind) {
+    if (kind === "transito") return state.showTraffic;
+    if (kind === "eventos") return state.showEvents;
+    return state.showCrimes;
+  }
+
+  function hasTypeFocus() {
+    return state.focusedTypes.size > 0;
+  }
+
+  function isTypeAllowed(kind, tipo) {
+    if (hasTypeFocus()) {
+      return state.focusedTypes.has(`${kind}:${tipo}`);
+    }
+    return isLayerEnabled(kind);
   }
 
   function matchesTimeWindow(item) {
@@ -755,14 +847,14 @@
     return true;
   }
 
-  function filterItems(items, { kind, ignoreTypes = false } = {}) {
+  function filterItems(items, { kind, ignoreTypes = false, ignoreBairro = false } = {}) {
     const q = normalizeText(state.query);
     const catalog = getCatalogByKind(kind);
-    const activeSet = getActiveSetByKind(kind);
 
     return items.filter((item) => {
       if (!matchesTimeWindow(item)) return false;
-      if (!ignoreTypes && !activeSet.has(item.tipo)) return false;
+      if (!ignoreTypes && !isTypeAllowed(kind, item.tipo)) return false;
+      if (!ignoreBairro && state.selectedBairro && item.bairroNorm !== state.selectedBairro) return false;
       if (state.precisao !== "todas" && item.precisao !== state.precisao) return false;
       if (q) {
         const meta = catalog[item.tipo] || catalog.outro || catalog.outro_evento;
@@ -789,7 +881,7 @@
         return cmp !== 0 ? cmp : (b.timestampMs || 0) - (a.timestampMs || 0);
       }
       if (state.sort === "bairro") {
-        const cmp = (a.bairro || "").localeCompare(b.bairro || "", "pt-BR");
+        const cmp = (a.bairro || "zzz").localeCompare(b.bairro || "zzz", "pt-BR");
         return cmp !== 0 ? cmp : (b.timestampMs || 0) - (a.timestampMs || 0);
       }
       return (b.timestampMs || 0) - (a.timestampMs || 0);
@@ -809,10 +901,11 @@
   }
 
   function getReportItems() {
-    const combined = [];
-    if (state.showCrimes) combined.push(...filterItems(state.crimes, { kind: "crimes" }));
-    if (state.showEvents) combined.push(...filterItems(state.events, { kind: "eventos" }));
-    if (state.showTraffic) combined.push(...filterItems(state.traffic, { kind: "transito" }));
+    const combined = [
+      ...filterItems(state.crimes, { kind: "crimes" }),
+      ...filterItems(state.traffic, { kind: "transito" }),
+      ...filterItems(state.events, { kind: "eventos" }),
+    ];
     return sortEvents(combined);
   }
 
@@ -821,13 +914,58 @@
     if (state.timeWindow !== "0") n++;
     if (state.query.trim()) n++;
     if (state.precisao !== "todas") n++;
-    if (!state.showCrimes) n++;
-    if (!state.cityMeta?.national && !state.showEvents) n++;
-    if (!state.cityMeta?.national && !state.showTraffic) n++;
-    if (state.activeCrimeTypes.size < Object.keys(CRIME_TYPES).length) n++;
-    if (state.activeEventTypes.size < Object.keys(EVENT_TYPES).length) n++;
-    if (state.activeTrafficTypes.size < Object.keys(TRAFFIC_TYPES).length) n++;
+    if (state.selectedBairro) n++;
+    if (hasTypeFocus()) {
+      n += state.focusedTypes.size;
+    } else {
+      if (!state.showCrimes) n++;
+      if (!state.cityMeta?.national && !state.showTraffic) n++;
+      if (!state.cityMeta?.national && !state.showEvents) n++;
+    }
     return n;
+  }
+
+  function syncBairroUrlParam() {
+    const nextUrl = new URL(window.location.href);
+    if (state.selectedBairro) nextUrl.searchParams.set("bairro", state.selectedBairro);
+    else nextUrl.searchParams.delete("bairro");
+    window.history.replaceState({}, "", nextUrl);
+  }
+
+  function selectBairro(bairroNorm, displayLabel = "", { fly = true } = {}) {
+    if (!bairroNorm || state.selectedBairro === bairroNorm) {
+      state.selectedBairro = "";
+      state.selectedBairroLabel = "";
+      syncBairroUrlParam();
+      refreshRadarViews();
+      if (fly) fitMapToCity(true);
+      return;
+    }
+
+    state.selectedBairro = bairroNorm;
+    state.selectedBairroLabel = displayLabel || bairroNorm;
+    syncBairroUrlParam();
+    refreshRadarViews();
+
+    if (fly && map) {
+      const geoEntry = state.cityGeo?.bairros?.[bairroNorm];
+      const matchingPts = getReportItems().map((it) => [it.displayLat, it.displayLng]);
+      if (matchingPts.length >= 2) {
+        map.fitBounds(L.latLngBounds(matchingPts), {
+          paddingTopLeft: [isDesktop() && !state.leftPanelCollapsed ? 330 : 40, 56],
+          paddingBottomRight: [40, 64],
+          maxZoom: 15,
+          animate: true,
+        });
+      } else if (matchingPts.length === 1) {
+        map.flyTo(matchingPts[0], 15, { duration: 0.45 });
+      } else if (geoEntry) {
+        map.flyTo([geoEntry.lat, geoEntry.lng], 14, { duration: 0.45 });
+      }
+      if (!isDesktop() && state.mobileTab === "bairros") {
+        switchMobileTab("mapa");
+      }
+    }
   }
 
   function resetAllFilters() {
@@ -838,18 +976,63 @@
     state.precisao = "todas";
     state.sort = "recente";
     state.showCrimes = true;
-    state.showEvents = true;
     state.showTraffic = true;
-    state.activeCrimeTypes = new Set(Object.keys(CRIME_TYPES));
-    state.activeEventTypes = new Set(Object.keys(EVENT_TYPES));
-    state.activeTrafficTypes = new Set(Object.keys(TRAFFIC_TYPES));
+    state.showEvents = true;
+    state.focusedTypes.clear();
+    state.selectedBairro = "";
+    state.selectedBairroLabel = "";
+    syncBairroUrlParam();
     const s = document.getElementById("reportSearchInput");
     if (s) s.value = "";
-    const df = document.getElementById("reportDateFrom");
-    if (df) df.value = "";
-    const dt = document.getElementById("reportDateTo");
-    if (dt) dt.value = "";
     refreshRadarViews();
+    fitMapToCity(true);
+  }
+
+  // ==================== NEIGHBORHOOD STATISTICS ====================
+  function computeNeighborhoodStats() {
+    const pool = [
+      ...filterItems(state.crimes, { kind: "crimes", ignoreBairro: true }),
+      ...filterItems(state.traffic, { kind: "transito", ignoreBairro: true }),
+      ...filterItems(state.events, { kind: "eventos", ignoreBairro: true }),
+    ];
+
+    const byBairro = new Map();
+    let streetExactCount = 0;
+
+    for (const item of pool) {
+      if (item.precisao === "rua") streetExactCount++;
+      const key = item.bairroNorm;
+      if (!key) continue;
+
+      if (!byBairro.has(key)) {
+        byBairro.set(key, {
+          key,
+          label: item.bairro,
+          total: 0,
+          crimes: 0,
+          transito: 0,
+          eventos: 0,
+          recent: 0,
+          types: new Map(),
+        });
+      }
+      const bucket = byBairro.get(key);
+      bucket.total++;
+      if (item.kind === "crimes") bucket.crimes++;
+      else if (item.kind === "transito") bucket.transito++;
+      else if (item.kind === "eventos") bucket.eventos++;
+      if (item.kind !== "eventos" && isEventRecent(item)) bucket.recent++;
+
+      const tKey = `${item.kind}:${item.tipo}`;
+      bucket.types.set(tKey, (bucket.types.get(tKey) || 0) + 1);
+    }
+
+    const list = [...byBairro.values()].sort((a, b) => b.total - a.total || a.label.localeCompare(b.label, "pt-BR"));
+    return {
+      totalItems: pool.length,
+      streetPct: pool.length ? Math.round((streetExactCount / pool.length) * 100) : 0,
+      bairros: list,
+    };
   }
 
   // ==================== MAP ENGINE ====================
@@ -863,7 +1046,7 @@
       zoomControl: false,
       preferCanvas: true,
     });
-    L.control.zoom({ position: "topright" }).addTo(map);
+    L.control.zoom({ position: "bottomright" }).addTo(map);
 
     baseLayers = {
       clean: L.layerGroup([
@@ -944,10 +1127,10 @@
     const locParts = [cityTag, item.localNome, item.bairro, item.endereco].filter(Boolean);
     const precPill =
       item.precisao === "rua"
-        ? `<span class="prec-pill prec-pill--rua">Local exato (rua)</span>`
+        ? `<span class="prec-pill prec-pill--rua">Local exato</span>`
         : item.precisao === "cidade"
-        ? `<span class="prec-pill prec-pill--cidade">Abrangência cidade</span>`
-        : `<span class="prec-pill prec-pill--bairro">Aproximado (bairro)</span>`;
+        ? `<span class="prec-pill prec-pill--cidade">Cidade</span>`
+        : `<span class="prec-pill prec-pill--bairro">Bairro aprox.</span>`;
     const gravPill =
       isTraffic && item.gravidade && GRAVIDADE_LABELS[item.gravidade]
         ? `<span class="grav-pill grav-pill--${item.gravidade}">${GRAVIDADE_LABELS[item.gravidade]}</span>`
@@ -979,7 +1162,7 @@
           </div>
           <div class="event-popup__source">
             <span>${item.fonte ? `Fonte: ${escapeHtml(item.fonte)}` : "Registro local"}${extraSources}</span>
-            ${item.link ? `<a href="${escapeHtml(item.link)}" target="_blank" rel="noopener noreferrer">Ver fonte ↗</a>` : ""}
+            ${item.link ? `<a href="${escapeHtml(item.link)}" target="_blank" rel="noopener noreferrer">Abrir ↗</a>` : ""}
           </div>
         </div>
       </div>
@@ -999,52 +1182,46 @@
     if (!map) return;
     clearRadarMapLayers();
 
-    if (state.showCrimes) {
-      for (const c of getVisibleCrimes()) {
-        const meta = CRIME_TYPES[c.tipo] || CRIME_TYPES.outro;
-        const approxCls = c.precisao !== "rua" ? "crime-pin--approx" : "";
-        const recentCls = isEventRecent(c) ? "crime-pin--recent" : "";
-        const icon = L.divIcon({
-          className: "crime-pin-wrap",
-          html: `<div class="crime-pin ${approxCls} ${recentCls}" style="background:${meta.color}" title="${escapeHtml(meta.label)}: ${escapeHtml(c.titulo)}">${meta.icon}</div>`,
-          iconSize: [0, 0],
-        });
-        const marker = L.marker([c.displayLat, c.displayLng], { icon, zIndexOffset: recentCls ? 340 : 200 }).addTo(crimeLayer);
-        marker.bindPopup(() => createEventPopupHtml(c));
-        crimeMarkers.set(c.id, { marker, item: c });
-      }
+    for (const c of getVisibleCrimes()) {
+      const meta = CRIME_TYPES[c.tipo] || CRIME_TYPES.outro;
+      const approxCls = c.precisao !== "rua" ? "radar-pin--approx" : "";
+      const recentCls = isEventRecent(c) ? "radar-pin--recent" : "";
+      const icon = L.divIcon({
+        className: "radar-pin-wrap",
+        html: `<div class="radar-pin radar-pin--crime ${approxCls} ${recentCls}" style="background:${meta.color}" title="${escapeHtml(meta.label)}: ${escapeHtml(c.titulo)}">${meta.icon}</div>`,
+        iconSize: [0, 0],
+      });
+      const marker = L.marker([c.displayLat, c.displayLng], { icon, zIndexOffset: recentCls ? 340 : 220 }).addTo(crimeLayer);
+      marker.bindPopup(() => createEventPopupHtml(c));
+      crimeMarkers.set(c.id, { marker, item: c });
     }
 
-    if (state.showEvents) {
-      for (const ev of getVisibleEvents()) {
-        const meta = EVENT_TYPES[ev.tipo] || EVENT_TYPES.outro_evento;
-        const approxCls = ev.precisao !== "rua" ? "evento-pin--approx" : "";
-        const activeCls = isEventActiveNow(ev) ? "evento-pin--active" : "";
-        const icon = L.divIcon({
-          className: "evento-pin-wrap",
-          html: `<div class="evento-pin ${approxCls} ${activeCls}" style="background:${meta.color}" title="${escapeHtml(meta.label)}: ${escapeHtml(ev.titulo)}">${meta.icon}</div>`,
-          iconSize: [0, 0],
-        });
-        const marker = L.marker([ev.displayLat, ev.displayLng], { icon, zIndexOffset: activeCls ? 320 : 180 }).addTo(eventLayer);
-        marker.bindPopup(() => createEventPopupHtml(ev));
-        eventMarkers.set(ev.id, { marker, item: ev });
-      }
+    for (const t of getVisibleTraffic()) {
+      const meta = TRAFFIC_TYPES[t.tipo] || TRAFFIC_TYPES.outro;
+      const approxCls = t.precisao !== "rua" ? "radar-pin--approx" : "";
+      const recentCls = isEventRecent(t) ? "radar-pin--recent" : "";
+      const icon = L.divIcon({
+        className: "radar-pin-wrap",
+        html: `<div class="radar-pin radar-pin--traffic ${approxCls} ${recentCls}" style="background:${meta.color}" title="${escapeHtml(meta.label)}: ${escapeHtml(t.titulo)}">${meta.icon}</div>`,
+        iconSize: [0, 0],
+      });
+      const marker = L.marker([t.displayLat, t.displayLng], { icon, zIndexOffset: recentCls ? 330 : 200 }).addTo(trafficLayer);
+      marker.bindPopup(() => createEventPopupHtml(t));
+      trafficMarkers.set(t.id, { marker, item: t });
     }
 
-    if (state.showTraffic) {
-      for (const t of getVisibleTraffic()) {
-        const meta = TRAFFIC_TYPES[t.tipo] || TRAFFIC_TYPES.outro;
-        const approxCls = t.precisao !== "rua" ? "traffic-pin--approx" : "";
-        const recentCls = isEventRecent(t) ? "traffic-pin--recent" : "";
-        const icon = L.divIcon({
-          className: "traffic-pin-wrap",
-          html: `<div class="traffic-pin ${approxCls} ${recentCls}" style="background:${meta.color}" title="${escapeHtml(meta.label)}: ${escapeHtml(t.titulo)}">${meta.icon}</div>`,
-          iconSize: [0, 0],
-        });
-        const marker = L.marker([t.displayLat, t.displayLng], { icon, zIndexOffset: recentCls ? 330 : 190 }).addTo(trafficLayer);
-        marker.bindPopup(() => createEventPopupHtml(t));
-        trafficMarkers.set(t.id, { marker, item: t });
-      }
+    for (const ev of getVisibleEvents()) {
+      const meta = EVENT_TYPES[ev.tipo] || EVENT_TYPES.outro_evento;
+      const approxCls = ev.precisao !== "rua" ? "radar-pin--approx" : "";
+      const activeCls = isEventActiveNow(ev) ? "radar-pin--active" : "";
+      const icon = L.divIcon({
+        className: "radar-pin-wrap",
+        html: `<div class="radar-pin radar-pin--evento ${approxCls} ${activeCls}" style="background:${meta.color}" title="${escapeHtml(meta.label)}: ${escapeHtml(ev.titulo)}">${meta.icon}</div>`,
+        iconSize: [0, 0],
+      });
+      const marker = L.marker([ev.displayLat, ev.displayLng], { icon, zIndexOffset: activeCls ? 320 : 180 }).addTo(eventLayer);
+      marker.bindPopup(() => createEventPopupHtml(ev));
+      eventMarkers.set(ev.id, { marker, item: ev });
     }
   }
 
@@ -1053,18 +1230,10 @@
 
     const pts = [];
     if (preferPoints) {
-      if (state.showCrimes) {
-        getVisibleCrimes().forEach((c) => pts.push([c.displayLat, c.displayLng]));
-      }
-      if (state.showEvents) {
-        getVisibleEvents().forEach((ev) => pts.push([ev.displayLat, ev.displayLng]));
-      }
-      if (state.showTraffic) {
-        getVisibleTraffic().forEach((t) => pts.push([t.displayLat, t.displayLng]));
-      }
+      getReportItems().forEach((it) => pts.push([it.displayLat, it.displayLng]));
     }
     if (pts.length >= 2) {
-      const leftPad = isDesktop() && !state.leftFiltersCollapsed ? 322 : 40;
+      const leftPad = isDesktop() && !state.leftPanelCollapsed ? 328 : 40;
       map.fitBounds(L.latLngBounds(pts), {
         paddingTopLeft: [leftPad, isDesktop() ? 48 : 114],
         paddingBottomRight: [40, isDesktop() ? 72 : 60],
@@ -1086,6 +1255,7 @@
     const getMap = (k) => (k === "transito" ? trafficMarkers : k === "eventos" ? eventMarkers : crimeMarkers);
     let target = getMap(kind).get(id);
     if (!target) {
+      state.focusedTypes.clear();
       if (kind === "transito") state.showTraffic = true;
       else if (kind === "eventos") state.showEvents = true;
       else state.showCrimes = true;
@@ -1098,7 +1268,82 @@
     setTimeout(() => target.marker.openPopup(), 420);
   }
 
-  // ==================== STATUS PILLS ====================
+  // ==================== CITY SEARCH COMBOBOX ====================
+  function getFilteredCityOptions() {
+    const q = normalizeText(state.citySearchQuery);
+    if (!q) return state.cities;
+    return state.cities.filter((c) => {
+      const hay = normalizeText(`${c.nome} ${c.uf} ${c.rotulo || ""} ${c.regiao || ""}`);
+      return hay.includes(q);
+    });
+  }
+
+  function openCityCombo() {
+    state.cityComboOpen = true;
+    state.citySearchQuery = "";
+    state.cityHighlightedIndex = 0;
+    el.cityComboPopover.hidden = false;
+    el.cityComboTrigger.setAttribute("aria-expanded", "true");
+    el.citySearchInput.value = "";
+    renderCityComboList();
+    setTimeout(() => el.citySearchInput.focus(), 10);
+  }
+
+  function closeCityCombo() {
+    if (!state.cityComboOpen) return;
+    state.cityComboOpen = false;
+    el.cityComboPopover.hidden = true;
+    el.cityComboTrigger.setAttribute("aria-expanded", "false");
+  }
+
+  function renderCityComboList() {
+    const matches = getFilteredCityOptions();
+    const maxShow = 40;
+    const sliced = matches.slice(0, maxShow);
+    state.cityHighlightedIndex = Math.max(0, Math.min(state.cityHighlightedIndex, Math.max(sliced.length - 1, 0)));
+
+    if (!sliced.length) {
+      el.cityComboList.innerHTML = `<div class="city-combo__empty">Nenhuma cidade encontrada para "${escapeHtml(state.citySearchQuery)}"</div>`;
+      return;
+    }
+
+    const rowsHtml = sliced
+      .map((c, idx) => {
+        const active = c.slug === state.currentCitySlug;
+        const highlighted = idx === state.cityHighlightedIndex;
+        const badge = c.national ? "Nacional" : c.capital ? "Capital" : c.uf || "";
+        return `
+          <button type="button" class="city-combo__opt ${active ? "is-selected" : ""} ${highlighted ? "is-highlighted" : ""}" data-city-slug="${escapeHtml(c.slug)}" role="option" aria-selected="${active}">
+            <span class="city-combo__opt-name">${escapeHtml(c.rotulo || `${c.nome} — ${c.uf}`)}</span>
+            ${badge ? `<span class="city-combo__opt-tag">${escapeHtml(badge)}</span>` : ""}
+          </button>
+        `;
+      })
+      .join("");
+
+    const moreHtml =
+      matches.length > maxShow
+        ? `<div class="city-combo__more">Mostrando ${maxShow} de ${matches.length} cidades — digite para refinar</div>`
+        : "";
+
+    el.cityComboList.innerHTML = rowsHtml + moreHtml;
+
+    el.cityComboList.querySelectorAll("[data-city-slug]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const slug = btn.dataset.citySlug;
+        closeCityCombo();
+        if (slug && slug !== state.currentCitySlug) {
+          state.selectedBairro = "";
+          state.selectedBairroLabel = "";
+          state.focusedTypes.clear();
+          syncBairroUrlParam();
+          loadCityData(slug, { silent: false, fit: true });
+        }
+      });
+    });
+  }
+
+  // ==================== STATUS PILLS & LAYOUT STATE ====================
   function updateStatusPills() {
     const timestamps = [state.crimesFeed?.atualizado_em, state.eventsFeed?.atualizado_em, state.trafficFeed?.atualizado_em];
     const newestIso = timestamps.filter(Boolean).sort().reverse()[0] || "";
@@ -1106,72 +1351,496 @@
     if (el.feedStatusText) el.feedStatusText.textContent = statusLabel;
     if (el.mobileStatusText) el.mobileStatusText.textContent = statusLabel;
 
-    const radarVisible = getReportItems().length;
+    const visibleCount = getReportItems().length;
     if (el.navReportsCount) {
-      el.navReportsCount.textContent = String(radarVisible);
-      el.navReportsCount.hidden = radarVisible === 0;
+      el.navReportsCount.textContent = String(visibleCount);
+      el.navReportsCount.hidden = visibleCount === 0;
+    }
+    if (el.headerFeedCount) el.headerFeedCount.textContent = String(visibleCount);
+    if (el.openRightCount) el.openRightCount.textContent = String(visibleCount);
+  }
+
+  function applyPanelsState() {
+    document.body.classList.toggle("is-left-collapsed", state.leftPanelCollapsed);
+    document.body.classList.toggle("is-mobile-left-open", state.mobileLeftOpen);
+    document.body.classList.toggle("is-feed-collapsed", state.rightFeedCollapsed);
+
+    if (el.leftPanelBackdrop) el.leftPanelBackdrop.hidden = !state.mobileLeftOpen;
+    if (el.toggleFeedPanelBtn) {
+      el.toggleFeedPanelBtn.classList.toggle("is-active", !state.rightFeedCollapsed);
+      el.toggleFeedPanelBtn.setAttribute("aria-expanded", String(!state.rightFeedCollapsed));
+    }
+
+    if (map) {
+      setTimeout(() => map.invalidateSize(), 210);
     }
   }
 
-  // ==================== RIGHT SIDEBAR: SYNCHRONIZED FEED ====================
+  function switchLeftTab(tab) {
+    const next = tab === "bairros" ? "bairros" : "filtros";
+    state.leftTab = next;
+    document.querySelectorAll("[data-left-tab]").forEach((btn) => {
+      const on = btn.dataset.leftTab === next;
+      btn.classList.toggle("is-active", on);
+      btn.setAttribute("aria-selected", String(on));
+    });
+    if (el.leftFiltersBody) el.leftFiltersBody.hidden = next !== "filtros";
+    if (el.leftBairrosBody) el.leftBairrosBody.hidden = next !== "bairros";
+  }
+
+  // ==================== LEFT PANEL: ACTIVE FILTER BAR ====================
+  function renderLeftActiveBar() {
+    if (!el.leftActiveBar) return;
+    const chips = [];
+
+    if (state.selectedBairro) {
+      chips.push(`
+        <span class="active-chip active-chip--bairro">
+          <span>Bairro: ${escapeHtml(state.selectedBairroLabel || state.selectedBairro)}</span>
+          <button type="button" data-clear-bairro aria-label="Remover filtro de bairro">×</button>
+        </span>
+      `);
+    }
+
+    for (const key of state.focusedTypes) {
+      const [kind, tipo] = key.split(":");
+      const cat = getCatalogByKind(kind);
+      const meta = cat[tipo] || cat.outro || cat.outro_evento;
+      chips.push(`
+        <span class="active-chip" style="--chip-dot:${meta.color}">
+          <span class="active-chip__dot"></span>
+          <span>${escapeHtml(meta.label)}</span>
+          <button type="button" data-unfocus-key="${escapeHtml(key)}" aria-label="Remover foco ${escapeHtml(meta.label)}">×</button>
+        </span>
+      `);
+    }
+
+    if (!chips.length) {
+      el.leftActiveBar.hidden = true;
+      el.leftActiveBar.innerHTML = "";
+      return;
+    }
+
+    el.leftActiveBar.hidden = false;
+    el.leftActiveBar.innerHTML = `
+      <div class="left-panel__active-chips">${chips.join("")}</div>
+      <button type="button" class="link-btn" id="clearActiveFocusBtn">Limpar</button>
+    `;
+
+    const clearB = el.leftActiveBar.querySelector("[data-clear-bairro]");
+    if (clearB) clearB.addEventListener("click", () => selectBairro("", "", { fly: true }));
+
+    el.leftActiveBar.querySelectorAll("[data-unfocus-key]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.focusedTypes.delete(btn.dataset.unfocusKey);
+        refreshRadarViews();
+      });
+    });
+
+    const clearAll = document.getElementById("clearActiveFocusBtn");
+    if (clearAll) {
+      clearAll.addEventListener("click", () => {
+        state.focusedTypes.clear();
+        if (state.selectedBairro) {
+          state.selectedBairro = "";
+          state.selectedBairroLabel = "";
+          syncBairroUrlParam();
+        }
+        refreshRadarViews();
+      });
+    }
+  }
+
+  // ==================== LEFT PANEL TAB 1: FILTROS (CLICK-TO-FOCUS) ====================
+  function renderLeftFilters() {
+    if (!el.leftFiltersBody) return;
+    const prevScroll = el.leftFiltersBody.scrollTop;
+
+    const isNational = Boolean(state.cityMeta?.national);
+    const totalVisible = getReportItems().length;
+    if (el.leftPanelTotal) el.leftPanelTotal.textContent = String(totalVisible);
+    if (el.openLeftCount) el.openLeftCount.textContent = String(totalVisible);
+
+    const activeFilters = countActiveFilters();
+    if (el.openLeftBadge) {
+      el.openLeftBadge.hidden = activeFilters === 0;
+      el.openLeftBadge.textContent = String(activeFilters);
+    }
+
+    const sections = [
+      {
+        kind: "crimes",
+        label: isNational ? "Operações PF / Crimes" : "Segurança & Crimes",
+        color: "#881337",
+        icon: UI_ICONS.shield,
+        layerOn: state.showCrimes,
+        rawSource: state.crimes,
+        catalog: CRIME_TYPES,
+      },
+      ...(isNational
+        ? []
+        : [
+            {
+              kind: "transito",
+              label: "Trânsito",
+              color: "#b45309",
+              icon: UI_ICONS.traffic,
+              layerOn: state.showTraffic,
+              rawSource: state.traffic,
+              catalog: TRAFFIC_TYPES,
+            },
+            {
+              kind: "eventos",
+              label: "Eventos & Cultura",
+              color: "#166534",
+              icon: UI_ICONS.calendar,
+              layerOn: state.showEvents,
+              rawSource: state.events,
+              catalog: EVENT_TYPES,
+            },
+          ]),
+    ];
+
+    const chevSvg = `<svg class="layer-acc__chev" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M6 3.5L10.5 8L6 12.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+    const focusActive = hasTypeFocus();
+
+    const controlsHtml = `
+      <div class="left-section">
+        <div class="left-section__head">
+          <span>Período</span>
+          ${activeFilters > 0 ? `<button type="button" class="link-btn" id="leftResetAllBtn">Limpar tudo</button>` : ""}
+        </div>
+        <div class="time-chips" role="group" aria-label="Filtrar por período">
+          ${TIME_WINDOWS.map(
+            (w) => `<button type="button" class="time-chip ${state.timeWindow === w.id ? "is-active" : ""}" data-time-win="${w.id}">${w.label}</button>`
+          ).join("")}
+        </div>
+        <div class="date-range-row" ${state.timeWindow !== "custom" ? "hidden" : ""}>
+          <label><span>De</span><input type="date" id="leftDateFrom" value="${escapeHtml(state.dateFrom)}"></label>
+          <label><span>Até</span><input type="date" id="leftDateTo" value="${escapeHtml(state.dateTo)}"></label>
+        </div>
+      </div>
+
+      <div class="left-section left-section--inline">
+        <span class="left-section__label">Precisão</span>
+        <div class="segmented" role="group" aria-label="Precisão do local">
+          <button type="button" class="segmented__btn ${state.precisao === "todas" ? "is-active" : ""}" data-prec="todas">Todas</button>
+          <button type="button" class="segmented__btn ${state.precisao === "rua" ? "is-active" : ""}" data-prec="rua">Rua</button>
+          <button type="button" class="segmented__btn ${state.precisao === "bairro" ? "is-active" : ""}" data-prec="bairro">Bairro</button>
+        </div>
+      </div>
+
+      <div class="left-section__hint">
+        ${focusActive
+          ? `Foco ativo (${state.focusedTypes.size}) · clique em outro para somar ou desmarque`
+          : `Clique em um tipo abaixo para focar só nele`}
+      </div>
+    `;
+
+    const layersHtml = sections
+      .map((sec) => {
+        const baseList = filterItems(sec.rawSource, { kind: sec.kind, ignoreTypes: true });
+        const visibleCount = filterItems(sec.rawSource, { kind: sec.kind }).length;
+        const counts = {};
+        for (const it of baseList) counts[it.tipo] = (counts[it.tipo] || 0) + 1;
+
+        const allMeta = Object.values(sec.catalog);
+        const expanded = state.expandedLayers.has(sec.kind);
+        const layerHasFocused = [...state.focusedTypes].some((k) => k.startsWith(`${sec.kind}:`));
+        const layerDimmed = focusActive ? !layerHasFocused : !sec.layerOn;
+
+        // Sort categories with items first when collapsed? Keep stable order for muscle memory!
+        const itemsHtml = expanded
+          ? `
+            <div class="layer-acc__panel">
+              <div class="layer-acc__list" role="group" aria-label="Categorias de ${escapeHtml(sec.label)}">
+                ${allMeta
+                  .map((meta) => {
+                    const cnt = counts[meta.id] || 0;
+                    const key = `${sec.kind}:${meta.id}`;
+                    const isFocused = state.focusedTypes.has(key);
+                    const isMuted = focusActive ? !isFocused : !sec.layerOn;
+                    return `
+                      <button
+                        type="button"
+                        class="focus-item ${isFocused ? "is-focused" : ""} ${isMuted ? "is-muted" : ""} ${cnt === 0 ? "is-empty" : ""}"
+                        data-focus-key="${key}"
+                        aria-pressed="${isFocused}"
+                        title="${escapeHtml(meta.label)} — ${escapeHtml(meta.short || "")}"
+                      >
+                        <span class="focus-item__ico" style="background:${meta.color}">${meta.icon}</span>
+                        <span class="focus-item__label">${escapeHtml(meta.label)}</span>
+                        <span class="focus-item__cnt">${cnt}</span>
+                      </button>
+                    `;
+                  })
+                  .join("")}
+              </div>
+            </div>
+          `
+          : "";
+
+        return `
+          <section class="layer-acc layer-acc--${sec.kind} ${expanded ? "is-expanded" : ""} ${layerDimmed ? "is-layer-off" : ""}">
+            <div class="layer-acc__head">
+              <button type="button" class="layer-acc__trigger" data-acc-toggle="${sec.kind}" aria-expanded="${expanded}">
+                ${chevSvg}
+                <span class="layer-acc__dot" style="background:${sec.color}">${sec.icon}</span>
+                <span class="layer-acc__name">${escapeHtml(sec.label)}</span>
+                <span class="layer-acc__cnt">${visibleCount}</span>
+              </button>
+              <button
+                type="button"
+                class="layer-switch ${!layerDimmed ? "is-on" : ""}"
+                data-layer-switch="${sec.kind}"
+                role="switch"
+                aria-checked="${!layerDimmed}"
+                aria-label="Ativar ou desativar ${escapeHtml(sec.label)}"
+              ></button>
+            </div>
+            ${itemsHtml}
+          </section>
+        `;
+      })
+      .join("");
+
+    el.leftFiltersBody.innerHTML = controlsHtml + layersHtml;
+
+    const resetBtn = document.getElementById("leftResetAllBtn");
+    if (resetBtn) resetBtn.addEventListener("click", resetAllFilters);
+
+    el.leftFiltersBody.querySelectorAll("[data-time-win]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.timeWindow = btn.dataset.timeWin;
+        refreshRadarViews();
+      });
+    });
+
+    const df = document.getElementById("leftDateFrom");
+    const dt = document.getElementById("leftDateTo");
+    if (df) {
+      df.addEventListener("change", (e) => {
+        state.dateFrom = e.target.value;
+        state.timeWindow = "custom";
+        refreshRadarViews();
+      });
+    }
+    if (dt) {
+      dt.addEventListener("change", (e) => {
+        state.dateTo = e.target.value;
+        state.timeWindow = "custom";
+        refreshRadarViews();
+      });
+    }
+
+    el.leftFiltersBody.querySelectorAll("[data-prec]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.precisao = btn.dataset.prec;
+        refreshRadarViews();
+      });
+    });
+
+    el.leftFiltersBody.querySelectorAll("[data-acc-toggle]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const k = btn.dataset.accToggle;
+        if (state.expandedLayers.has(k)) state.expandedLayers.delete(k);
+        else state.expandedLayers.add(k);
+        renderLeftFilters();
+      });
+    });
+
+    el.leftFiltersBody.querySelectorAll("[data-layer-switch]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const k = btn.dataset.layerSwitch;
+        if (hasTypeFocus()) {
+          const hadInLayer = [...state.focusedTypes].some((fk) => fk.startsWith(`${k}:`));
+          if (hadInLayer) {
+            for (const fk of [...state.focusedTypes]) {
+              if (fk.startsWith(`${k}:`)) state.focusedTypes.delete(fk);
+            }
+            if (!hasTypeFocus()) {
+              if (k === "crimes") state.showCrimes = false;
+              else if (k === "transito") state.showTraffic = false;
+              else if (k === "eventos") state.showEvents = false;
+            }
+          } else {
+            state.focusedTypes.clear();
+            if (k === "crimes") state.showCrimes = true;
+            else if (k === "transito") state.showTraffic = true;
+            else if (k === "eventos") state.showEvents = true;
+          }
+        } else {
+          if (k === "crimes") state.showCrimes = !state.showCrimes;
+          else if (k === "transito") state.showTraffic = !state.showTraffic;
+          else if (k === "eventos") state.showEvents = !state.showEvents;
+        }
+        refreshRadarViews();
+      });
+    });
+
+    // Click-to-focus handler: clicking a type isolates ONLY it; clicking more adds; unchecking last restores all
+    el.leftFiltersBody.querySelectorAll("[data-focus-key]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const key = btn.dataset.focusKey;
+        if (state.focusedTypes.has(key)) {
+          state.focusedTypes.delete(key);
+        } else {
+          state.focusedTypes.add(key);
+        }
+        refreshRadarViews();
+      });
+    });
+
+    el.leftFiltersBody.scrollTop = prevScroll;
+  }
+
+  // ==================== LEFT PANEL TAB 2: NEIGHBORHOOD STATS ====================
+  function renderLeftBairros() {
+    if (!el.leftBairrosBody) return;
+    const prevScroll = el.leftBairrosBody.scrollTop;
+    const stats = computeNeighborhoodStats();
+
+    if (el.leftBairrosTotal) el.leftBairrosTotal.textContent = String(stats.bairros.length);
+
+    const q = normalizeText(state.bairroSearchQuery);
+    const filtered = q ? stats.bairros.filter((b) => normalizeText(b.label).includes(q)) : stats.bairros;
+    const maxCount = stats.bairros[0]?.total || 1;
+
+    const kpisHtml = `
+      <div class="bairro-kpis">
+        <div class="bairro-kpi">
+          <strong>${stats.totalItems}</strong>
+          <span>Registros</span>
+        </div>
+        <div class="bairro-kpi">
+          <strong>${stats.bairros.length}</strong>
+          <span>Bairros</span>
+        </div>
+        <div class="bairro-kpi">
+          <strong>${stats.streetPct}%</strong>
+          <span>Na rua</span>
+        </div>
+      </div>
+
+      <label class="mini-search" aria-label="Filtrar bairros">
+        <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+          <circle cx="9" cy="9" r="5.8" stroke="currentColor" stroke-width="1.7"/>
+          <path d="M13.5 13.5L17 17" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+        </svg>
+        <input id="bairroSearchInput" type="search" placeholder="Filtrar bairro…" value="${escapeHtml(state.bairroSearchQuery)}" autocomplete="off">
+      </label>
+    `;
+
+    if (!filtered.length) {
+      el.leftBairrosBody.innerHTML =
+        kpisHtml +
+        `<div class="bairro-empty">${
+          stats.bairros.length === 0
+            ? "Nenhum bairro identificado nos registros deste período."
+            : `Nenhum bairro encontrado para "${escapeHtml(state.bairroSearchQuery)}".`
+        }</div>`;
+    } else {
+      const listHtml = filtered
+        .map((b, idx) => {
+          const isSelected = state.selectedBairro === b.key;
+          const share = stats.totalItems ? Math.round((b.total / stats.totalItems) * 100) : 0;
+          const wCrimes = (b.crimes / maxCount) * 100;
+          const wTraffic = (b.transito / maxCount) * 100;
+          const wEvents = (b.eventos / maxCount) * 100;
+
+          const topTypes = [...b.types.entries()]
+            .sort((a, c) => c[1] - a[1])
+            .slice(0, 3)
+            .map(([tk, cnt]) => {
+              const [kind, tipo] = tk.split(":");
+              const cat = getCatalogByKind(kind);
+              const meta = cat[tipo] || cat.outro || cat.outro_evento;
+              return `${cnt} ${meta.label.split(" / ")[0]}`;
+            })
+            .join(" · ");
+
+          return `
+            <button type="button" class="bairro-card ${isSelected ? "is-selected" : ""}" data-bairro-key="${escapeHtml(b.key)}" data-bairro-label="${escapeHtml(b.label)}">
+              <div class="bairro-card__top">
+                <span class="bairro-card__rank">#${idx + 1}</span>
+                <span class="bairro-card__name">${escapeHtml(b.label)}</span>
+                <span class="bairro-card__cnt">${b.total} <small>(${share}%)</small></span>
+              </div>
+              <div class="bairro-card__bar" aria-hidden="true">
+                ${wCrimes > 0 ? `<span class="bairro-bar__seg bairro-bar__seg--crime" style="width:${wCrimes.toFixed(1)}%"></span>` : ""}
+                ${wTraffic > 0 ? `<span class="bairro-bar__seg bairro-bar__seg--traffic" style="width:${wTraffic.toFixed(1)}%"></span>` : ""}
+                ${wEvents > 0 ? `<span class="bairro-bar__seg bairro-bar__seg--evento" style="width:${wEvents.toFixed(1)}%"></span>` : ""}
+              </div>
+              <div class="bairro-card__sub">${escapeHtml(topTypes)}</div>
+            </button>
+          `;
+        })
+        .join("");
+
+      el.leftBairrosBody.innerHTML = kpisHtml + `<div class="bairro-list">${listHtml}</div>`;
+    }
+
+    const bSearch = document.getElementById("bairroSearchInput");
+    if (bSearch) {
+      bSearch.addEventListener("input", () => {
+        state.bairroSearchQuery = bSearch.value;
+        renderLeftBairros();
+        const nextInput = document.getElementById("bairroSearchInput");
+        if (nextInput) {
+          nextInput.focus();
+          nextInput.setSelectionRange(nextInput.value.length, nextInput.value.length);
+        }
+      });
+    }
+
+    el.leftBairrosBody.querySelectorAll("[data-bairro-key]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        selectBairro(btn.dataset.bairroKey, btn.dataset.bairroLabel, { fly: true });
+      });
+    });
+
+    el.leftBairrosBody.scrollTop = prevScroll;
+  }
+
+  // ==================== RIGHT COLLAPSIBLE DRAWER: NEWS FEED ONLY ====================
   let reportShellReady = false;
   function ensureReportShell() {
     if (reportShellReady) return;
     el.reportView.innerHTML = `
-      <div class="report-head">
-        <div class="report-head__top">
-          <div class="report-head__title">
-            <h2>
-              <span class="report-head__ico" id="reportHeadIco">${UI_ICONS.radar}</span>
-              <span id="reportHeadTitle">Radar de Ocorrências</span>
-            </h2>
-            <p id="reportHeadSub">Campo Grande — MS</p>
+      <div class="feed-head">
+        <div class="feed-head__top">
+          <div class="feed-head__title">
+            <h2 id="reportHeadTitle">Notícias</h2>
+            <span class="feed-head__badge" id="reportHeadCount">0</span>
           </div>
+          <button type="button" class="feed-head__collapse" id="collapseFeedDrawerBtn" title="Recolher lista de notícias" aria-label="Recolher notícias">
+            <svg class="ico" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+              <path d="M7.5 5l5 5-5 5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </button>
         </div>
 
-        <label class="report-searchbox" aria-label="Buscar bairro, rua, avenida, título ou fonte">
-          <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
-            <circle cx="9" cy="9" r="6" stroke="currentColor" stroke-width="1.9"/>
-            <path d="M13.5 13.5L17 17" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/>
-          </svg>
-          <input id="reportSearchInput" type="search" placeholder="Bairro, rua, avenida, título, fonte…" autocomplete="off" enterkeyhint="search">
-          <button id="clearReportSearchBtn" class="report-searchbox__clear" type="button" hidden aria-label="Limpar busca">×</button>
-        </label>
+        <p class="feed-head__sub" id="reportHeadSub">Campo Grande — MS</p>
 
-        <div class="filter-block">
-          <div class="filter-block__head"><span>Janela de Hora / Data</span></div>
-          <div class="time-chips" id="reportTimeChips" role="group" aria-label="Filtrar por hora ou data">
-            ${TIME_WINDOWS.map(
-              (w) => `<button type="button" class="time-chip ${w.hourly ? "time-chip--hourly" : ""}" data-time-win="${w.id}">${w.label}</button>`
-            ).join("")}
-          </div>
-          <div class="date-range-row" id="reportDateRange" hidden>
-            <label><span>De</span><input type="date" id="reportDateFrom"></label>
-            <label><span>Até</span><input type="date" id="reportDateTo"></label>
-          </div>
-        </div>
+        <div class="feed-head__controls">
+          <label class="report-searchbox" aria-label="Buscar notícias por rua, bairro, título ou fonte">
+            <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+              <circle cx="9" cy="9" r="5.8" stroke="currentColor" stroke-width="1.7"/>
+              <path d="M13.5 13.5L17 17" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+            </svg>
+            <input id="reportSearchInput" type="search" placeholder="Buscar rua, título, fonte…" autocomplete="off" enterkeyhint="search">
+            <button id="clearReportSearchBtn" class="report-searchbox__clear" type="button" hidden aria-label="Limpar busca">×</button>
+          </label>
 
-        <div class="controls-row">
-          <div class="segmented" role="group" aria-label="Precisão do local">
-            <button type="button" class="segmented__btn is-active" data-prec="todas">Todas</button>
-            <button type="button" class="segmented__btn" data-prec="rua">Rua</button>
-            <button type="button" class="segmented__btn" data-prec="bairro">Bairro</button>
-          </div>
-          <select id="reportSortSelect" class="select-pill" aria-label="Ordenar registros">
-            <option value="recente">Mais recentes</option>
-            <option value="antigo">Mais antigas</option>
-            <option value="tipo">Tipo</option>
-            <option value="bairro">Bairro (A–Z)</option>
+          <select id="reportSortSelect" class="select-pill" aria-label="Ordenar notícias">
+            <option value="recente">Recentes</option>
+            <option value="antigo">Antigas</option>
+            <option value="tipo">Categoria</option>
+            <option value="bairro">Bairro</option>
           </select>
-        </div>
-
-        <div class="report-meta">
-          <span id="reportMetaCount">0 registros</span>
-          <button type="button" class="link-btn" id="resetReportFiltersBtn" hidden>Limpar filtros</button>
         </div>
       </div>
 
-      <div class="report-summary" id="reportSummary" hidden></div>
       <div class="report-list" id="reportList" role="list"></div>
     `;
 
@@ -1189,132 +1858,49 @@
       refreshRadarViews();
     });
 
-    el.reportView.querySelectorAll("[data-time-win]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        state.timeWindow = btn.dataset.timeWin;
-        refreshRadarViews();
-      });
-    });
-
-    document.getElementById("reportDateFrom").addEventListener("change", (e) => {
-      state.dateFrom = e.target.value;
-      state.timeWindow = "custom";
-      refreshRadarViews();
-    });
-    document.getElementById("reportDateTo").addEventListener("change", (e) => {
-      state.dateTo = e.target.value;
-      state.timeWindow = "custom";
-      refreshRadarViews();
-    });
-
-    el.reportView.querySelectorAll("[data-prec]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        state.precisao = btn.dataset.prec;
-        refreshRadarViews();
-      });
-    });
-
     document.getElementById("reportSortSelect").addEventListener("change", (e) => {
       state.sort = e.target.value;
       refreshRadarViews();
     });
 
-    document.getElementById("resetReportFiltersBtn").addEventListener("click", resetAllFilters);
+    const collapseBtn = document.getElementById("collapseFeedDrawerBtn");
+    if (collapseBtn) {
+      collapseBtn.addEventListener("click", () => {
+        state.rightFeedCollapsed = true;
+        try { localStorage.setItem("radarbr_feed_collapsed", "1"); } catch {}
+        applyPanelsState();
+      });
+    }
+
     reportShellReady = true;
   }
 
   function renderReportContent() {
     ensureReportShell();
-    const onlyCrimes = state.showCrimes && !state.showEvents && !state.showTraffic;
-    const onlyEvents = !state.showCrimes && state.showEvents && !state.showTraffic;
-    const onlyTraffic = !state.showCrimes && !state.showEvents && state.showTraffic;
-
-    el.reportView.classList.toggle("report-view--crimes", onlyCrimes || Boolean(state.cityMeta?.national));
-    el.reportView.classList.toggle("report-view--eventos", onlyEvents);
-    el.reportView.classList.toggle("report-view--transito", onlyTraffic);
-
     const items = getReportItems();
     const cityLabel = state.cityMeta?.rotulo || "Campo Grande — MS";
+    const totalRaw = state.crimes.length + state.events.length + state.traffic.length;
 
-    document.getElementById("reportHeadIco").innerHTML = state.cityMeta?.national || onlyCrimes
-      ? UI_ICONS.shieldAlert
-      : onlyEvents
-      ? UI_ICONS.sparkle
-      : onlyTraffic
-      ? UI_ICONS.trafficAlert
-      : UI_ICONS.radar;
-    document.getElementById("reportHeadTitle").textContent = state.cityMeta?.national
-      ? "Operações Federais (PF / PRF)"
-      : onlyCrimes
-      ? "Ocorrências de Crimes"
-      : onlyEvents
-      ? "Eventos & Atrações"
-      : onlyTraffic
-      ? "Acidentes de Trânsito"
-      : "Ocorrências da Cidade";
-    document.getElementById("reportHeadSub").textContent = `${cityLabel} · ${state.usingApi ? "API tempo real" : "dados locais"}`;
+    document.getElementById("reportHeadTitle").textContent = state.selectedBairro
+      ? state.selectedBairroLabel || state.selectedBairro
+      : state.cityMeta?.national
+      ? "Operações PF / PRF"
+      : "Notícias";
+    document.getElementById("reportHeadCount").textContent = String(items.length);
+    document.getElementById("reportHeadSub").textContent = state.selectedBairro
+      ? `${cityLabel} · filtrado por bairro`
+      : `${cityLabel} · ${state.usingApi ? "tempo real" : "dados locais"}`;
 
-    el.reportView.querySelectorAll("[data-time-win]").forEach((btn) => {
-      btn.classList.toggle("is-active", btn.dataset.timeWin === state.timeWindow);
-    });
-    document.getElementById("reportDateRange").hidden = state.timeWindow !== "custom";
-
-    el.reportView.querySelectorAll("[data-prec]").forEach((btn) => {
-      btn.classList.toggle("is-active", btn.dataset.prec === state.precisao);
-    });
     document.getElementById("reportSortSelect").value = state.sort;
     document.getElementById("clearReportSearchBtn").hidden = !state.query;
-
-    const totalRaw = state.crimes.length + state.events.length + state.traffic.length;
-    document.getElementById("reportMetaCount").textContent =
-      totalRaw === 0
-        ? `Aguardando feed de ${state.cityMeta?.nome || "Campo Grande"}`
-        : items.length === totalRaw
-        ? `${items.length} ${items.length === 1 ? "registro" : "registros"}`
-        : `Mostrando ${items.length} de ${totalRaw} registros`;
-    document.getElementById("resetReportFiltersBtn").hidden = countActiveFilters() === 0;
-
-    const summaryEl = document.getElementById("reportSummary");
-    if (items.length === 0) {
-      summaryEl.hidden = true;
-      summaryEl.innerHTML = "";
-    } else {
-      const recentCount = items.filter((it) => it.kind !== "eventos" && isEventRecent(it)).length;
-      const byCat = new Map();
-      for (const it of items) {
-        const key = `${it.kind}:${it.tipo}`;
-        byCat.set(key, (byCat.get(key) || 0) + 1);
-      }
-      const statPills = [];
-      if (recentCount > 0) {
-        statPills.push(`<span class="stat-pill stat-pill--recent">${recentCount} ${recentCount === 1 ? "recente" : "recentes"} (3h)</span>`);
-      }
-      [...byCat.entries()]
-        .sort((a, b) => b[1] - a[1])
-        .slice(0, 6)
-        .forEach(([key, cnt]) => {
-          const [kind, tipo] = key.split(":");
-          const cat = getCatalogByKind(kind);
-          const meta = cat[tipo] || cat.outro || cat.outro_evento;
-          statPills.push(`
-            <span class="stat-pill">
-              <span class="stat-pill__dot" style="background:${meta.color}">${meta.icon}</span>
-              <span>${cnt} ${escapeHtml(meta.label)}</span>
-            </span>
-          `);
-        });
-      summaryEl.hidden = false;
-      summaryEl.innerHTML = statPills.join("");
-    }
 
     const listEl = document.getElementById("reportList");
     if (totalRaw === 0) {
       const slug = state.currentCitySlug;
-      const emptyTarget = `sem ocorrências carregadas para ${cityLabel} (${state.usingApi ? "API" : `data/${slug}`}).`;
       listEl.innerHTML = `
         <div class="empty-box">
           <h3>Radar ativo em ${escapeHtml(cityLabel)}</h3>
-          <p>${escapeHtml(emptyTarget)}</p>
+          <p>Sem ocorrências carregadas (${state.usingApi ? "API" : `data/${escapeHtml(slug)}`}).</p>
         </div>
       `;
       return;
@@ -1323,9 +1909,9 @@
     if (items.length === 0) {
       listEl.innerHTML = `
         <div class="empty-box">
-          <h3>Nenhum registro nessa janela</h3>
-          <p>Tente ampliar o período ou limpar a busca.</p>
-          <button type="button" class="btn-primary" id="emptyResetBtn">Mostrar todos</button>
+          <h3>Nenhuma notícia com este filtro</h3>
+          <p>Amplie o período ou limpe o foco para ver todas as ocorrências.</p>
+          <button type="button" class="btn-primary" id="emptyResetBtn">Mostrar todas</button>
         </div>
       `;
       document.getElementById("emptyResetBtn").addEventListener("click", resetAllFilters);
@@ -1341,13 +1927,13 @@
         const recent = !isEvento && isEventRecent(item);
         const activeNow = isEvento && isEventActiveNow(item);
         const cityTag = state.cityMeta?.national && item.cidade ? `${item.cidade}${item.uf ? `/${item.uf}` : ""}` : "";
-        const locParts = [cityTag, item.localNome, item.bairro, item.endereco].filter(Boolean);
+        const locParts = [cityTag, item.localNome, item.endereco].filter(Boolean);
         const precPill =
           item.precisao === "rua"
             ? `<span class="prec-pill prec-pill--rua">Rua</span>`
             : item.precisao === "cidade"
             ? `<span class="prec-pill prec-pill--cidade">Cidade</span>`
-            : `<span class="prec-pill prec-pill--bairro">Bairro aprox.</span>`;
+            : `<span class="prec-pill prec-pill--bairro">Bairro</span>`;
         const gravPill =
           isTraffic && item.gravidade && GRAVIDADE_LABELS[item.gravidade]
             ? `<span class="grav-pill grav-pill--${item.gravidade}">${GRAVIDADE_LABELS[item.gravidade]}</span>`
@@ -1355,14 +1941,12 @@
         const freePill = isEvento && item.gratuito === true ? `<span class="free-pill">Gratuito</span>` : "";
         const originPill = buildOriginBadgeHtml(item, true);
         const extraSources =
-      item.fontesExtras > 0
-        ? ` <span class="multi-source-pill">+${item.fontesExtras} ${item.fontesExtras === 1 ? "fonte" : "fontes"}</span>`
-        : "";
-        const mapBtnCls = isTraffic
-          ? "event-btn--map-traffic"
-          : isEvento
-          ? "event-btn--map-evento"
-          : "event-btn--map";
+          item.fontesExtras > 0
+            ? ` <span class="multi-source-pill">+${item.fontesExtras}</span>`
+            : "";
+        const bairroBtn = item.bairro
+          ? `<button type="button" class="card-bairro-chip" data-card-bairro="${escapeHtml(item.bairroNorm)}" data-card-bairro-label="${escapeHtml(item.bairro)}" title="Filtrar bairro ${escapeHtml(item.bairro)}">${escapeHtml(item.bairro)}</button>`
+          : "";
 
         return `
           <article class="event-card ${recent ? "event-card--recent" : ""}" style="--event-color:${meta.color}" data-evt-kind="${item.kind}" data-evt-id="${escapeHtml(item.id)}" role="listitem">
@@ -1377,17 +1961,18 @@
               ${item.timestampMs ? `<span class="event-card__date">${escapeHtml(formatDateRangeLabel(item))}</span>` : ""}
             </div>
             <h3 class="event-card__title">${escapeHtml(item.titulo)}</h3>
-            <p class="event-card__loc">
-              <span>${escapeHtml(locParts.join(" · ") || item.cidade)}</span>
+            <div class="event-card__loc">
+              ${bairroBtn}
+              ${locParts.length ? `<span>${escapeHtml(locParts.join(" · "))}</span>` : !bairroBtn ? `<span>${escapeHtml(item.cidade)}</span>` : ""}
               ${gravPill}
               ${precPill}
-            </p>
+            </div>
             ${item.descricao ? `<p class="event-card__desc">${escapeHtml(item.descricao)}</p>` : ""}
             <div class="event-card__foot">
-              <span class="event-card__source">${item.fonte ? `Fonte: ${escapeHtml(item.fonte)}` : "Registro local"}${extraSources}</span>
+              <span class="event-card__source">${item.fonte ? escapeHtml(item.fonte) : "Registro local"}${extraSources}</span>
               <div class="event-card__actions">
-                <button type="button" class="event-btn ${mapBtnCls}">Ver no mapa</button>
-                ${item.link ? `<a class="event-btn" href="${escapeHtml(item.link)}" target="_blank" rel="noopener noreferrer">${isEvento ? "Detalhes ↗" : "Matéria ↗"}</a>` : ""}
+                <button type="button" class="event-btn event-btn--map">Mapa</button>
+                ${item.link ? `<a class="event-btn" href="${escapeHtml(item.link)}" target="_blank" rel="noopener noreferrer">Matéria ↗</a>` : ""}
               </div>
             </div>
           </article>
@@ -1395,241 +1980,30 @@
       })
       .join("");
 
+    listEl.querySelectorAll("[data-card-bairro]").forEach((btn) => {
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        selectBairro(btn.dataset.cardBairro, btn.dataset.cardBairroLabel, { fly: true });
+      });
+    });
+
     listEl.querySelectorAll(".event-card").forEach((card) => {
       const kind = card.dataset.evtKind;
       const id = card.dataset.evtId;
       card.addEventListener("click", (e) => {
-        if (e.target.closest("a")) return;
+        if (e.target.closest("a") || e.target.closest("[data-card-bairro]")) return;
         focusEventOnMap(kind, id);
       });
       card.addEventListener("mouseenter", () => {
         const entry =
           kind === "transito" ? trafficMarkers.get(id) : kind === "eventos" ? eventMarkers.get(id) : crimeMarkers.get(id);
-        const sel = kind === "transito" ? ".traffic-pin" : kind === "eventos" ? ".evento-pin" : ".crime-pin";
-        const pin = entry?.marker.getElement()?.querySelector(sel);
+        const pin = entry?.marker.getElement()?.querySelector(".radar-pin");
         if (pin) pin.classList.add("is-highlighted");
       });
       card.addEventListener("mouseleave", () => {
-        document
-          .querySelectorAll(".crime-pin.is-highlighted, .evento-pin.is-highlighted, .traffic-pin.is-highlighted")
-          .forEach((n) => n.classList.remove("is-highlighted"));
+        document.querySelectorAll(".radar-pin.is-highlighted").forEach((n) => n.classList.remove("is-highlighted"));
       });
     });
-  }
-
-  // ==================== FLOATING ACCORDION LAYERS & TYPE FILTERS ====================
-  function applyLeftFiltersState() {
-    document.body.classList.toggle("is-filters-collapsed", state.leftFiltersCollapsed);
-    document.body.classList.toggle("is-mobile-filters-open", state.mobileFiltersOpen);
-    if (el.leftFiltersBackdrop) {
-      el.leftFiltersBackdrop.hidden = !state.mobileFiltersOpen;
-    }
-  }
-
-  function renderLeftFilters() {
-    if (!el.leftFiltersBody) return;
-    const prevScroll = el.leftFiltersBody.scrollTop;
-
-    const isNational = Boolean(state.cityMeta?.national);
-    const totalVisible = getReportItems().length;
-    if (el.leftFiltersTotal) el.leftFiltersTotal.textContent = String(totalVisible);
-    if (el.openFiltersCount) el.openFiltersCount.textContent = String(totalVisible);
-
-    const restrictedCount =
-      (!state.showCrimes ? 1 : 0) +
-      (!isNational && !state.showEvents ? 1 : 0) +
-      (!isNational && !state.showTraffic ? 1 : 0) +
-      (Object.keys(CRIME_TYPES).length - state.activeCrimeTypes.size) +
-      (isNational ? 0 : Object.keys(EVENT_TYPES).length - state.activeEventTypes.size) +
-      (isNational ? 0 : Object.keys(TRAFFIC_TYPES).length - state.activeTrafficTypes.size);
-    if (el.openFiltersBadge) {
-      el.openFiltersBadge.hidden = restrictedCount === 0;
-      el.openFiltersBadge.textContent = String(restrictedCount);
-    }
-
-    const sections = [
-      {
-        kind: "crimes",
-        label: isNational ? "Operações PF / Crimes" : "Crimes",
-        color: "#b91c1c",
-        icon: UI_ICONS.shieldAlert,
-        layerOn: state.showCrimes,
-        rawSource: state.crimes,
-        catalog: CRIME_TYPES,
-        activeSet: state.activeCrimeTypes,
-        mod: "",
-        icoMod: "",
-        dotMod: "",
-      },
-      ...(isNational
-        ? []
-        : [
-            {
-              kind: "eventos",
-              label: "Eventos & Cultura",
-              color: "#15803d",
-              icon: UI_ICONS.sparkle,
-              layerOn: state.showEvents,
-              rawSource: state.events,
-              catalog: EVENT_TYPES,
-              activeSet: state.activeEventTypes,
-              mod: "left-filter-item--evento",
-              icoMod: "left-filter-item__ico--evento",
-              dotMod: "layer-acc__dot--evento",
-            },
-            {
-              kind: "transito",
-              label: "Trânsito",
-              color: "#d97706",
-              icon: UI_ICONS.trafficAlert,
-              layerOn: state.showTraffic,
-              rawSource: state.traffic,
-              catalog: TRAFFIC_TYPES,
-              activeSet: state.activeTrafficTypes,
-              mod: "left-filter-item--transito",
-              icoMod: "left-filter-item__ico--transito",
-              dotMod: "",
-            },
-          ]),
-    ];
-
-    const chevSvg = `<svg class="layer-acc__chev" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M6 3.5L10.5 8L6 12.5" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
-    const checkSvg = `<svg viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M2.2 6.2L4.8 8.8L9.8 3.4" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
-
-    el.leftFiltersBody.innerHTML = sections
-      .map((sec) => {
-        const baseList = filterItems(sec.rawSource, { kind: sec.kind, ignoreTypes: true });
-        const visibleCount = sec.layerOn ? filterItems(sec.rawSource, { kind: sec.kind }).length : 0;
-        const counts = {};
-        for (const it of baseList) counts[it.tipo] = (counts[it.tipo] || 0) + 1;
-
-        const allMeta = Object.values(sec.catalog);
-        const expanded = state.expandedLayers.has(sec.kind);
-
-        const itemsHtml = expanded
-          ? `
-            <div class="layer-acc__panel">
-              <div class="layer-acc__tools">
-                <span class="layer-acc__sub">${sec.activeSet.size}/${allMeta.length} ativos</span>
-                <div class="layer-acc__links">
-                  <button type="button" data-acc-all="${sec.kind}">Todos</button>
-                  <button type="button" data-acc-none="${sec.kind}">Nenhum</button>
-                  ${!isNational ? `<button type="button" data-acc-only="${sec.kind}">Só esta</button>` : ""}
-                </div>
-              </div>
-              <div class="layer-acc__list" role="group" aria-label="Tipos de ${escapeHtml(sec.label)}">
-                ${allMeta
-                  .map((meta) => {
-                    const cnt = counts[meta.id] || 0;
-                    const on = sec.activeSet.has(meta.id);
-                    return `
-                      <button type="button" class="left-filter-item ${sec.mod} ${on ? "" : "is-off"} ${cnt === 0 ? "is-empty" : ""}" data-left-kind="${sec.kind}" data-left-type-id="${meta.id}" aria-pressed="${on}" title="${escapeHtml(meta.label)} — ${escapeHtml(meta.short || "")}">
-                        <span class="left-filter-item__ico ${sec.icoMod}" style="background:${meta.color}">${meta.icon}</span>
-                        <span class="left-filter-item__body">
-                          <span class="left-filter-item__label">${escapeHtml(meta.label)}</span>
-                          <span class="left-filter-item__short">${escapeHtml(meta.short || "")}</span>
-                        </span>
-                        <span class="left-filter-item__cnt">${cnt}</span>
-                        <span class="left-filter-item__check">${checkSvg}</span>
-                      </button>
-                    `;
-                  })
-                  .join("")}
-              </div>
-            </div>
-          `
-          : "";
-
-        return `
-          <section class="layer-acc layer-acc--${sec.kind} ${expanded ? "is-expanded" : ""} ${sec.layerOn ? "" : "is-layer-off"}">
-            <div class="layer-acc__head">
-              <button type="button" class="layer-acc__trigger" data-acc-toggle="${sec.kind}" aria-expanded="${expanded}">
-                ${chevSvg}
-                <span class="layer-acc__dot ${sec.dotMod}" style="background:${sec.color}">${sec.icon}</span>
-                <span class="layer-acc__name">${escapeHtml(sec.label)}</span>
-                <span class="layer-acc__cnt">${visibleCount}</span>
-              </button>
-              <button type="button" class="layer-switch ${sec.layerOn ? "is-on" : ""}" data-layer-switch="${sec.kind}" role="switch" aria-checked="${sec.layerOn}" aria-label="Ativar ou desativar ${escapeHtml(sec.label)}"></button>
-            </div>
-            ${itemsHtml}
-          </section>
-        `;
-      })
-      .join("");
-
-    el.leftFiltersBody.querySelectorAll("[data-acc-toggle]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const k = btn.dataset.accToggle;
-        if (state.expandedLayers.has(k)) state.expandedLayers.delete(k);
-        else state.expandedLayers.add(k);
-        renderLeftFilters();
-      });
-    });
-
-    el.leftFiltersBody.querySelectorAll("[data-layer-switch]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const k = btn.dataset.layerSwitch;
-        if (k === "crimes") state.showCrimes = !state.showCrimes;
-        else if (k === "eventos") state.showEvents = !state.showEvents;
-        else if (k === "transito") state.showTraffic = !state.showTraffic;
-        refreshRadarViews();
-      });
-    });
-
-    el.leftFiltersBody.querySelectorAll("[data-acc-all]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const k = btn.dataset.accAll;
-        if (k === "crimes") {
-          state.showCrimes = true;
-          state.activeCrimeTypes = new Set(Object.keys(CRIME_TYPES));
-        } else if (k === "eventos") {
-          state.showEvents = true;
-          state.activeEventTypes = new Set(Object.keys(EVENT_TYPES));
-        } else if (k === "transito") {
-          state.showTraffic = true;
-          state.activeTrafficTypes = new Set(Object.keys(TRAFFIC_TYPES));
-        }
-        refreshRadarViews();
-      });
-    });
-
-    el.leftFiltersBody.querySelectorAll("[data-acc-none]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const k = btn.dataset.accNone;
-        getActiveSetByKind(k).clear();
-        refreshRadarViews();
-      });
-    });
-
-    el.leftFiltersBody.querySelectorAll("[data-acc-only]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const k = btn.dataset.accOnly;
-        state.showCrimes = k === "crimes";
-        state.showEvents = k === "eventos";
-        state.showTraffic = k === "transito";
-        state.expandedLayers = new Set([k]);
-        refreshRadarViews();
-      });
-    });
-
-    el.leftFiltersBody.querySelectorAll("[data-left-type-id]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const k = btn.dataset.leftKind;
-        const id = btn.dataset.leftTypeId;
-        const set = getActiveSetByKind(k);
-        if (set.has(id)) {
-          set.delete(id);
-        } else {
-          set.add(id);
-          if (k === "crimes") state.showCrimes = true;
-          else if (k === "eventos") state.showEvents = true;
-          else if (k === "transito") state.showTraffic = true;
-        }
-        refreshRadarViews();
-      });
-    });
-
-    el.leftFiltersBody.scrollTop = prevScroll;
   }
 
   // ==================== STATUS MODAL (OBSERVABILIDADE) ====================
@@ -1730,15 +2104,31 @@
 
   function refreshRadarViews() {
     updateStatusPills();
+    renderLeftActiveBar();
     renderLeftFilters();
+    renderLeftBairros();
     renderRadarMapLayers();
     renderReportContent();
   }
 
   // ==================== MOBILE NAVIGATION ====================
   function switchMobileTab(tab) {
+    if (tab === "bairros") {
+      state.mobileTab = "mapa";
+      document.body.dataset.tab = "mapa";
+      switchLeftTab("bairros");
+      state.mobileLeftOpen = true;
+      applyPanelsState();
+      document.querySelectorAll("#bottomNav [data-tab-btn]").forEach((btn) => {
+        btn.classList.toggle("is-active", btn.dataset.tabBtn === "bairros");
+      });
+      return;
+    }
+
     const next = tab === "relatorios" ? "relatorios" : "mapa";
     state.mobileTab = next;
+    state.mobileLeftOpen = false;
+    applyPanelsState();
     document.body.dataset.tab = next;
 
     document.querySelectorAll("#bottomNav [data-tab-btn]").forEach((btn) => {
@@ -1766,8 +2156,8 @@
 
     state.currentCitySlug = cityObj.slug;
     state.cityMeta = cityObj;
-    el.citySelect.value = cityObj.slug;
-    document.title = `RadarBR — ${cityObj.rotulo} · Crimes, Eventos & Trânsito`;
+    if (el.cityComboValue) el.cityComboValue.textContent = cityObj.rotulo || `${cityObj.nome} — ${cityObj.uf}`;
+    document.title = `RadarBR — ${cityObj.rotulo || cityObj.nome}`;
 
     const nextUrl = new URL(window.location.href);
     nextUrl.searchParams.set("cidade", cityObj.slug);
@@ -1807,7 +2197,6 @@
         ]);
       }
 
-      // Fallback automático para arquivos locais caso API não esteja configurada ou falhe
       if (!cityObj.national && !crimesJson && !eventsJson && !trafficJson) {
         state.usingApi = false;
         [cityGeo, crimesJson, eventsJson, trafficJson] = await Promise.all([
@@ -1823,29 +2212,131 @@
       ingestEvents(eventsJson);
       ingestTraffic(trafficJson);
 
+      // Resolve display label if URL pre-selected a neighborhood
+      if (state.selectedBairro && !state.selectedBairroLabel) {
+        const match = [...state.crimes, ...state.traffic, ...state.events].find((x) => x.bairroNorm === state.selectedBairro);
+        if (match) state.selectedBairroLabel = match.bairro;
+      }
+
       if (!map) initMap();
       refreshRadarViews();
       if (fit) fitMapToCity(true);
 
-      if (!silent) showToast(`${cityObj.rotulo} atualizado`);
+      if (!silent) showToast(`${cityObj.rotulo || cityObj.nome} atualizado`);
     } finally {
-      setTimeout(() => el.refreshFeedBtn.classList.remove("is-spinning"), 260);
+      setTimeout(() => el.refreshFeedBtn.classList.remove("is-spinning"), 240);
     }
   }
 
   function bindEvents() {
-    el.citySelect.addEventListener("change", () => {
-      loadCityData(el.citySelect.value, { silent: false, fit: true });
+    // Searchable city combobox
+    el.cityComboTrigger.addEventListener("click", () => {
+      if (state.cityComboOpen) closeCityCombo();
+      else openCityCombo();
+    });
+
+    el.citySearchInput.addEventListener("input", () => {
+      state.citySearchQuery = el.citySearchInput.value;
+      state.cityHighlightedIndex = 0;
+      renderCityComboList();
+    });
+
+    el.citySearchInput.addEventListener("keydown", (e) => {
+      const matches = getFilteredCityOptions().slice(0, 40);
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        state.cityHighlightedIndex = Math.min(state.cityHighlightedIndex + 1, Math.max(matches.length - 1, 0));
+        renderCityComboList();
+      } else if (e.key === "ArrowUp") {
+        e.preventDefault();
+        state.cityHighlightedIndex = Math.max(state.cityHighlightedIndex - 1, 0);
+        renderCityComboList();
+      } else if (e.key === "Enter" && matches[state.cityHighlightedIndex]) {
+        e.preventDefault();
+        const chosen = matches[state.cityHighlightedIndex];
+        closeCityCombo();
+        if (chosen.slug !== state.currentCitySlug) {
+          state.selectedBairro = "";
+          state.selectedBairroLabel = "";
+          state.focusedTypes.clear();
+          syncBairroUrlParam();
+          loadCityData(chosen.slug, { silent: false, fit: true });
+        }
+      } else if (e.key === "Escape") {
+        closeCityCombo();
+      }
+    });
+
+    document.addEventListener("click", (e) => {
+      if (state.cityComboOpen && el.cityCombo && !el.cityCombo.contains(e.target)) {
+        closeCityCombo();
+      }
     });
 
     el.refreshFeedBtn.addEventListener("click", () => {
       loadCityData(state.currentCitySlug, { silent: false, fit: false });
     });
 
+    // Left panel tabs (Filtros / Bairros)
+    document.querySelectorAll("[data-left-tab]").forEach((btn) => {
+      btn.addEventListener("click", () => switchLeftTab(btn.dataset.leftTab));
+    });
+
+    // Left panel collapse / expand
+    if (el.collapseLeftPanelBtn) {
+      el.collapseLeftPanelBtn.addEventListener("click", () => {
+        if (isDesktop()) {
+          state.leftPanelCollapsed = true;
+          try { localStorage.setItem("radarbr_filters_collapsed", "1"); } catch {}
+        } else {
+          state.mobileLeftOpen = false;
+        }
+        applyPanelsState();
+      });
+    }
+
+    if (el.openLeftPanelBtn) {
+      el.openLeftPanelBtn.addEventListener("click", () => {
+        if (isDesktop()) {
+          state.leftPanelCollapsed = false;
+          try { localStorage.setItem("radarbr_filters_collapsed", "0"); } catch {}
+        } else {
+          state.mobileLeftOpen = true;
+        }
+        applyPanelsState();
+      });
+    }
+
+    if (el.leftPanelBackdrop) {
+      el.leftPanelBackdrop.addEventListener("click", () => {
+        state.mobileLeftOpen = false;
+        applyPanelsState();
+      });
+    }
+
+    // Right feed drawer collapse / expand
+    if (el.toggleFeedPanelBtn) {
+      el.toggleFeedPanelBtn.addEventListener("click", () => {
+        state.rightFeedCollapsed = !state.rightFeedCollapsed;
+        try { localStorage.setItem("radarbr_feed_collapsed", state.rightFeedCollapsed ? "1" : "0"); } catch {}
+        applyPanelsState();
+      });
+    }
+
+    if (el.openRightFeedBtn) {
+      el.openRightFeedBtn.addEventListener("click", () => {
+        state.rightFeedCollapsed = false;
+        try { localStorage.setItem("radarbr_feed_collapsed", "0"); } catch {}
+        applyPanelsState();
+      });
+    }
+
+    // Mobile bottom nav
     document.querySelectorAll("#bottomNav [data-tab-btn]").forEach((btn) => {
       btn.addEventListener("click", () => switchMobileTab(btn.dataset.tabBtn));
     });
 
+    // Basemap controls
     el.cycleBasemapBtn.addEventListener("click", () => {
       const idx = BASEMAP_STEPS.findIndex((b) => b.id === state.basemap);
       const next = BASEMAP_STEPS[(idx + 1) % BASEMAP_STEPS.length];
@@ -1859,37 +2350,7 @@
     el.fitBoundsBtn.addEventListener("click", () => fitMapToCity(true));
     el.fitBoundsMobileBtn.addEventListener("click", () => fitMapToCity(true));
 
-    if (el.collapseFiltersBtn) {
-      el.collapseFiltersBtn.addEventListener("click", () => {
-        if (isDesktop()) {
-          state.leftFiltersCollapsed = true;
-          try { localStorage.setItem("radarbr_filters_collapsed", "1"); } catch {}
-        } else {
-          state.mobileFiltersOpen = false;
-        }
-        applyLeftFiltersState();
-      });
-    }
-
-    if (el.openFiltersBtn) {
-      el.openFiltersBtn.addEventListener("click", () => {
-        if (isDesktop()) {
-          state.leftFiltersCollapsed = false;
-          try { localStorage.setItem("radarbr_filters_collapsed", "0"); } catch {}
-        } else {
-          state.mobileFiltersOpen = true;
-        }
-        applyLeftFiltersState();
-      });
-    }
-
-    if (el.leftFiltersBackdrop) {
-      el.leftFiltersBackdrop.addEventListener("click", () => {
-        state.mobileFiltersOpen = false;
-        applyLeftFiltersState();
-      });
-    }
-
+    // Status modal
     if (el.feedStatus) el.feedStatus.addEventListener("click", openStatusModal);
     if (el.mobileStatusStrip) el.mobileStatusStrip.addEventListener("click", openStatusModal);
     if (el.statusModalClose) el.statusModalClose.addEventListener("click", closeStatusModal);
@@ -1898,21 +2359,25 @@
 
     window.addEventListener("keydown", (e) => {
       if (e.key === "Escape") {
+        if (state.cityComboOpen) {
+          closeCityCombo();
+          return;
+        }
         if (el.statusModal && !el.statusModal.hidden) {
           closeStatusModal();
           return;
         }
-        if (state.mobileFiltersOpen) {
-          state.mobileFiltersOpen = false;
-          applyLeftFiltersState();
+        if (state.mobileLeftOpen) {
+          state.mobileLeftOpen = false;
+          applyPanelsState();
         }
       }
     });
 
     window.addEventListener("resize", () => {
-      if (isDesktop() && state.mobileFiltersOpen) {
-        state.mobileFiltersOpen = false;
-        applyLeftFiltersState();
+      if (isDesktop() && state.mobileLeftOpen) {
+        state.mobileLeftOpen = false;
+        applyPanelsState();
       }
       if (map) map.invalidateSize();
     });
@@ -1920,12 +2385,22 @@
 
   async function init() {
     try {
-      const savedCollapsed = localStorage.getItem("radarbr_filters_collapsed");
-      state.leftFiltersCollapsed = savedCollapsed !== null ? savedCollapsed === "1" : window.innerWidth < 1040;
+      const savedLeft = localStorage.getItem("radarbr_filters_collapsed");
+      state.leftPanelCollapsed = savedLeft !== null ? savedLeft === "1" : window.innerWidth < 1024;
+      const savedFeed = localStorage.getItem("radarbr_feed_collapsed");
+      state.rightFeedCollapsed = savedFeed === "1";
     } catch {
-      state.leftFiltersCollapsed = window.innerWidth < 1040;
+      state.leftPanelCollapsed = window.innerWidth < 1024;
+      state.rightFeedCollapsed = false;
     }
-    applyLeftFiltersState();
+
+    const requestedBairro = normalizeText(URL_PARAMS.get("bairro") || "");
+    if (requestedBairro) {
+      state.selectedBairro = requestedBairro;
+    }
+
+    applyPanelsState();
+    switchLeftTab("filtros");
     bindEvents();
 
     try {
@@ -1942,24 +2417,7 @@
       }
       const localCities = (registry.cidades || []).filter((c) => c && c.ativa !== false);
       if (!localCities.length) throw new Error("Nenhuma cidade ativa encontrada");
-      state.cities = state.usingApi ? [NATIONAL_PF_CITY, ...localCities] : localCities;
-
-      if (state.usingApi) {
-        el.citySelect.innerHTML = `
-          <optgroup label="Nacional">
-            <option value="${NATIONAL_PF_CITY.slug}">${escapeHtml(NATIONAL_PF_CITY.rotulo)}</option>
-          </optgroup>
-          <optgroup label="Capitais &amp; Cidades (${localCities.length})">
-            ${localCities
-              .map((c) => `<option value="${escapeHtml(c.slug)}">${escapeHtml(c.rotulo || `${c.nome} — ${c.uf}`)}</option>`)
-              .join("")}
-          </optgroup>
-        `;
-      } else {
-        el.citySelect.innerHTML = localCities
-          .map((c) => `<option value="${escapeHtml(c.slug)}">${escapeHtml(c.rotulo || `${c.nome} — ${c.uf}`)}</option>`)
-          .join("");
-      }
+      state.cities = sortCitiesByPopulation(state.usingApi ? [NATIONAL_PF_CITY, ...localCities] : localCities);
 
       const requestedSlug = URL_PARAMS.get("cidade");
       const initialSlug = state.cities.some((c) => c.slug === requestedSlug)
