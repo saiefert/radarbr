@@ -21,6 +21,7 @@ Pipeline completo de engenharia de IA e dados geoespaciais **100% gratuito em pr
 - **Observabilidade completa:** cada rodada grava métricas em `public.ingestion_runs` (`itens_lidos`, `itens_llm`, `novos`, `duplicados`, `tokens_groq`, `tokens_gemini`, `google_geo_calls`, `erros_json`), expostas em `/api/status` e `/api/health`.
 - **Cobertura nacional curada:** catálogo de **359 portais locais curados** em `data/fontes_curadas.json` + **16 feeds RSS diretos**, gerando fontes regionais, policiais e culturais para 28 cidades + PF/PRF.
 - **Serviços essenciais & Clima (Entrega C):** concessionárias por UF em `data/concessionarias.json` (Copel, Sanepar, Sabesp, Enel, CPFL, Light, Cemig...) para desligamentos programados e falta d'água; portais locais e jornais de bairro também consultados para obras, interdições e Defesa Civil; e **alertas oficiais do INMET** sem LLM (aviso → mesorregiões do IBGE → cidades), em `scripts/ingest_inmet_alerts.py`.
+- **Tempo & previsão (formato híbrido):** previsão do **Open-Meteo** (CC BY 4.0) gravada a cada 6h em `public.weather_forecasts` (períodos madrugada/manhã/tarde/noite das próximas 48h + 7 dias, com histórico) por `scripts/ingest_weather_forecast.py`; o tempo atual é servido ao vivo pelo Worker (`/api/weather`, cache de 30 min) e aparece num widget no cabeçalho junto dos avisos do INMET vigentes.
 
 ---
 
@@ -130,6 +131,7 @@ RadarBR/
 │   ├── radarbr_lib.py                   # Biblioteca core (stdlib): Supabase REST, AI Security, LLM & Geocoder 4 camadas
 │   ├── ingest_worker.py                 # Worker CLI de coleta horária/diária e telemetria
 │   ├── ingest_inmet_alerts.py           # Alertas oficiais do INMET (clima) sem LLM: mesorregião IBGE -> cidades
+│   ├── ingest_weather_forecast.py       # Previsão Open-Meteo a cada 6h (períodos + 7 dias) em weather_forecasts
 │   ├── run_eval.py                      # Benchmark comparativo (Heurística vs Groq vs Gemini)
 │   ├── seed_cities_and_sources.py       # Cadastro das 28 cidades e fontes curadas no Supabase
 │   ├── seed_neighborhoods_ibge.py       # Seeder oficial de bairros via GeoPackage IBGE Censo 2022
@@ -156,6 +158,7 @@ RadarBR/
     ├── ci-tests.yml                     # CI: testes unitários + eval offline em cada push/PR
     ├── ingest-crimes-hourly.yml         # Coleta horária em matriz (crimes, trânsito, serviços e clima por região + PF nacional)
     ├── ingest-events-daily.yml          # Coleta diária (2x/dia) de eventos culturais e esportivos
+    ├── weather-forecast-6h.yml          # Previsão do tempo (Open-Meteo) a cada 6 horas
     └── seed-neighborhoods.yml           # Atualização dos bairros oficiais do IBGE
 ```
 

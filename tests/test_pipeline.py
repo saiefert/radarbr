@@ -554,6 +554,72 @@ class TestServicosSourcesAndWorkerRouting(unittest.TestCase):
         self.assertEqual(ingest_worker.default_max_age_days("crime"), 0)
 
 
+class TestWeatherForecast(unittest.TestCase):
+    """Previsão Open-Meteo (6h): slot, períodos madrugada/manhã/tarde/noite e resumo diário."""
+
+    @staticmethod
+    def _payload() -> dict:
+        from datetime import datetime, timedelta
+        start = datetime(2099, 1, 10, 0, 0)
+        times = [(start + timedelta(hours=h)).strftime("%Y-%m-%dT%H:%M") for h in range(72)]
+        return {
+            "timezone": "America/Sao_Paulo",
+            "utc_offset_seconds": -3 * 3600,
+            "hourly": {
+                "time": times,
+                "temperature_2m": [20 + (h % 24) / 2 for h in range(72)],
+                "relative_humidity_2m": [80] * 72,
+                "precipitation_probability": [10 if h % 24 < 12 else 90 for h in range(72)],
+                "precipitation": [0.0 if h % 24 < 12 else 0.5 for h in range(72)],
+                "weather_code": [1 if h % 24 < 12 else 95 for h in range(72)],
+                "wind_speed_10m": [10] * 72,
+            },
+            "daily": {
+                "time": ["2099-01-10", "2099-01-11"],
+                "weather_code": [95, 3],
+                "temperature_2m_max": [31.6, 29.4],
+                "temperature_2m_min": [19.5, 18.2],
+                "precipitation_probability_max": [90, 40],
+                "precipitation_sum": [6.04, 0.0],
+                "relative_humidity_2m_max": [97, 90],
+                "relative_humidity_2m_min": [55, 60],
+                "wind_speed_10m_max": [22.4, 15.1],
+            },
+        }
+
+    def test_slot_is_6h_aligned(self) -> None:
+        import ingest_weather_forecast as wf
+        from datetime import datetime, timezone
+        self.assertEqual(wf.forecast_slot(datetime(2099, 1, 10, 13, 47, tzinfo=timezone.utc)).hour, 12)
+        self.assertEqual(wf.forecast_slot(datetime(2099, 1, 10, 5, 59, tzinfo=timezone.utc)).hour, 0)
+
+    def test_periods_start_now_and_aggregate(self) -> None:
+        import ingest_weather_forecast as wf
+        from datetime import datetime, timezone
+        # 15:00 UTC = 12:00 em Brasília -> madrugada e manhã de hoje já passaram
+        now = datetime(2099, 1, 10, 15, 0, tzinfo=timezone.utc)
+        periods = wf.build_periods(self._payload(), now)
+        self.assertEqual(len(periods), wf.MAX_PERIODS)
+        self.assertEqual((periods[0]["data"], periods[0]["periodo"]), ("2099-01-10", "tarde"))
+        self.assertEqual((periods[1]["data"], periods[1]["periodo"]), ("2099-01-10", "noite"))
+        tarde = periods[0]
+        self.assertEqual(tarde["chance_chuva"], 90)
+        self.assertEqual(tarde["precipitacao_mm"], 3.0)  # 6h x 0,5 mm
+        self.assertEqual(tarde["weather_code"], 95)       # código mais severo do período
+        self.assertEqual((tarde["temp_min"], tarde["temp_max"]), (26, 28))
+        manha_seguinte = next(p for p in periods if p["data"] == "2099-01-11" and p["periodo"] == "manha")
+        self.assertEqual(manha_seguinte["chance_chuva"], 10)
+
+    def test_daily_rounding(self) -> None:
+        import ingest_weather_forecast as wf
+        daily = wf.build_daily(self._payload())
+        self.assertEqual(len(daily), 2)
+        self.assertEqual(daily[0], {
+            "data": "2099-01-10", "temp_min": 20, "temp_max": 32, "chance_chuva": 90, "precipitacao_mm": 6.0,
+            "umidade_min": 55, "umidade_max": 97, "vento_max_kmh": 22, "weather_code": 95,
+        })
+
+
 class TestGoldenDatasetIntegrity(unittest.TestCase):
     def test_golden_dataset_schema_and_coverage(self) -> None:
         path = ROOT_DIR / "evals" / "golden_dataset.json"

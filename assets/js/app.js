@@ -382,6 +382,10 @@
     overviewCities: [],
     loadedWindowDays: 30,
 
+    // Tempo (Open-Meteo): atual ao vivo + previsão gravada a cada 6h
+    weather: null,
+    weatherSlug: "",
+
     timeWindow: "0",
     dateFrom: "",
     dateTo: "",
@@ -453,6 +457,17 @@
     openLeftCount: document.getElementById("openLeftCount"),
 
     mapLegend: document.getElementById("mapLegend"),
+    weatherPill: document.getElementById("weatherPill"),
+    weatherPillIco: document.getElementById("weatherPillIco"),
+    weatherPillTemp: document.getElementById("weatherPillTemp"),
+    weatherPillTxt: document.getElementById("weatherPillTxt"),
+    weatherPillAlert: document.getElementById("weatherPillAlert"),
+    weatherModal: document.getElementById("weatherModal"),
+    weatherModalBackdrop: document.getElementById("weatherModalBackdrop"),
+    weatherModalClose: document.getElementById("weatherModalClose"),
+    weatherModalBody: document.getElementById("weatherModalBody"),
+    weatherModalTitle: document.getElementById("weatherModalTitle"),
+    weatherModalSub: document.getElementById("weatherModalSub"),
     navReportsCount: document.getElementById("navReportsCount"),
     toast: document.getElementById("toast"),
   };
@@ -2690,6 +2705,308 @@
     el.statusModal.hidden = true;
   }
 
+  // ==================== TEMPO (Open-Meteo) — WIDGET + PAINEL ====================
+  const WX_SVG = (inner) =>
+    `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${inner}</svg>`;
+  const WX_CLOUD_HIGH = `<path d="M7 14.5a4 4 0 0 1-.5-8 5 5 0 0 1 9.7 1.3 3.4 3.4 0 0 1 .8 6.7H7z"/>`;
+  const WX_ICONS = {
+    sol: WX_SVG(`<circle cx="12" cy="12" r="4"/><path d="M12 2.8v2M12 19.2v2M2.8 12h2M19.2 12h2M5.5 5.5l1.4 1.4M17.1 17.1l1.4 1.4M5.5 18.5l1.4-1.4M17.1 6.9l1.4-1.4"/>`),
+    lua: WX_SVG(`<path d="M19 14.5A7.5 7.5 0 0 1 9.5 5a7.5 7.5 0 1 0 9.5 9.5z"/>`),
+    sol_nuvem: WX_SVG(`<circle cx="8.5" cy="8.5" r="3"/><path d="M8.5 3v1.2M3 8.5h1.2M4.6 4.6l.9.9M12.4 4.6l-.9.9"/><path d="M9 19.5a3.5 3.5 0 0 1-.4-7 4.5 4.5 0 0 1 8.7 1.2 3 3 0 0 1 .7 5.8H9z"/>`),
+    nuvem: WX_SVG(`<path d="M7 18a4 4 0 0 1-.5-8 5 5 0 0 1 9.7 1.3A3.4 3.4 0 0 1 17 18H7z"/>`),
+    nevoeiro: WX_SVG(`<path d="M7 11.5a4 4 0 0 1-.5-8 5 5 0 0 1 9.7 1.3 3.4 3.4 0 0 1 .8 6.7"/><path d="M4 15h16M6 18.5h12M8 22h8"/>`),
+    garoa: WX_SVG(`${WX_CLOUD_HIGH}<path d="M8.5 18v.5M12 19v.5M15.5 18v.5M10 21.5v.3M14 21.5v.3"/>`),
+    chuva: WX_SVG(`${WX_CLOUD_HIGH}<path d="M8.5 17.5l-1 2.8M12.5 17.5l-1 2.8M16.5 17.5l-1 2.8"/>`),
+    trovoada: WX_SVG(`${WX_CLOUD_HIGH}<path d="M12.8 16l-2.2 3.4h2.8L11.2 23"/>`),
+    neve: WX_SVG(`${WX_CLOUD_HIGH}<path d="M9 18.5v3M7.7 20h2.6M15 18.5v3M13.7 20h2.6"/>`),
+  };
+  const WX_DROP = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5s6 6.4 6 10.6a6 6 0 0 1-12 0c0-4.2 6-10.6 6-10.6z"/></svg>`;
+
+  // Códigos de tempo WMO (usados pelo Open-Meteo) -> rótulo PT-BR + ícone
+  function describeWeatherCode(code, isDay = true) {
+    const c = Number(code);
+    if (c === 0) return { label: isDay ? "Céu limpo" : "Céu limpo", icon: isDay ? "sol" : "lua", tone: "sun" };
+    if (c === 1) return { label: "Predomínio de sol", icon: isDay ? "sol_nuvem" : "lua", tone: "sun" };
+    if (c === 2) return { label: "Parcialmente nublado", icon: isDay ? "sol_nuvem" : "nuvem", tone: "cloud" };
+    if (c === 3) return { label: "Nublado", icon: "nuvem", tone: "cloud" };
+    if (c === 45 || c === 48) return { label: "Nevoeiro", icon: "nevoeiro", tone: "cloud" };
+    if (c >= 51 && c <= 57) return { label: "Garoa", icon: "garoa", tone: "rain" };
+    if (c === 61 || c === 80) return { label: "Chuva fraca", icon: "chuva", tone: "rain" };
+    if (c === 63 || c === 81 || c === 66) return { label: "Chuva", icon: "chuva", tone: "rain" };
+    if (c === 65 || c === 82 || c === 67) return { label: "Chuva forte", icon: "chuva", tone: "rain" };
+    if ((c >= 71 && c <= 77) || c === 85 || c === 86) return { label: "Neve", icon: "neve", tone: "cloud" };
+    if (c === 95) return { label: "Trovoadas", icon: "trovoada", tone: "storm" };
+    if (c === 96 || c === 99) return { label: "Trovoadas com granizo", icon: "trovoada", tone: "storm" };
+    return { label: "—", icon: "nuvem", tone: "cloud" };
+  }
+
+  const WX_PERIOD_LABELS = { madrugada: "Madrugada", manha: "Manhã", tarde: "Tarde", noite: "Noite" };
+  const WX_WEEKDAYS = ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"];
+
+  function wxDayLabel(dateStr, todayStr) {
+    if (!dateStr) return "";
+    if (dateStr === todayStr) return "Hoje";
+    const [y, m, d] = dateStr.split("-").map(Number);
+    const dt = new Date(Date.UTC(y, m - 1, d));
+    const [ty, tm, td] = (todayStr || dateStr).split("-").map(Number);
+    const diffDays = Math.round((dt - Date.UTC(ty, tm - 1, td)) / 86400000);
+    if (diffDays === 1) return "Amanhã";
+    return `${WX_WEEKDAYS[dt.getUTCDay()]} ${String(d).padStart(2, "0")}/${String(m).padStart(2, "0")}`;
+  }
+
+  function wxFmt(v, suffix = "") {
+    return v === null || v === undefined || !Number.isFinite(Number(v)) ? "—" : `${Number(v).toLocaleString("pt-BR")}${suffix}`;
+  }
+
+  function mapOpenMeteoDailyClient(daily) {
+    const times = daily?.time || [];
+    const col = (k, i) => {
+      const v = (daily?.[k] || [])[i];
+      return v === null || v === undefined ? null : Math.round(Number(v));
+    };
+    return times.map((d, i) => ({
+      data: d,
+      temp_min: col("temperature_2m_min", i),
+      temp_max: col("temperature_2m_max", i),
+      chance_chuva: col("precipitation_probability_max", i),
+      precipitacao_mm: (daily?.precipitation_sum || [])[i] ?? null,
+      umidade_min: col("relative_humidity_2m_min", i),
+      umidade_max: col("relative_humidity_2m_max", i),
+      vento_max_kmh: col("wind_speed_10m_max", i),
+      weather_code: col("weather_code", i),
+    }));
+  }
+
+  // Modo sem API (site estático): busca direto no Open-Meteo pelo navegador, mesmo formato do /api/weather
+  async function fetchWeatherDirect(cityObj) {
+    const center = state.cityGeo?.centro || cityObj?.centro;
+    if (!center || !Number.isFinite(Number(center.lat))) return null;
+    const params = new URLSearchParams({
+      latitude: Number(center.lat).toFixed(4),
+      longitude: Number(center.lng).toFixed(4),
+      current: "temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,wind_speed_10m,pressure_msl,precipitation,is_day",
+      daily: "weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,precipitation_sum,relative_humidity_2m_max,relative_humidity_2m_min,wind_speed_10m_max",
+      timezone: "auto",
+      forecast_days: "7",
+      wind_speed_unit: "kmh",
+    });
+    const om = await fetchJsonSafe(`https://api.open-meteo.com/v1/forecast?${params.toString()}`);
+    if (!om) return null;
+    const cur = om.current || {};
+    return {
+      cidade: { slug: cityObj.slug, nome: cityObj.nome, uf: cityObj.uf, timezone: om.timezone },
+      atual: {
+        horario: cur.time,
+        temperatura: Math.round(cur.temperature_2m),
+        sensacao: Math.round(cur.apparent_temperature),
+        umidade: Math.round(cur.relative_humidity_2m),
+        vento_kmh: Math.round(cur.wind_speed_10m),
+        pressao_hpa: Math.round(cur.pressure_msl),
+        precipitacao_mm: cur.precipitation,
+        weather_code: cur.weather_code,
+        dia: cur.is_day === 1,
+      },
+      previsao: { origem: "ao_vivo", gerado_em: null, periodos: [], diario: mapOpenMeteoDailyClient(om.daily) },
+      atribuicao: { texto: "Dados meteorológicos: Open-Meteo.com", url: "https://open-meteo.com/", licenca: "CC BY 4.0" },
+    };
+  }
+
+  async function loadWeather(cityObj) {
+    const slug = cityObj?.slug;
+    state.weatherSlug = slug || "";
+    if (!slug || cityObj.overview || cityObj.national) {
+      state.weather = null;
+      renderWeatherPill();
+      return;
+    }
+    let data = null;
+    if (state.usingApi) data = await fetchJsonSafe(`${API_BASE}/api/weather?cidade=${encodeURIComponent(slug)}`);
+    if (!data) data = await fetchWeatherDirect(cityObj);
+    if (state.weatherSlug !== slug) return; // usuário trocou de cidade enquanto carregava
+    state.weather = data && (data.atual || data.previsao?.diario?.length) ? data : null;
+    renderWeatherPill();
+    if (el.weatherModal && !el.weatherModal.hidden) renderWeatherModal();
+  }
+
+  // Avisos oficiais do INMET vigentes na cidade (vêm da camada Clima)
+  function getActiveInmetAlerts() {
+    const today = new Date().toISOString().slice(0, 10);
+    return (state.clima || [])
+      .filter((it) => it.origem === "alerta_inmet" && (it.dataFim || it.data) >= today)
+      .sort((a, b) => (a.timestampMs || 0) - (b.timestampMs || 0));
+  }
+
+  function renderWeatherPill() {
+    if (!el.weatherPill) return;
+    const w = state.weather;
+    if (!w) {
+      el.weatherPill.hidden = true;
+      return;
+    }
+    const today = w.previsao?.diario?.[0] || null;
+    const code = w.atual ? w.atual.weather_code : today?.weather_code;
+    const desc = describeWeatherCode(code, w.atual ? w.atual.dia : true);
+    const temp = w.atual ? w.atual.temperatura : today?.temp_max;
+    el.weatherPill.hidden = false;
+    el.weatherPill.dataset.tone = desc.tone;
+    el.weatherPillIco.innerHTML = WX_ICONS[desc.icon] || WX_ICONS.nuvem;
+    el.weatherPillTemp.textContent = `${wxFmt(temp)}°`;
+    el.weatherPillTxt.textContent = today ? `${desc.label} · ${wxFmt(today.temp_max)}°/${wxFmt(today.temp_min)}°` : desc.label;
+    const alerts = getActiveInmetAlerts();
+    el.weatherPillAlert.hidden = alerts.length === 0;
+    el.weatherPill.title = alerts.length
+      ? `${desc.label} · ${alerts.length} ${alerts.length === 1 ? "aviso" : "avisos"} do INMET vigente${alerts.length === 1 ? "" : "s"}`
+      : `${desc.label} — clique para ver a previsão`;
+  }
+
+  function renderWeatherModal() {
+    if (!el.weatherModalBody) return;
+    const w = state.weather;
+    const cityLabel = state.cityMeta?.rotulo || state.cityMeta?.nome || "";
+    if (el.weatherModalTitle) el.weatherModalTitle.textContent = `Tempo em ${cityLabel}`;
+    if (!w) {
+      el.weatherModalBody.innerHTML = `<p class="status-modal__loading">Previsão indisponível para esta cidade no momento.</p>`;
+      return;
+    }
+
+    const diario = w.previsao?.diario || [];
+    const periodos = w.previsao?.periodos || [];
+    const todayStr = diario[0]?.data || new Date().toISOString().slice(0, 10);
+    if (el.weatherModalSub) {
+      el.weatherModalSub.textContent = w.previsao?.gerado_em
+        ? `Previsão de ${new Date(w.previsao.gerado_em).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })} · atualizada a cada 6 horas · tempo atual ao vivo`
+        : "Previsão e tempo atual ao vivo";
+    }
+
+    let nowHtml = "";
+    if (w.atual) {
+      const d = describeWeatherCode(w.atual.weather_code, w.atual.dia);
+      nowHtml = `
+        <section class="wx-now" data-tone="${d.tone}">
+          <span class="wx-now__ico">${WX_ICONS[d.icon] || WX_ICONS.nuvem}</span>
+          <div class="wx-now__main">
+            <strong class="wx-now__temp">${wxFmt(w.atual.temperatura)}°</strong>
+            <span class="wx-now__label">${escapeHtml(d.label)}</span>
+            <span class="wx-now__feels">Sensação de ${wxFmt(w.atual.sensacao)}°</span>
+          </div>
+          <dl class="wx-now__grid">
+            <div><dt>Umidade</dt><dd>${wxFmt(w.atual.umidade, "%")}</dd></div>
+            <div><dt>Vento</dt><dd>${wxFmt(w.atual.vento_kmh, " km/h")}</dd></div>
+            <div><dt>Pressão</dt><dd>${wxFmt(w.atual.pressao_hpa, " hPa")}</dd></div>
+            <div><dt>Chuva agora</dt><dd>${wxFmt(w.atual.precipitacao_mm, " mm")}</dd></div>
+          </dl>
+        </section>
+      `;
+    }
+
+    const alerts = getActiveInmetAlerts();
+    const alertsHtml = alerts.length
+      ? `
+        <section class="wx-alerts">
+          <div class="wx-section-head">
+            <h4>Avisos do INMET vigentes</h4>
+            <button type="button" class="wx-link" id="wxShowClimaBtn">Ver no mapa</button>
+          </div>
+          ${alerts
+            .slice(0, 4)
+            .map((a) => {
+              const meta = getTypeMeta("clima", a.tipo);
+              const until = a.dataFim ? a.dataFim.split("-").reverse().slice(0, 2).join("/") : "";
+              return `
+                <div class="wx-alert">
+                  <span class="wx-alert__ico" style="background:${meta.color}">${meta.icon}</span>
+                  <span class="wx-alert__txt"><strong>${escapeHtml(a.titulo)}</strong>${until ? `<small>até ${escapeHtml(until)}</small>` : ""}</span>
+                </div>
+              `;
+            })
+            .join("")}
+        </section>
+      `
+      : "";
+
+    const periodsHtml = periodos.length
+      ? `
+        <section>
+          <h4 class="wx-h">Próximas 48 horas</h4>
+          <div class="wx-periods">
+            ${periodos
+              .map((p) => {
+                const d = describeWeatherCode(p.weather_code, p.periodo !== "noite" && p.periodo !== "madrugada");
+                return `
+                  <div class="wx-period" title="${escapeHtml(d.label)}">
+                    <span class="wx-period__when">${escapeHtml(wxDayLabel(p.data, todayStr))}<small>${escapeHtml(WX_PERIOD_LABELS[p.periodo] || p.periodo)}</small></span>
+                    <span class="wx-period__ico" data-tone="${d.tone}">${WX_ICONS[d.icon] || WX_ICONS.nuvem}</span>
+                    <span class="wx-period__temp">${wxFmt(p.temp_max)}° <small>${wxFmt(p.temp_min)}°</small></span>
+                    <span class="wx-rain">${WX_DROP}${wxFmt(p.chance_chuva, "%")}</span>
+                  </div>
+                `;
+              })
+              .join("")}
+          </div>
+        </section>
+      `
+      : "";
+
+    const mins = diario.map((d) => d.temp_min).filter((v) => Number.isFinite(v));
+    const maxs = diario.map((d) => d.temp_max).filter((v) => Number.isFinite(v));
+    const lo = mins.length ? Math.min(...mins) : 0;
+    const hi = maxs.length ? Math.max(...maxs) : 1;
+    const span = Math.max(1, hi - lo);
+    const daysHtml = diario.length
+      ? `
+        <section>
+          <h4 class="wx-h">Próximos dias</h4>
+          <div class="wx-days">
+            ${diario
+              .map((d) => {
+                const desc = describeWeatherCode(d.weather_code, true);
+                const left = Number.isFinite(d.temp_min) ? ((d.temp_min - lo) / span) * 100 : 0;
+                const width = Number.isFinite(d.temp_max) && Number.isFinite(d.temp_min) ? Math.max(4, ((d.temp_max - d.temp_min) / span) * 100) : 0;
+                const mm = Number(d.precipitacao_mm) > 0 ? ` · ${wxFmt(Math.round(Number(d.precipitacao_mm) * 10) / 10, " mm")}` : "";
+                return `
+                  <div class="wx-day">
+                    <span class="wx-day__name">${escapeHtml(wxDayLabel(d.data, todayStr))}</span>
+                    <span class="wx-day__ico" data-tone="${desc.tone}" title="${escapeHtml(desc.label)}">${WX_ICONS[desc.icon] || WX_ICONS.nuvem}</span>
+                    <span class="wx-rain">${WX_DROP}${wxFmt(d.chance_chuva, "%")}<small>${mm}</small></span>
+                    <span class="wx-day__min">${wxFmt(d.temp_min)}°</span>
+                    <span class="wx-day__bar"><span style="left:${left.toFixed(1)}%;width:${width.toFixed(1)}%"></span></span>
+                    <span class="wx-day__max">${wxFmt(d.temp_max)}°</span>
+                  </div>
+                `;
+              })
+              .join("")}
+          </div>
+        </section>
+      `
+      : "";
+
+    const attr = w.atribuicao || { texto: "Dados meteorológicos: Open-Meteo.com", url: "https://open-meteo.com/", licenca: "CC BY 4.0" };
+    el.weatherModalBody.innerHTML = `
+      ${nowHtml}
+      ${alertsHtml}
+      ${periodsHtml}
+      ${daysHtml}
+      <p class="wx-attr">${escapeHtml(attr.texto.replace("Open-Meteo.com", ""))}<a href="${escapeHtml(attr.url)}" target="_blank" rel="noopener noreferrer">Open-Meteo.com</a> (${escapeHtml(attr.licenca)}) · Avisos: INMET</p>
+    `;
+
+    document.getElementById("wxShowClimaBtn")?.addEventListener("click", () => {
+      closeWeatherModal();
+      setActiveDomain("clima");
+      if (!isDesktop()) switchMobileTab("mapa");
+    });
+  }
+
+  function openWeatherModal() {
+    if (!el.weatherModal) return;
+    el.weatherModal.hidden = false;
+    renderWeatherModal();
+  }
+
+  function closeWeatherModal() {
+    if (!el.weatherModal) return;
+    el.weatherModal.hidden = true;
+  }
+
   // Bottom-left map legend reflects ONLY the active layer
   function renderMapLegend() {
     if (!el.mapLegend) return;
@@ -2704,6 +3021,7 @@
 
   function refreshRadarViews() {
     renderMapLegend();
+    renderWeatherPill();
     updateStatusPills();
     syncMapToggleButtons();
     renderTimeBar();
@@ -2887,6 +3205,7 @@
       if (!map) initMap();
       refreshRadarViews();
       if (fit) fitMapToCity(true);
+      loadWeather(cityObj); // assíncrono: não atrasa o mapa
 
       if (!silent) showToast(`${cityObj.rotulo || cityObj.nome} atualizado`);
     } finally {
@@ -3045,6 +3364,11 @@
     if (el.statusModalBackdrop) el.statusModalBackdrop.addEventListener("click", closeStatusModal);
     if (el.statusModalRefresh) el.statusModalRefresh.addEventListener("click", () => loadRadarStatus(true));
 
+    // Tempo (widget + painel)
+    if (el.weatherPill) el.weatherPill.addEventListener("click", openWeatherModal);
+    if (el.weatherModalClose) el.weatherModalClose.addEventListener("click", closeWeatherModal);
+    if (el.weatherModalBackdrop) el.weatherModalBackdrop.addEventListener("click", closeWeatherModal);
+
     window.addEventListener("keydown", (e) => {
       if (e.key === "Escape") {
         if (state.cityComboOpen) {
@@ -3053,6 +3377,9 @@
         }
         if (el.statusModal && !el.statusModal.hidden) {
           closeStatusModal();
+        }
+        if (el.weatherModal && !el.weatherModal.hidden) {
+          closeWeatherModal();
         }
       }
     });

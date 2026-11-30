@@ -1,0 +1,44 @@
+name: RadarBR — Previsão do Tempo (Open-Meteo, a cada 6h)
+
+# Os modelos numéricos rodam às 00/06/12/18 UTC; coletamos ~1h depois de cada rodada.
+# O Cron Trigger do Cloudflare Worker também dispara este workflow (utcHour % 6 === 1);
+# execuções repetidas no mesmo slot apenas atualizam o snapshot (upsert por cidade + slot).
+on:
+  schedule:
+    - cron: "20 1,7,13,19 * * *"
+  workflow_dispatch:
+    inputs:
+      cidade:
+        description: "Slug opcional de uma cidade (vazio = todas as monitoradas)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: radarbr-weather
+  cancel-in-progress: false
+
+jobs:
+  previsao:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Checkout repositório
+        uses: actions/checkout@v4
+
+      - name: Configurar Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Gravar previsão das cidades monitoradas
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: |
+          python scripts/ingest_weather_forecast.py \
+            --min-pop 100000 \
+            --cidade "${{ inputs.cidade }}" \
+            --worker-name "gha-previsao-tempo"

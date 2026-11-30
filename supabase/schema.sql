@@ -235,6 +235,25 @@ CREATE TABLE IF NOT EXISTS public.ingestion_runs (
 
 CREATE INDEX IF NOT EXISTS idx_ingestion_runs_started ON public.ingestion_runs (started_at DESC);
 
+-- ----------------------------------------------------------------------------
+-- 7b. PREVISÃO DO TEMPO (Open-Meteo, CC BY 4.0) — snapshots a cada 6 horas
+-- ----------------------------------------------------------------------------
+-- Formato híbrido: a PREVISÃO (períodos + próximos dias) é gravada aqui a cada 6h para as cidades
+-- monitoradas, mantendo histórico (previsão x realizado). O TEMPO ATUAL é buscado ao vivo pelo Worker
+-- com cache de 30 min na edge e não é gravado.
+CREATE TABLE IF NOT EXISTS public.weather_forecasts (
+  city_slug       TEXT NOT NULL REFERENCES public.cities(slug) ON DELETE CASCADE,
+  gerado_em       TIMESTAMPTZ NOT NULL,              -- slot de 6h (00/06/12/18 UTC) da coleta
+  fonte           TEXT NOT NULL DEFAULT 'open-meteo',
+  timezone        TEXT,
+  periodos_json   JSONB NOT NULL DEFAULT '[]'::jsonb, -- madrugada/manhã/tarde/noite das próximas 48h
+  diario_json     JSONB NOT NULL DEFAULT '[]'::jsonb, -- próximos 7 dias
+  created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (city_slug, gerado_em)
+);
+
+CREATE INDEX IF NOT EXISTS idx_weather_city_latest ON public.weather_forecasts (city_slug, gerado_em DESC);
+
 -- Migração idempotente de CHECK constraints para projetos Supabase existentes (Entrega C)
 DO $$
 BEGIN
@@ -478,6 +497,7 @@ ALTER TABLE public.occurrences        ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.occurrence_sources ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.geocode_cache      ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.ingestion_runs     ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.weather_forecasts  ENABLE ROW LEVEL SECURITY;
 
 -- Garante privilégios completos apenas para service_role (necessário em projetos Supabase recentes)
 GRANT USAGE ON SCHEMA public TO service_role;
@@ -488,7 +508,8 @@ GRANT ALL PRIVILEGES ON TABLE
   public.occurrences,
   public.occurrence_sources,
   public.geocode_cache,
-  public.ingestion_runs
+  public.ingestion_runs,
+  public.weather_forecasts
 TO service_role;
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO service_role;
 

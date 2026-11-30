@@ -5,6 +5,7 @@
  *  - Proteger a base privada no Supabase (RLS fechado p/ anon; Worker usa service_role).
  *  - Servir /api/cities, /api/city-geo, /api/feed (janela pública máx. 30 dias + eventos ativos)
  *    e /api/pf com Edge Cache (caches.default), mantendo o egress do Supabase próximo de zero.
+ *  - /api/weather: tempo atual ao vivo (Open-Meteo, cache 30 min) + previsão gravada a cada 6h.
  *  - Expor POST /api/ingest autenticado por INGEST_SECRET para robôs locais e GitHub Actions.
  *  - Opcional: Cron Trigger (`scheduled`) para disparar GitHub Actions pontualmente via webhook.
  */
@@ -302,6 +303,130 @@ async function handleCityGeo(request, env, ctx, slug) {
         env,
         cacheControl: `public, max-age=600, s-maxage=${ttl}`,
       }
+    );
+  });
+}
+
+// ==================== TEMPO (Open-Meteo, CC BY 4.0) — formato híbrido ====================
+// Tempo ATUAL: ao vivo, cache de 30 min na edge (não é gravado).
+// PREVISÃO: snapshot gravado a cada 6h em public.weather_forecasts (scripts/ingest_weather_forecast.py);
+// cidades fora da lista monitorada (ou snapshot velho) recebem a previsão diária ao vivo.
+const WEATHER_CACHE_TTL = 1800;
+const WEATHER_STALE_MS = 18 * 3600 * 1000;
+const OPEN_METEO_URL = "https://api.open-meteo.com/v1/forecast";
+const WEATHER_ATTRIBUTION = {
+  texto: "Dados meteorológicos: Open-Meteo.com",
+  url: "https://open-meteo.com/",
+  licenca: "CC BY 4.0",
+};
+
+function roundOrNull(v, nd = 0) {
+  const n = Number(v);
+  if (v === null || v === undefined || !Number.isFinite(n)) return null;
+  const f = 10 ** nd;
+  return Math.round(n * f) / f;
+}
+
+function mapOpenMeteoDaily(daily) {
+  const times = daily?.time || [];
+  const col = (k, i) => (daily?.[k] || [])[i];
+  return times.map((d, i) => ({
+    data: d,
+    temp_min: roundOrNull(col("temperature_2m_min", i)),
+    temp_max: roundOrNull(col("temperature_2m_max", i)),
+    chance_chuva: roundOrNull(col("precipitation_probability_max", i)),
+    precipitacao_mm: roundOrNull(col("precipitation_sum", i), 1),
+    umidade_min: roundOrNull(col("relative_humidity_2m_min", i)),
+    umidade_max: roundOrNull(col("relative_humidity_2m_max", i)),
+    vento_max_kmh: roundOrNull(col("wind_speed_10m_max", i)),
+    weather_code: roundOrNull(col("weather_code", i)),
+  }));
+}
+
+async function handleWeather(request, env, ctx, url) {
+  const slug = (url.searchParams.get("cidade") || "").trim().toLowerCase();
+  if (!slug || !/^[a-z0-9-]+$/.test(slug)) {
+    return jsonResponse({ error: "Parâmetro 'cidade' inválido." }, { status: 400, request, env });
+  }
+
+  return withEdgeCache(request, ctx, WEATHER_CACHE_TTL, async () => {
+    const [cityRows, fcRows] = await Promise.all([
+      sbFetch(env, `/rest/v1/cities?select=slug,nome,uf,lat,lng,timezone&slug=eq.${encodeURIComponent(slug)}&limit=1`),
+      sbFetch(
+        env,
+        `/rest/v1/weather_forecasts?select=gerado_em,timezone,periodos_json,diario_json&city_slug=eq.${encodeURIComponent(slug)}&order=gerado_em.desc&limit=1`
+      ).catch(() => []),
+    ]);
+    const city = cityRows?.[0];
+    if (!city || city.lat == null || city.lng == null) {
+      return jsonResponse({ error: "Cidade não encontrada." }, { status: 404, request, env });
+    }
+
+    const stored = fcRows?.[0] || null;
+    const storedFresh = stored && Date.now() - Date.parse(stored.gerado_em) < WEATHER_STALE_MS;
+
+    const params = new URLSearchParams({
+      latitude: Number(city.lat).toFixed(4),
+      longitude: Number(city.lng).toFixed(4),
+      current: "temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,wind_speed_10m,pressure_msl,precipitation,is_day",
+      timezone: "auto",
+      wind_speed_unit: "kmh",
+    });
+    if (!storedFresh) {
+      params.set(
+        "daily",
+        "weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,precipitation_sum,relative_humidity_2m_max,relative_humidity_2m_min,wind_speed_10m_max"
+      );
+      params.set("forecast_days", "7");
+    }
+
+    let om = null;
+    try {
+      const resp = await fetch(`${OPEN_METEO_URL}?${params.toString()}`, {
+        headers: { "User-Agent": "RadarBR-Worker/1.0" },
+        cf: { cacheTtl: WEATHER_CACHE_TTL, cacheEverything: true },
+      });
+      if (resp.ok) om = await resp.json();
+    } catch {
+      om = null; // a previsão armazenada ainda é útil sem o tempo atual
+    }
+
+    const cur = om?.current || null;
+    const atual = cur
+      ? {
+          horario: cur.time,
+          temperatura: roundOrNull(cur.temperature_2m),
+          sensacao: roundOrNull(cur.apparent_temperature),
+          umidade: roundOrNull(cur.relative_humidity_2m),
+          vento_kmh: roundOrNull(cur.wind_speed_10m),
+          pressao_hpa: roundOrNull(cur.pressure_msl),
+          precipitacao_mm: roundOrNull(cur.precipitation, 1),
+          weather_code: roundOrNull(cur.weather_code),
+          dia: cur.is_day === 1,
+        }
+      : null;
+
+    const previsao = storedFresh
+      ? {
+          origem: "armazenada",
+          gerado_em: stored.gerado_em,
+          periodos: stored.periodos_json || [],
+          diario: stored.diario_json || [],
+        }
+      : { origem: "ao_vivo", gerado_em: null, periodos: [], diario: mapOpenMeteoDaily(om?.daily) };
+
+    if (!atual && !previsao.diario.length) {
+      return jsonResponse({ error: "Tempo indisponível no momento." }, { status: 502, request, env });
+    }
+
+    return jsonResponse(
+      {
+        cidade: { slug: city.slug, nome: city.nome, uf: city.uf, timezone: om?.timezone || stored?.timezone || city.timezone },
+        atual,
+        previsao,
+        atribuicao: WEATHER_ATTRIBUTION,
+      },
+      { request, env, cacheControl: `public, max-age=600, s-maxage=${WEATHER_CACHE_TTL}` }
     );
   });
 }
@@ -674,6 +799,9 @@ export default {
       if (request.method === "GET" && path === "/api/pf") {
         return await handleFederalPf(request, env, ctx, url);
       }
+      if (request.method === "GET" && path === "/api/weather") {
+        return await handleWeather(request, env, ctx, url);
+      }
       if (request.method === "POST" && path === "/api/ingest") {
         return await handleIngest(request, env);
       }
@@ -701,6 +829,11 @@ export default {
     if (utcHour === 10 || utcHour === 21) {
       const eventsWf = env.GITHUB_WORKFLOW_EVENTS || "ingest-events-daily.yml";
       ctx.waitUntil(triggerGithubWorkflow(env, eventsWf));
+    }
+    // Previsão do tempo a cada 6h, ~1h após as rodadas dos modelos (00/06/12/18 UTC)
+    if (utcHour % 6 === 1) {
+      const weatherWf = env.GITHUB_WORKFLOW_WEATHER || "weather-forecast-6h.yml";
+      ctx.waitUntil(triggerGithubWorkflow(env, weatherWf));
     }
   },
 };

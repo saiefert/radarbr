@@ -325,6 +325,33 @@ class SupabaseClient:
 
 
 # ---------------------------------------------------------------------------
+# Cidades monitoradas (alertas INMET + previsão do tempo)
+# ---------------------------------------------------------------------------
+
+def select_monitored_cities(
+    all_cities: list[dict[str, Any]],
+    sourced_slugs: set[str],
+    min_pop: int,
+) -> list[dict[str, Any]]:
+    """Capitais + cidades com fontes ativas + cidades com população >= min_pop.
+    Evita gerar milhares de linhas por coleta ao cobrir os 5.570 municípios."""
+    return [
+        c for c in all_cities
+        if c.get("capital") or c.get("slug") in sourced_slugs or int(c.get("populacao") or 0) >= min_pop
+    ]
+
+
+def load_monitored_cities(sb: "SupabaseClient", min_pop: int) -> list[dict[str, Any]]:
+    all_cities = sb.get(
+        "/rest/v1/cities?select=slug,codigo_ibge,nome,uf,capital,populacao,lat,lng,timezone"
+        "&ativa=eq.true&limit=6000"
+    ) or []
+    src_rows = sb.get("/rest/v1/sources?select=city_slug&ativa=eq.true&city_slug=not.is.null&limit=10000") or []
+    sourced = {r["city_slug"] for r in src_rows if r.get("city_slug")}
+    return select_monitored_cities(all_cities, sourced, min_pop)
+
+
+# ---------------------------------------------------------------------------
 # Filtro pré-LLM e classificador heurístico de fallback
 # ---------------------------------------------------------------------------
 

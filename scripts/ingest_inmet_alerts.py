@@ -35,6 +35,8 @@ from radarbr_lib import (
     clean_html,
     get_env,
     load_local_dev_vars,
+    load_monitored_cities,
+    select_monitored_cities,  # noqa: F401  (reexportado para os testes)
     normalize_text,
     tz_from_name,
 )
@@ -223,17 +225,6 @@ def build_alert_rows(
     return list(rows.values()), unmatched
 
 
-def select_monitored_cities(
-    all_cities: list[dict[str, Any]],
-    sourced_slugs: set[str],
-    min_pop: int,
-) -> list[dict[str, Any]]:
-    return [
-        c for c in all_cities
-        if c.get("capital") or c.get("slug") in sourced_slugs or int(c.get("populacao") or 0) >= min_pop
-    ]
-
-
 def main() -> int:
     parser = argparse.ArgumentParser(description="RadarBR — Alertas oficiais do INMET (escopo clima).")
     parser.add_argument("--min-pop", type=int, default=100_000, help="População mínima para receber alertas (além de capitais e cidades com fontes).")
@@ -268,13 +259,7 @@ def main() -> int:
             print("Erro: defina SUPABASE_URL e SUPABASE_SERVICE_ROLE_KEY (ou use --dry-run --offline).", file=sys.stderr)
             return 1
         sb = SupabaseClient(sb_url, sb_key)
-        all_cities = sb.get(
-            "/rest/v1/cities?select=slug,codigo_ibge,nome,uf,capital,populacao,lat,lng,timezone"
-            "&ativa=eq.true&limit=6000"
-        ) or []
-        src_rows = sb.get("/rest/v1/sources?select=city_slug&ativa=eq.true&city_slug=not.is.null&limit=10000") or []
-        sourced = {r["city_slug"] for r in src_rows if r.get("city_slug")}
-        cities = select_monitored_cities(all_cities, sourced, args.min_pop)
+        cities = load_monitored_cities(sb, args.min_pop)
 
     cities_by_meso = group_cities_by_meso(cities, meso_by_code, meso_by_slug)
     rows, unmatched = build_alert_rows(alerts, cities_by_meso)
