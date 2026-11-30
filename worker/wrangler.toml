@@ -1,0 +1,14 @@
+name = "radarbr-api"
+main = "worker.js"
+compatibility_date = "2026-03-01"
+keep_vars = true
+
+[vars]
+ALLOWED_ORIGINS = "*"
+DEFAULT_CITY_SLUG = "campo-grande-ms"
+FEED_CACHE_TTL = "300"
+META_CACHE_TTL = "1800"
+
+# Opcional (Fase 1): descomentando abaixo, o Cloudflare dispara o GitHub Actions no minuto exato
+# [triggers]
+# crons = ["5 * * * *"]

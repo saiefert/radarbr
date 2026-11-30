@@ -1,0 +1,20 @@
+# Copie este arquivo para `worker/.dev.vars` (NUNCA faça commit do `.dev.vars`)
+# Em produção, cadastre estes segredos no painel Cloudflare (Settings -> Variables and Secrets)
+# ou via `wrangler secret put <NOME>`.
+
+SUPABASE_URL=https://SEU-PROJETO.supabase.co
+SUPABASE_SERVICE_ROLE_KEY=sua-service-role-key-aqui
+
+# Segredo compartilhado para POST /api/ingest (robôs locais e GitHub Actions)
+INGEST_SECRET=gere-uma-chave-aleatoria-longa-aqui
+
+# Opcionais (usados na Fase 1 pelos workers de coleta / proxy)
+GROQ_API_KEY=
+GEMINI_API_KEY=
+GOOGLE_MAPS_API_KEY=
+
+# Opcional: disparo pontual do GitHub Actions via Cloudflare Cron
+GITHUB_REPO=seu-usuario/RadarBR
+GITHUB_BRANCH=main
+GITHUB_WORKFLOW_CRIMES=ingest-crimes-hourly.yml
+GITHUB_DISPATCH_TOKEN=

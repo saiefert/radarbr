@@ -1,0 +1,17 @@
+{
+  "name": "radarbr",
+  "main": "worker/worker.js",
+  "compatibility_date": "2026-03-01",
+  "keep_vars": true,
+  "assets": {
+    "directory": ".",
+    "binding": "ASSETS",
+    "run_worker_first": ["/api/*"]
+  },
+  "vars": {
+    "ALLOWED_ORIGINS": "*",
+    "DEFAULT_CITY_SLUG": "campo-grande-ms",
+    "FEED_CACHE_TTL": "300",
+    "META_CACHE_TTL": "1800"
+  }
+}
