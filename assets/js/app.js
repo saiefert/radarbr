@@ -222,8 +222,7 @@
     trafficFeed: null,
     traffic: [],
 
-    reportKind: "todos", // "todos" | "crimes" | "eventos" | "transito"
-    filterPanelKind: "crimes", // "crimes" | "eventos" | "transito"
+    expandedLayers: new Set(["crimes"]), // acordeão aberto por padrão em Crimes
     leftFiltersCollapsed: false,
     mobileFiltersOpen: false,
     timeWindow: "0",
@@ -252,21 +251,18 @@
     refreshFeedBtn: document.getElementById("refreshFeedBtn"),
     feedStatusText: document.getElementById("feedStatusText"),
     mobileStatusText: document.getElementById("mobileStatusText"),
-    mapLayerBar: document.getElementById("mapLayerBar"),
     cycleBasemapBtn: document.getElementById("cycleBasemapBtn"),
     cycleBasemapLabel: document.getElementById("cycleBasemapLabel"),
     fitBoundsBtn: document.getElementById("fitBoundsBtn"),
     fitBoundsMobileBtn: document.getElementById("fitBoundsMobileBtn"),
     leftFiltersPanel: document.getElementById("leftFiltersPanel"),
     leftFiltersBackdrop: document.getElementById("leftFiltersBackdrop"),
-    leftFiltersRatio: document.getElementById("leftFiltersRatio"),
-    leftFiltersHint: document.getElementById("leftFiltersHint"),
-    leftFiltersList: document.getElementById("leftFiltersList"),
+    leftFiltersTotal: document.getElementById("leftFiltersTotal"),
+    leftFiltersBody: document.getElementById("leftFiltersBody"),
     collapseFiltersBtn: document.getElementById("collapseFiltersBtn"),
     openFiltersBtn: document.getElementById("openFiltersBtn"),
+    openFiltersCount: document.getElementById("openFiltersCount"),
     openFiltersBadge: document.getElementById("openFiltersBadge"),
-    leftAllTypesBtn: document.getElementById("leftAllTypesBtn"),
-    leftClearTypesBtn: document.getElementById("leftClearTypesBtn"),
     reportView: document.getElementById("reportView"),
     navReportsCount: document.getElementById("navReportsCount"),
     toast: document.getElementById("toast"),
@@ -806,9 +802,6 @@
   }
 
   function getReportItems() {
-    if (state.reportKind === "crimes") return getVisibleCrimes();
-    if (state.reportKind === "eventos") return getVisibleEvents();
-    if (state.reportKind === "transito") return getVisibleTraffic();
     const combined = [];
     if (state.showCrimes) combined.push(...filterItems(state.crimes, { kind: "crimes" }));
     if (state.showEvents) combined.push(...filterItems(state.events, { kind: "eventos" }));
@@ -821,6 +814,9 @@
     if (state.timeWindow !== "0") n++;
     if (state.query.trim()) n++;
     if (state.precisao !== "todas") n++;
+    if (!state.showCrimes) n++;
+    if (!state.cityMeta?.national && !state.showEvents) n++;
+    if (!state.cityMeta?.national && !state.showTraffic) n++;
     if (state.activeCrimeTypes.size < Object.keys(CRIME_TYPES).length) n++;
     if (state.activeEventTypes.size < Object.keys(EVENT_TYPES).length) n++;
     if (state.activeTrafficTypes.size < Object.keys(TRAFFIC_TYPES).length) n++;
@@ -993,7 +989,7 @@
     if (!map) return;
     clearRadarMapLayers();
 
-    if (state.showCrimes && (state.reportKind === "todos" || state.reportKind === "crimes")) {
+    if (state.showCrimes) {
       for (const c of getVisibleCrimes()) {
         const meta = CRIME_TYPES[c.tipo] || CRIME_TYPES.outro;
         const approxCls = c.precisao !== "rua" ? "crime-pin--approx" : "";
@@ -1009,7 +1005,7 @@
       }
     }
 
-    if (state.showEvents && (state.reportKind === "todos" || state.reportKind === "eventos")) {
+    if (state.showEvents) {
       for (const ev of getVisibleEvents()) {
         const meta = EVENT_TYPES[ev.tipo] || EVENT_TYPES.outro_evento;
         const approxCls = ev.precisao !== "rua" ? "evento-pin--approx" : "";
@@ -1025,7 +1021,7 @@
       }
     }
 
-    if (state.showTraffic && (state.reportKind === "todos" || state.reportKind === "transito")) {
+    if (state.showTraffic) {
       for (const t of getVisibleTraffic()) {
         const meta = TRAFFIC_TYPES[t.tipo] || TRAFFIC_TYPES.outro;
         const approxCls = t.precisao !== "rua" ? "traffic-pin--approx" : "";
@@ -1047,20 +1043,21 @@
 
     const pts = [];
     if (preferPoints) {
-      if (state.showCrimes && (state.reportKind === "todos" || state.reportKind === "crimes")) {
+      if (state.showCrimes) {
         getVisibleCrimes().forEach((c) => pts.push([c.displayLat, c.displayLng]));
       }
-      if (state.showEvents && (state.reportKind === "todos" || state.reportKind === "eventos")) {
+      if (state.showEvents) {
         getVisibleEvents().forEach((ev) => pts.push([ev.displayLat, ev.displayLng]));
       }
-      if (state.showTraffic && (state.reportKind === "todos" || state.reportKind === "transito")) {
+      if (state.showTraffic) {
         getVisibleTraffic().forEach((t) => pts.push([t.displayLat, t.displayLng]));
       }
     }
     if (pts.length >= 2) {
+      const leftPad = isDesktop() && !state.leftFiltersCollapsed ? 322 : 40;
       map.fitBounds(L.latLngBounds(pts), {
-        paddingTopLeft: [40, isDesktop() ? 74 : 134],
-        paddingBottomRight: [40, isDesktop() ? 74 : 60],
+        paddingTopLeft: [leftPad, isDesktop() ? 48 : 114],
+        paddingBottomRight: [40, isDesktop() ? 72 : 60],
         maxZoom: 14,
         animate: true,
       });
@@ -1091,44 +1088,7 @@
     setTimeout(() => target.marker.openPopup(), 420);
   }
 
-  // ==================== RADAR DOCK & STATUS ====================
-  function renderMapLayerBar() {
-    if (!el.mapLayerBar) return;
-    const crimeCount = getVisibleCrimes().length;
-    const eventCount = getVisibleEvents().length;
-    const trafficCount = getVisibleTraffic().length;
-    el.mapLayerBar.innerHTML = `
-      <button type="button" class="cat-toggle cat-toggle--crime ${state.showCrimes ? "is-on" : ""}" id="dockToggleCrimes" aria-pressed="${state.showCrimes}">
-        <span class="cat-toggle__dot" style="background:#b91c1c">${UI_ICONS.shieldAlert}</span>
-        <span>Crimes</span>
-        <span class="cat-toggle__count">${crimeCount}</span>
-      </button>
-      <button type="button" class="cat-toggle cat-toggle--evento ${state.showEvents ? "is-on" : ""}" id="dockToggleEvents" aria-pressed="${state.showEvents}">
-        <span class="cat-toggle__dot" style="background:#15803d">${UI_ICONS.sparkle}</span>
-        <span>Eventos</span>
-        <span class="cat-toggle__count cat-toggle__count--evento">${eventCount}</span>
-      </button>
-      <button type="button" class="cat-toggle cat-toggle--traffic ${state.showTraffic ? "is-on" : ""}" id="dockToggleTraffic" aria-pressed="${state.showTraffic}">
-        <span class="cat-toggle__dot" style="background:#d97706">${UI_ICONS.trafficAlert}</span>
-        <span>Trânsito</span>
-        <span class="cat-toggle__count cat-toggle__count--traffic">${trafficCount}</span>
-      </button>
-    `;
-
-    document.getElementById("dockToggleCrimes").addEventListener("click", () => {
-      state.showCrimes = !state.showCrimes;
-      refreshRadarViews();
-    });
-    document.getElementById("dockToggleEvents").addEventListener("click", () => {
-      state.showEvents = !state.showEvents;
-      refreshRadarViews();
-    });
-    document.getElementById("dockToggleTraffic").addEventListener("click", () => {
-      state.showTraffic = !state.showTraffic;
-      refreshRadarViews();
-    });
-  }
-
+  // ==================== STATUS PILLS ====================
   function updateStatusPills() {
     const timestamps = [state.crimesFeed?.atualizado_em, state.eventsFeed?.atualizado_em, state.trafficFeed?.atualizado_em];
     const newestIso = timestamps.filter(Boolean).sort().reverse()[0] || "";
@@ -1136,14 +1096,14 @@
     if (el.feedStatusText) el.feedStatusText.textContent = statusLabel;
     if (el.mobileStatusText) el.mobileStatusText.textContent = statusLabel;
 
-    const radarVisible = getVisibleCrimes().length + getVisibleEvents().length + getVisibleTraffic().length;
+    const radarVisible = getReportItems().length;
     if (el.navReportsCount) {
       el.navReportsCount.textContent = String(radarVisible);
       el.navReportsCount.hidden = radarVisible === 0;
     }
   }
 
-  // ==================== RADAR REPORT PANEL (3 SUBTABS: TODOS / CRIMES / TRÂNSITO) ====================
+  // ==================== RIGHT SIDEBAR: SYNCHRONIZED FEED ====================
   let reportShellReady = false;
   function ensureReportShell() {
     if (reportShellReady) return;
@@ -1157,28 +1117,6 @@
             </h2>
             <p id="reportHeadSub">Campo Grande — MS</p>
           </div>
-        </div>
-
-        <div class="report-tabs" role="tablist" aria-label="Subabas do Radar">
-          <button type="button" class="report-tab is-active" data-report-kind="todos" role="tab" aria-selected="true">
-            <span>Todos</span>
-            <span class="report-tab__cnt" id="tabTodosCnt">0</span>
-          </button>
-          <button type="button" class="report-tab" data-report-kind="crimes" role="tab" aria-selected="false">
-            ${UI_ICONS.shieldAlert}
-            <span>Crimes</span>
-            <span class="report-tab__cnt" id="tabCrimesCnt">0</span>
-          </button>
-          <button type="button" class="report-tab" data-report-kind="eventos" role="tab" aria-selected="false">
-            ${UI_ICONS.sparkle}
-            <span>Eventos</span>
-            <span class="report-tab__cnt" id="tabEventsCnt">0</span>
-          </button>
-          <button type="button" class="report-tab" data-report-kind="transito" role="tab" aria-selected="false">
-            ${UI_ICONS.trafficAlert}
-            <span>Trânsito</span>
-            <span class="report-tab__cnt" id="tabTrafficCnt">0</span>
-          </button>
         </div>
 
         <label class="report-searchbox" aria-label="Buscar bairro, rua, avenida, título ou fonte">
@@ -1226,16 +1164,6 @@
       <div class="report-summary" id="reportSummary" hidden></div>
       <div class="report-list" id="reportList" role="list"></div>
     `;
-
-    el.reportView.querySelectorAll("[data-report-kind]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        state.reportKind = btn.dataset.reportKind;
-        if (state.reportKind !== "todos") {
-          state.filterPanelKind = state.reportKind;
-        }
-        refreshRadarViews();
-      });
-    });
 
     const searchInput = document.getElementById("reportSearchInput");
     const clearSearch = document.getElementById("clearReportSearchBtn");
@@ -1287,44 +1215,34 @@
 
   function renderReportContent() {
     ensureReportShell();
-    el.reportView.classList.toggle("report-view--crimes", state.reportKind === "crimes");
-    el.reportView.classList.toggle("report-view--eventos", state.reportKind === "eventos");
-    el.reportView.classList.toggle("report-view--transito", state.reportKind === "transito");
+    const onlyCrimes = state.showCrimes && !state.showEvents && !state.showTraffic;
+    const onlyEvents = !state.showCrimes && state.showEvents && !state.showTraffic;
+    const onlyTraffic = !state.showCrimes && !state.showEvents && state.showTraffic;
 
-    const visCrimes = getVisibleCrimes();
-    const visEvents = getVisibleEvents();
-    const visTraffic = getVisibleTraffic();
+    el.reportView.classList.toggle("report-view--crimes", onlyCrimes || Boolean(state.cityMeta?.national));
+    el.reportView.classList.toggle("report-view--eventos", onlyEvents);
+    el.reportView.classList.toggle("report-view--transito", onlyTraffic);
+
     const items = getReportItems();
     const cityLabel = state.cityMeta?.rotulo || "Campo Grande — MS";
 
-    document.getElementById("reportHeadIco").innerHTML =
-      state.reportKind === "crimes"
-        ? UI_ICONS.shieldAlert
-        : state.reportKind === "eventos"
-        ? UI_ICONS.sparkle
-        : state.reportKind === "transito"
-        ? UI_ICONS.trafficAlert
-        : UI_ICONS.radar;
-    document.getElementById("reportHeadTitle").textContent =
-      state.reportKind === "crimes"
-        ? "Relatório de Crimes"
-        : state.reportKind === "eventos"
-        ? "Eventos & Atrações"
-        : state.reportKind === "transito"
-        ? "Acidentes de Trânsito"
-        : "Radar da Cidade";
+    document.getElementById("reportHeadIco").innerHTML = state.cityMeta?.national || onlyCrimes
+      ? UI_ICONS.shieldAlert
+      : onlyEvents
+      ? UI_ICONS.sparkle
+      : onlyTraffic
+      ? UI_ICONS.trafficAlert
+      : UI_ICONS.radar;
+    document.getElementById("reportHeadTitle").textContent = state.cityMeta?.national
+      ? "Operações Federais (PF / PRF)"
+      : onlyCrimes
+      ? "Ocorrências de Crimes"
+      : onlyEvents
+      ? "Eventos & Atrações"
+      : onlyTraffic
+      ? "Acidentes de Trânsito"
+      : "Ocorrências da Cidade";
     document.getElementById("reportHeadSub").textContent = `${cityLabel} · ${state.usingApi ? "API tempo real" : "dados locais"}`;
-
-    document.getElementById("tabTodosCnt").textContent = String(visCrimes.length + visEvents.length + visTraffic.length);
-    document.getElementById("tabCrimesCnt").textContent = String(visCrimes.length);
-    document.getElementById("tabEventsCnt").textContent = String(visEvents.length);
-    document.getElementById("tabTrafficCnt").textContent = String(visTraffic.length);
-
-    el.reportView.querySelectorAll("[data-report-kind]").forEach((btn) => {
-      const on = btn.dataset.reportKind === state.reportKind;
-      btn.classList.toggle("is-active", on);
-      btn.setAttribute("aria-selected", String(on));
-    });
 
     el.reportView.querySelectorAll("[data-time-win]").forEach((btn) => {
       btn.classList.toggle("is-active", btn.dataset.timeWin === state.timeWindow);
@@ -1337,14 +1255,7 @@
     document.getElementById("reportSortSelect").value = state.sort;
     document.getElementById("clearReportSearchBtn").hidden = !state.query;
 
-    const totalRaw =
-      state.reportKind === "crimes"
-        ? state.crimes.length
-        : state.reportKind === "eventos"
-        ? state.events.length
-        : state.reportKind === "transito"
-        ? state.traffic.length
-        : state.crimes.length + state.events.length + state.traffic.length;
+    const totalRaw = state.crimes.length + state.events.length + state.traffic.length;
     document.getElementById("reportMetaCount").textContent =
       totalRaw === 0
         ? `Aguardando feed de ${state.cityMeta?.nome || "Campo Grande"}`
@@ -1389,10 +1300,7 @@
     const listEl = document.getElementById("reportList");
     if (totalRaw === 0) {
       const slug = state.currentCitySlug;
-      const emptyTarget =
-        state.reportKind === "eventos"
-          ? `eventos ainda não cadastrados para ${cityLabel}.`
-          : `sem ocorrências carregadas para ${cityLabel} (${state.usingApi ? "API" : `data/${slug}`}).`;
+      const emptyTarget = `sem ocorrências carregadas para ${cityLabel} (${state.usingApi ? "API" : `data/${slug}`}).`;
       listEl.innerHTML = `
         <div class="empty-box">
           <h3>Radar ativo em ${escapeHtml(cityLabel)}</h3>
@@ -1496,99 +1404,223 @@
     });
   }
 
-  // ==================== LEFT COLLAPSIBLE TYPE FILTERS PANEL ====================
+  // ==================== FLOATING ACCORDION LAYERS & TYPE FILTERS ====================
   function applyLeftFiltersState() {
     document.body.classList.toggle("is-filters-collapsed", state.leftFiltersCollapsed);
     document.body.classList.toggle("is-mobile-filters-open", state.mobileFiltersOpen);
     if (el.leftFiltersBackdrop) {
       el.leftFiltersBackdrop.hidden = !state.mobileFiltersOpen;
     }
-    if (map) {
-      setTimeout(() => map.invalidateSize(), 220);
-    }
   }
 
   function renderLeftFilters() {
-    if (!el.leftFiltersList) return;
-    const kind = state.filterPanelKind;
-    const catalog = getCatalogByKind(kind);
-    const activeSet = getActiveSetByKind(kind);
-    const rawSource = kind === "transito" ? state.traffic : kind === "eventos" ? state.events : state.crimes;
-    const baseList = filterItems(rawSource, { kind, ignoreTypes: true });
+    if (!el.leftFiltersBody) return;
+    const prevScroll = el.leftFiltersBody.scrollTop;
 
-    const counts = {};
-    for (const it of baseList) counts[it.tipo] = (counts[it.tipo] || 0) + 1;
+    const isNational = Boolean(state.cityMeta?.national);
+    const totalVisible = getReportItems().length;
+    if (el.leftFiltersTotal) el.leftFiltersTotal.textContent = String(totalVisible);
+    if (el.openFiltersCount) el.openFiltersCount.textContent = String(totalVisible);
 
-    const allMeta = Object.values(catalog);
-    const totalTypes = allMeta.length;
-    const activeCount = activeSet.size;
-
-    if (el.leftFiltersRatio) {
-      el.leftFiltersRatio.textContent = `${activeCount}/${totalTypes}`;
-    }
-    if (el.leftFiltersHint) {
-      el.leftFiltersHint.textContent =
-        kind === "transito"
-          ? `${totalTypes} tipos de trânsito`
-          : kind === "eventos"
-          ? `${totalTypes} tipos de evento`
-          : `${totalTypes} tipos de crime`;
-    }
-
-    if (el.leftFiltersPanel) {
-      el.leftFiltersPanel.querySelectorAll("[data-filter-kind]").forEach((tab) => {
-        const on = tab.dataset.filterKind === kind;
-        tab.classList.toggle("is-active", on);
-        tab.setAttribute("aria-selected", String(on));
-      });
-    }
-
-    // Badge no botão flutuante "Filtros" indicando quantas categorias têm filtro restrito
     const restrictedCount =
+      (!state.showCrimes ? 1 : 0) +
+      (!isNational && !state.showEvents ? 1 : 0) +
+      (!isNational && !state.showTraffic ? 1 : 0) +
       (Object.keys(CRIME_TYPES).length - state.activeCrimeTypes.size) +
-      (Object.keys(EVENT_TYPES).length - state.activeEventTypes.size) +
-      (Object.keys(TRAFFIC_TYPES).length - state.activeTrafficTypes.size);
+      (isNational ? 0 : Object.keys(EVENT_TYPES).length - state.activeEventTypes.size) +
+      (isNational ? 0 : Object.keys(TRAFFIC_TYPES).length - state.activeTrafficTypes.size);
     if (el.openFiltersBadge) {
       el.openFiltersBadge.hidden = restrictedCount === 0;
       el.openFiltersBadge.textContent = String(restrictedCount);
     }
 
-    const kindMod = kind === "eventos" ? "left-filter-item--evento" : kind === "transito" ? "left-filter-item--transito" : "";
-    const icoMod = kind === "eventos" ? "left-filter-item__ico--evento" : kind === "transito" ? "left-filter-item__ico--transito" : "";
+    const sections = [
+      {
+        kind: "crimes",
+        label: isNational ? "Operações PF / Crimes" : "Crimes",
+        color: "#b91c1c",
+        icon: UI_ICONS.shieldAlert,
+        layerOn: state.showCrimes,
+        rawSource: state.crimes,
+        catalog: CRIME_TYPES,
+        activeSet: state.activeCrimeTypes,
+        mod: "",
+        icoMod: "",
+        dotMod: "",
+      },
+      ...(isNational
+        ? []
+        : [
+            {
+              kind: "eventos",
+              label: "Eventos & Cultura",
+              color: "#15803d",
+              icon: UI_ICONS.sparkle,
+              layerOn: state.showEvents,
+              rawSource: state.events,
+              catalog: EVENT_TYPES,
+              activeSet: state.activeEventTypes,
+              mod: "left-filter-item--evento",
+              icoMod: "left-filter-item__ico--evento",
+              dotMod: "layer-acc__dot--evento",
+            },
+            {
+              kind: "transito",
+              label: "Trânsito",
+              color: "#d97706",
+              icon: UI_ICONS.trafficAlert,
+              layerOn: state.showTraffic,
+              rawSource: state.traffic,
+              catalog: TRAFFIC_TYPES,
+              activeSet: state.activeTrafficTypes,
+              mod: "left-filter-item--transito",
+              icoMod: "left-filter-item__ico--transito",
+              dotMod: "",
+            },
+          ]),
+    ];
+
+    const chevSvg = `<svg class="layer-acc__chev" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M6 3.5L10.5 8L6 12.5" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
     const checkSvg = `<svg viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M2.2 6.2L4.8 8.8L9.8 3.4" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 
-    // Mantém a ordem do catálogo com contagem ao lado, listando TODOS os tipos sem cortar
-    el.leftFiltersList.innerHTML = allMeta
-      .map((meta) => {
-        const cnt = counts[meta.id] || 0;
-        const on = activeSet.has(meta.id);
+    el.leftFiltersBody.innerHTML = sections
+      .map((sec) => {
+        const baseList = filterItems(sec.rawSource, { kind: sec.kind, ignoreTypes: true });
+        const visibleCount = sec.layerOn ? filterItems(sec.rawSource, { kind: sec.kind }).length : 0;
+        const counts = {};
+        for (const it of baseList) counts[it.tipo] = (counts[it.tipo] || 0) + 1;
+
+        const allMeta = Object.values(sec.catalog);
+        const expanded = state.expandedLayers.has(sec.kind);
+
+        const itemsHtml = expanded
+          ? `
+            <div class="layer-acc__panel">
+              <div class="layer-acc__tools">
+                <span class="layer-acc__sub">${sec.activeSet.size}/${allMeta.length} ativos</span>
+                <div class="layer-acc__links">
+                  <button type="button" data-acc-all="${sec.kind}">Todos</button>
+                  <button type="button" data-acc-none="${sec.kind}">Nenhum</button>
+                  ${!isNational ? `<button type="button" data-acc-only="${sec.kind}">Só esta</button>` : ""}
+                </div>
+              </div>
+              <div class="layer-acc__list" role="group" aria-label="Tipos de ${escapeHtml(sec.label)}">
+                ${allMeta
+                  .map((meta) => {
+                    const cnt = counts[meta.id] || 0;
+                    const on = sec.activeSet.has(meta.id);
+                    return `
+                      <button type="button" class="left-filter-item ${sec.mod} ${on ? "" : "is-off"} ${cnt === 0 ? "is-empty" : ""}" data-left-kind="${sec.kind}" data-left-type-id="${meta.id}" aria-pressed="${on}" title="${escapeHtml(meta.label)} — ${escapeHtml(meta.short || "")}">
+                        <span class="left-filter-item__ico ${sec.icoMod}" style="background:${meta.color}">${meta.icon}</span>
+                        <span class="left-filter-item__body">
+                          <span class="left-filter-item__label">${escapeHtml(meta.label)}</span>
+                          <span class="left-filter-item__short">${escapeHtml(meta.short || "")}</span>
+                        </span>
+                        <span class="left-filter-item__cnt">${cnt}</span>
+                        <span class="left-filter-item__check">${checkSvg}</span>
+                      </button>
+                    `;
+                  })
+                  .join("")}
+              </div>
+            </div>
+          `
+          : "";
+
         return `
-          <button type="button" class="left-filter-item ${kindMod} ${on ? "" : "is-off"} ${cnt === 0 ? "is-empty" : ""}" data-left-type-id="${meta.id}" aria-pressed="${on}" title="${escapeHtml(meta.label)} — ${escapeHtml(meta.short || "")}">
-            <span class="left-filter-item__ico ${icoMod}" style="background:${meta.color}">${meta.icon}</span>
-            <span class="left-filter-item__body">
-              <span class="left-filter-item__label">${escapeHtml(meta.label)}</span>
-              <span class="left-filter-item__short">${escapeHtml(meta.short || "")}</span>
-            </span>
-            <span class="left-filter-item__cnt">${cnt}</span>
-            <span class="left-filter-item__check">${checkSvg}</span>
-          </button>
+          <section class="layer-acc layer-acc--${sec.kind} ${expanded ? "is-expanded" : ""} ${sec.layerOn ? "" : "is-layer-off"}">
+            <div class="layer-acc__head">
+              <button type="button" class="layer-acc__trigger" data-acc-toggle="${sec.kind}" aria-expanded="${expanded}">
+                ${chevSvg}
+                <span class="layer-acc__dot ${sec.dotMod}" style="background:${sec.color}">${sec.icon}</span>
+                <span class="layer-acc__name">${escapeHtml(sec.label)}</span>
+                <span class="layer-acc__cnt">${visibleCount}</span>
+              </button>
+              <button type="button" class="layer-switch ${sec.layerOn ? "is-on" : ""}" data-layer-switch="${sec.kind}" role="switch" aria-checked="${sec.layerOn}" aria-label="Ativar ou desativar ${escapeHtml(sec.label)}"></button>
+            </div>
+            ${itemsHtml}
+          </section>
         `;
       })
       .join("");
 
-    el.leftFiltersList.querySelectorAll("[data-left-type-id]").forEach((btn) => {
+    el.leftFiltersBody.querySelectorAll("[data-acc-toggle]").forEach((btn) => {
       btn.addEventListener("click", () => {
-        const id = btn.dataset.leftTypeId;
-        if (activeSet.has(id)) activeSet.delete(id);
-        else activeSet.add(id);
+        const k = btn.dataset.accToggle;
+        if (state.expandedLayers.has(k)) state.expandedLayers.delete(k);
+        else state.expandedLayers.add(k);
+        renderLeftFilters();
+      });
+    });
+
+    el.leftFiltersBody.querySelectorAll("[data-layer-switch]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const k = btn.dataset.layerSwitch;
+        if (k === "crimes") state.showCrimes = !state.showCrimes;
+        else if (k === "eventos") state.showEvents = !state.showEvents;
+        else if (k === "transito") state.showTraffic = !state.showTraffic;
         refreshRadarViews();
       });
     });
+
+    el.leftFiltersBody.querySelectorAll("[data-acc-all]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const k = btn.dataset.accAll;
+        if (k === "crimes") {
+          state.showCrimes = true;
+          state.activeCrimeTypes = new Set(Object.keys(CRIME_TYPES));
+        } else if (k === "eventos") {
+          state.showEvents = true;
+          state.activeEventTypes = new Set(Object.keys(EVENT_TYPES));
+        } else if (k === "transito") {
+          state.showTraffic = true;
+          state.activeTrafficTypes = new Set(Object.keys(TRAFFIC_TYPES));
+        }
+        refreshRadarViews();
+      });
+    });
+
+    el.leftFiltersBody.querySelectorAll("[data-acc-none]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const k = btn.dataset.accNone;
+        getActiveSetByKind(k).clear();
+        refreshRadarViews();
+      });
+    });
+
+    el.leftFiltersBody.querySelectorAll("[data-acc-only]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const k = btn.dataset.accOnly;
+        state.showCrimes = k === "crimes";
+        state.showEvents = k === "eventos";
+        state.showTraffic = k === "transito";
+        state.expandedLayers = new Set([k]);
+        refreshRadarViews();
+      });
+    });
+
+    el.leftFiltersBody.querySelectorAll("[data-left-type-id]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const k = btn.dataset.leftKind;
+        const id = btn.dataset.leftTypeId;
+        const set = getActiveSetByKind(k);
+        if (set.has(id)) {
+          set.delete(id);
+        } else {
+          set.add(id);
+          if (k === "crimes") state.showCrimes = true;
+          else if (k === "eventos") state.showEvents = true;
+          else if (k === "transito") state.showTraffic = true;
+        }
+        refreshRadarViews();
+      });
+    });
+
+    el.leftFiltersBody.scrollTop = prevScroll;
   }
 
   function refreshRadarViews() {
     updateStatusPills();
-    renderMapLayerBar();
     renderLeftFilters();
     renderRadarMapLayers();
     renderReportContent();
@@ -1656,7 +1688,7 @@
         eventsJson = null;
         trafficJson = null;
         state.showCrimes = true;
-        state.filterPanelKind = "crimes";
+        state.expandedLayers.add("crimes");
       } else if (state.usingApi) {
         [cityGeo, crimesJson, eventsJson, trafficJson] = await Promise.all([
           fetchJsonSafe(`${API_BASE}/api/city-geo?cidade=${qSlug}`),
@@ -1746,33 +1778,6 @@
       el.leftFiltersBackdrop.addEventListener("click", () => {
         state.mobileFiltersOpen = false;
         applyLeftFiltersState();
-      });
-    }
-
-    if (el.leftFiltersPanel) {
-      el.leftFiltersPanel.querySelectorAll("[data-filter-kind]").forEach((tab) => {
-        tab.addEventListener("click", () => {
-          state.filterPanelKind = tab.dataset.filterKind;
-          renderLeftFilters();
-        });
-      });
-    }
-
-    if (el.leftAllTypesBtn) {
-      el.leftAllTypesBtn.addEventListener("click", () => {
-        if (state.filterPanelKind === "transito") state.activeTrafficTypes = new Set(Object.keys(TRAFFIC_TYPES));
-        else if (state.filterPanelKind === "eventos") state.activeEventTypes = new Set(Object.keys(EVENT_TYPES));
-        else state.activeCrimeTypes = new Set(Object.keys(CRIME_TYPES));
-        refreshRadarViews();
-      });
-    }
-
-    if (el.leftClearTypesBtn) {
-      el.leftClearTypesBtn.addEventListener("click", () => {
-        if (state.filterPanelKind === "transito") state.activeTrafficTypes.clear();
-        else if (state.filterPanelKind === "eventos") state.activeEventTypes.clear();
-        else state.activeCrimeTypes.clear();
-        refreshRadarViews();
       });
     }
 

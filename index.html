@@ -72,58 +72,42 @@
   <!-- ============ MAIN WORKSPACE ============ -->
   <main class="workspace" id="workspace">
 
-    <!-- LEFT COLLAPSIBLE PANEL: FILTERS BY TYPE WITH ICONS -->
-    <div class="left-filters-backdrop" id="leftFiltersBackdrop" hidden></div>
-    <aside class="left-filters" id="leftFiltersPanel" aria-label="Filtros por tipo de ocorrência">
-      <div class="left-filters__head">
-        <div class="left-filters__title">
-          <svg class="ico" viewBox="0 0 20 20" fill="none" aria-hidden="true">
-            <path d="M3 5h14l-5.2 6.1v4.4l-3.6-1.6v-2.8L3 5z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>
-          </svg>
-          <strong>Filtros</strong>
-          <span class="left-filters__ratio" id="leftFiltersRatio">15/15</span>
-        </div>
-        <button type="button" class="left-filters__collapse" id="collapseFiltersBtn" title="Recolher painel de filtros" aria-label="Recolher filtros">
-          <svg class="ico" viewBox="0 0 20 20" fill="none" aria-hidden="true">
-            <path d="M12.5 5L7.5 10l5 5" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
-          </svg>
-        </button>
-      </div>
-
-      <div class="left-filters__tabs" role="tablist" aria-label="Categoria de filtros">
-        <button type="button" class="left-filters__tab is-active" data-filter-kind="crimes" role="tab" aria-selected="true">Crimes</button>
-        <button type="button" class="left-filters__tab" data-filter-kind="eventos" role="tab" aria-selected="false">Eventos</button>
-        <button type="button" class="left-filters__tab" data-filter-kind="transito" role="tab" aria-selected="false">Trânsito</button>
-      </div>
-
-      <div class="left-filters__actions">
-        <span class="left-filters__hint" id="leftFiltersHint">15 tipos de crime</span>
-        <div class="left-filters__btns">
-          <button type="button" id="leftAllTypesBtn">Todos</button>
-          <button type="button" id="leftClearTypesBtn">Nenhum</button>
-        </div>
-      </div>
-
-      <div class="left-filters__list" id="leftFiltersList" role="group" aria-label="Lista de tipos para filtrar"></div>
-    </aside>
-
     <!-- MAP STAGE -->
-    <section class="map-stage" id="mapStage" aria-label="Mapa interativo de crimes e trânsito">
+    <section class="map-stage" id="mapStage" aria-label="Mapa interativo de crimes, eventos e trânsito">
       <div id="map" class="map-canvas"></div>
 
-      <!-- Floating button to expand left filters (when collapsed on desktop or on mobile) -->
-      <button type="button" class="filters-open-btn" id="openFiltersBtn" title="Abrir filtros de ocorrências" aria-label="Abrir filtros">
+      <!-- Mobile backdrop for floating filters drawer -->
+      <div class="left-filters-backdrop" id="leftFiltersBackdrop" hidden></div>
+
+      <!-- Floating button to expand filters card (when collapsed on desktop or on mobile) -->
+      <button type="button" class="filters-open-btn" id="openFiltersBtn" title="Abrir camadas e filtros" aria-label="Abrir camadas e filtros">
         <svg class="ico" viewBox="0 0 20 20" fill="none" aria-hidden="true">
           <path d="M3 5h14l-5.2 6.1v4.4l-3.6-1.6v-2.8L3 5z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
         </svg>
-        <span>Filtros</span>
+        <span>Camadas &amp; Filtros</span>
+        <span class="filters-open-btn__count" id="openFiltersCount">0</span>
         <span class="filters-open-btn__badge" id="openFiltersBadge" hidden>0</span>
       </button>
 
-      <!-- RADAR LAYER DOCK (Crimes & Trânsito) -->
-      <div class="map-dock" role="toolbar" aria-label="Camadas do radar">
-        <div class="map-dock__cats" id="mapLayerBar"></div>
-      </div>
+      <!-- FLOATING COLLAPSIBLE ACCORDION CARD: LAYERS + FULL ICON FILTERS -->
+      <aside class="left-filters" id="leftFiltersPanel" aria-label="Camadas e filtros por tipo">
+        <div class="left-filters__head">
+          <div class="left-filters__title">
+            <svg class="ico" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+              <path d="M3 5h14l-5.2 6.1v4.4l-3.6-1.6v-2.8L3 5z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>
+            </svg>
+            <strong>Camadas &amp; Filtros</strong>
+            <span class="left-filters__ratio" id="leftFiltersTotal">0</span>
+          </div>
+          <button type="button" class="left-filters__collapse" id="collapseFiltersBtn" title="Recolher filtros" aria-label="Recolher filtros">
+            <svg class="ico" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+              <path d="M12.5 5L7.5 10l5 5" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </button>
+        </div>
+
+        <div class="left-filters__body" id="leftFiltersBody"></div>
+      </aside>
 
       <!-- Mobile floating update pill -->
       <div class="mobile-status-strip" id="mobileStatusStrip">
