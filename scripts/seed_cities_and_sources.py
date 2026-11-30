@@ -21,11 +21,95 @@ Uso:
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 import urllib.parse
 from typing import Any
 
-from radarbr_lib import SupabaseClient, get_env, load_local_dev_vars
+from radarbr_lib import ROOT_DIR, SupabaseClient, get_env, load_local_dev_vars
+
+
+CURATED_SOURCES_FILE = ROOT_DIR / "data" / "fontes_curadas.json"
+
+
+def load_curated_sources() -> dict[str, dict[str, Any]]:
+    if not CURATED_SOURCES_FILE.exists():
+        return {}
+    data = json.loads(CURATED_SOURCES_FILE.read_text(encoding="utf-8"))
+    return data.get("cidades") or {}
+
+
+def chunk_list(items: list[str], size: int) -> list[list[str]]:
+    return [items[i : i + size] for i in range(0, len(items), size)]
+
+
+def build_curated_sources_for_city(c: dict[str, Any], curated: dict[str, Any]) -> list[dict[str, Any]]:
+    slug = c["slug"]
+    nome = c["nome"]
+    uf = c["uf"]
+    out: list[dict[str, Any]] = []
+
+    gerais = [d.strip().lower() for d in (curated.get("portais_gerais") or []) if d.strip()]
+    for idx, group in enumerate(chunk_list(gerais, 5), start=1):
+        site_expr = " OR ".join(f"site:{d}" for d in group)
+        q = f"({site_expr}) (crime OR homicídio OR assalto OR roubo OR furto OR tráfico OR prisão OR polícia OR acidente OR atropelamento OR colisão) when:2d"
+        out.append({
+            "city_slug": slug,
+            "nome": f"Portais Locais #{idx} — {nome}/{uf}",
+            "escopo": "local",
+            "tipo_coleta": "gnews_rss",
+            "url": gnews_rss_url(q),
+            "config_json": {"target_escopo": "mixed", "esfera": "municipal", "origem": "midia", "domains": group},
+            "ativa": True,
+        })
+
+    pol_bairros = [d.strip().lower() for d in (curated.get("policiais_e_bairros") or []) if d.strip()]
+    for idx, group in enumerate(chunk_list(pol_bairros, 5), start=1):
+        site_expr = " OR ".join(f"site:{d}" for d in group)
+        q = f"({site_expr}) when:3d"
+        out.append({
+            "city_slug": slug,
+            "nome": f"Polícia & Bairros #{idx} — {nome}/{uf}",
+            "escopo": "local",
+            "tipo_coleta": "gnews_rss",
+            "url": gnews_rss_url(q),
+            "config_json": {"target_escopo": "mixed", "esfera": "municipal", "origem": "midia", "domains": group},
+            "ativa": True,
+        })
+
+    agendas = [d.strip().lower() for d in (curated.get("prefeitura_e_agenda") or []) if d.strip()]
+    if agendas:
+        site_expr = " OR ".join(f"site:{d}" for d in agendas[:5])
+        q = f"({site_expr}) (evento OR show OR festival OR corrida OR teatro OR feira OR exposição OR programação OR gratuito) when:7d"
+        out.append({
+            "city_slug": slug,
+            "nome": f"Prefeitura & Agenda — {nome}/{uf}",
+            "escopo": "prefeitura",
+            "tipo_coleta": "gnews_rss",
+            "url": gnews_rss_url(q),
+            "config_json": {"target_escopo": "evento", "esfera": "municipal", "origem": "agenda_oficial", "domains": agendas[:5]},
+            "ativa": True,
+        })
+
+    for rss in curated.get("rss_diretos") or []:
+        url = str(rss.get("url") or "").strip()
+        if not url.startswith("http"):
+            continue
+        out.append({
+            "city_slug": slug,
+            "nome": str(rss.get("nome") or f"RSS Local — {nome}/{uf}")[:140],
+            "escopo": str(rss.get("escopo") or "local"),
+            "tipo_coleta": "rss",
+            "url": url,
+            "config_json": {
+                "target_escopo": str(rss.get("target_escopo") or "mixed"),
+                "esfera": "municipal",
+                "origem": "midia",
+            },
+            "ativa": True,
+        })
+
+    return out
 
 
 def _bbox(lat: float, lng: float, delta: float = 0.35) -> dict[str, float]:
@@ -217,6 +301,7 @@ def main() -> int:
     args = parser.parse_args()
 
     only_active = {s.strip().lower() for s in args.only_activate.split(",") if s.strip()}
+    curated_map = load_curated_sources()
 
     city_rows: list[dict[str, Any]] = []
     source_rows: list[dict[str, Any]] = []
@@ -238,7 +323,10 @@ def main() -> int:
             "bbox_json": _bbox(c["lat"], c["lng"], delta=0.45 if c["zoom"] <= 11 else 0.32),
             "ativa": is_active,
         })
-        for src in build_sources_for_city(c):
+        city_sources = build_sources_for_city(c)
+        if c["slug"] in curated_map:
+            city_sources.extend(build_curated_sources_for_city(c, curated_map[c["slug"]]))
+        for src in city_sources:
             if src["url"] not in seen_urls:
                 seen_urls.add(src["url"])
                 source_rows.append(src)

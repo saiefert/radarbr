@@ -1,0 +1,339 @@
+{
+  "_comentario": "Catálogo curado de portais locais, policiais, jornais de bairro e agendas oficiais por cidade. Usado por scripts/seed_cities_and_sources.py para gerar fontes Google News RSS (site:dominio) e RSS diretos na tabela public.sources.",
+  "cidades": {
+    "belem-pa": {
+      "portais_gerais": [
+        "dol.com.br",
+        "oliberal.com",
+        "diariodopara.com.br",
+        "ver-o-fato.com.br",
+        "romanews.com.br",
+        "bacananews.com.br",
+        "oparaense.com.br",
+        "horapara.com.br",
+        "redepara.com.br",
+        "amazoniaonline.com.br",
+        "aprovinciadopara.com.br"
+      ],
+      "policiais_e_bairros": [],
+      "prefeitura_e_agenda": [
+        "agenciabelem.com.br"
+      ],
+      "rss_diretos": []
+    },
+    "fortaleza-ce": {
+      "portais_gerais": [
+        "opovo.com.br",
+        "diariodonordeste.com.br",
+        "oestadoce.com.br",
+        "gcmais.com.br",
+        "cearaagora.com.br",
+        "portaldonic.com.br",
+        "anoticiadoceara.com.br",
+        "urbnews.com.br",
+        "jangadeiro.com.br",
+        "n10ce.com.br"
+      ],
+      "policiais_e_bairros": [
+        "portalmessejana.com.br",
+        "bairroantoniobezerra.com.br"
+      ],
+      "prefeitura_e_agenda": [],
+      "rss_diretos": []
+    },
+    "recife-pe": {
+      "portais_gerais": [
+        "jc.com.br",
+        "folhape.com.br",
+        "diariodepernambuco.com.br",
+        "ne10.com.br",
+        "leiaja.com",
+        "penews.com.br",
+        "marcozero.org",
+        "correiodogranderecife.com.br",
+        "pernambuconoticias.com.br",
+        "portalrecifenews.com",
+        "brasildefatope.com.br"
+      ],
+      "policiais_e_bairros": [
+        "recifeurgente.com.br"
+      ],
+      "prefeitura_e_agenda": [],
+      "rss_diretos": []
+    },
+    "sao-luis-ma": {
+      "portais_gerais": [
+        "oimparcial.com.br",
+        "imirante.com",
+        "jornalpequeno.com.br",
+        "jornalodebate.com.br",
+        "oquartopoder.com",
+        "bumbanoticias.com",
+        "difusoranews.com",
+        "saoluisnoticia.com.br",
+        "slzma.com.br",
+        "blogsoestado.com"
+      ],
+      "policiais_e_bairros": [
+        "jornalitaquibacanga.com.br"
+      ],
+      "prefeitura_e_agenda": [],
+      "rss_diretos": []
+    },
+    "teresina-pi": {
+      "portais_gerais": [
+        "meionews.com",
+        "portalodia.com",
+        "portalaz.com.br",
+        "180graus.com",
+        "portalclubenews.com",
+        "lupa1.com.br",
+        "cidadeverde.com",
+        "gp1.com.br",
+        "piauihoje.com",
+        "oitomeia.com.br",
+        "teresinadiario.com"
+      ],
+      "policiais_e_bairros": [],
+      "prefeitura_e_agenda": [],
+      "rss_diretos": []
+    },
+    "joao-pessoa-pb": {
+      "portais_gerais": [
+        "jornaldaparaiba.com.br",
+        "portalcorreio.com.br",
+        "maispb.com.br",
+        "pbagora.com.br",
+        "onorteonline.com",
+        "wscom.com.br",
+        "clickpb.com.br",
+        "paraibaja.com.br",
+        "portalt5.com.br",
+        "fonte83.com.br",
+        "polemicaparaiba.com.br"
+      ],
+      "policiais_e_bairros": [],
+      "prefeitura_e_agenda": [],
+      "rss_diretos": []
+    },
+    "maceio-al": {
+      "portais_gerais": [
+        "gazetadealagoas.com.br",
+        "cadaminuto.com.br",
+        "gazetaweb.com",
+        "tnh1.com.br",
+        "tribunahoje.com",
+        "ojornalextra.com.br",
+        "maceio40graus.com.br",
+        "painelnoticias.com.br",
+        "reportermaceio.com.br",
+        "folhadealagoas.com.br"
+      ],
+      "policiais_e_bairros": [
+        "alagoasalerta.com.br",
+        "bairrosdemaceio.net"
+      ],
+      "prefeitura_e_agenda": [],
+      "rss_diretos": []
+    },
+    "natal-rn": {
+      "portais_gerais": [
+        "tribunadonorte.com.br",
+        "agorarn.com.br",
+        "novonoticias.com.br",
+        "diariodorn.com.br",
+        "grandeponto.com.br",
+        "natalemfoco.com.br",
+        "rnemfoco.com.br",
+        "rnnews.com.br"
+      ],
+      "policiais_e_bairros": [
+        "190rn.com",
+        "portalbo.com",
+        "pontanegranews.com.br"
+      ],
+      "prefeitura_e_agenda": [],
+      "rss_diretos": []
+    },
+    "aracaju-se": {
+      "portais_gerais": [
+        "cinformonline.com.br",
+        "jornaldacidade.net",
+        "jornaldodiase.com.br",
+        "jornaldesergipe.com.br",
+        "ajn1.com.br",
+        "f5news.com.br",
+        "infonet.com.br",
+        "fanf1.com.br",
+        "blogdomax.net",
+        "blogprimeiramao.com.br"
+      ],
+      "policiais_e_bairros": [],
+      "prefeitura_e_agenda": [],
+      "rss_diretos": []
+    },
+    "manaus-am": {
+      "portais_gerais": [
+        "acritica.com",
+        "emtempo.com.br",
+        "jcam.com.br",
+        "onjornal.com",
+        "msktv.com.br",
+        "riosdenoticias.com.br",
+        "portaldafloresta.com.br",
+        "jornaloconservador.com.br"
+      ],
+      "policiais_e_bairros": [
+        "portaldoholanda.com.br",
+        "d24am.com"
+      ],
+      "prefeitura_e_agenda": [],
+      "rss_diretos": []
+    },
+    "campo-grande-ms": {
+      "portais_gerais": [
+        "campograndenews.com.br",
+        "midiamax.com.br",
+        "topmidianews.com.br",
+        "correiodoestado.com.br",
+        "capitalnews.com.br",
+        "jd1noticias.com",
+        "oestadoonline.com.br",
+        "primeirapagina.com.br",
+        "diariodigital.com.br",
+        "folhams.com.br",
+        "msnoticias.com.br"
+      ],
+      "policiais_e_bairros": [
+        "novalima.news",
+        "moreninhasnews.com.br"
+      ],
+      "prefeitura_e_agenda": [
+        "campogrande.ms.gov.br"
+      ],
+      "rss_diretos": [
+        {"nome": "Midiamax Polícia — RSS", "url": "https://midiamax.com.br/policia/feed/", "target_escopo": "crime"},
+        {"nome": "JD1 Notícias — RSS", "url": "https://www.jd1noticias.com/rss/", "target_escopo": "mixed"},
+        {"nome": "O Estado Online MS — RSS", "url": "https://oestadoonline.com.br/feed/", "target_escopo": "mixed"},
+        {"nome": "Primeira Página MS — RSS", "url": "https://primeirapagina.com.br/feed/", "target_escopo": "mixed"}
+      ]
+    },
+    "maringa-pr": {
+      "portais_gerais": [
+        "gmconline.com.br",
+        "odiariodemaringa.com.br",
+        "noticias.maringa.com",
+        "portaldemaringa.com.br",
+        "jornaldopovomaringa.com.br",
+        "maringapost.com.br",
+        "maringamanchete.com.br",
+        "ofatomaringa.com.br",
+        "omaringa.com.br",
+        "cbnmaringa.com.br",
+        "angelorigon.com.br"
+      ],
+      "policiais_e_bairros": [
+        "plantaomaringa.com",
+        "pingafogo.com.br",
+        "odianacidade.com.br"
+      ],
+      "prefeitura_e_agenda": [
+        "maringa.pr.gov.br"
+      ],
+      "rss_diretos": [
+        {"nome": "GMC Online Policial — RSS", "url": "https://gmconline.com.br/noticias/policial/feed/", "target_escopo": "crime"},
+        {"nome": "O Diário de Maringá — RSS", "url": "https://odiariodemaringa.com.br/feed/", "target_escopo": "mixed"},
+        {"nome": "O Maringá — RSS", "url": "https://omaringa.com.br/feed/", "target_escopo": "mixed"},
+        {"nome": "Pinga Fogo Maringá — RSS", "url": "https://www.pingafogo.com.br/feed/", "target_escopo": "mixed"},
+        {"nome": "CBN Maringá — RSS", "url": "https://cbnmaringa.com.br/feed/", "target_escopo": "mixed"}
+      ]
+    },
+    "sao-paulo-sp": {
+      "portais_gerais": [
+        "bnewssaopaulo.com.br",
+        "spjornal.com.br",
+        "spagora.com.br",
+        "sampanaweb.com.br",
+        "metropolitanosp.com.br",
+        "diariodotransporte.com.br",
+        "agenciamural.org.br"
+      ],
+      "policiais_e_bairros": [
+        "zlnoticias.com.br",
+        "diariozonanorte.com.br",
+        "jornalzonasul.com.br",
+        "zonasulnoticias.com.br",
+        "ipiranganews.inf.br",
+        "jabaquaranews.com.br",
+        "infoleste.com.br",
+        "gazetadepinheiros.com.br",
+        "jornaldobras.com.br",
+        "espacodopovo.com.br",
+        "dgabc.com.br",
+        "visaooeste.com.br"
+      ],
+      "prefeitura_e_agenda": [
+        "agenciasp.sp.gov.br"
+      ],
+      "rss_diretos": [
+        {"nome": "BNews São Paulo — RSS", "url": "https://www.bnewssaopaulo.com.br/feed/", "target_escopo": "mixed"},
+        {"nome": "Metrópoles SP — RSS", "url": "https://www.metropoles.com/sao-paulo/feed", "target_escopo": "mixed"},
+        {"nome": "Diário da Zona Norte SP — RSS", "url": "https://www.diariozonanorte.com.br/feed/", "target_escopo": "mixed"}
+      ]
+    },
+    "rio-de-janeiro-rj": {
+      "portais_gerais": [
+        "diariodorio.com",
+        "odia.ig.com.br",
+        "extra.globo.com",
+        "oglobo.globo.com"
+      ],
+      "policiais_e_bairros": [
+        "vozdascomunidades.com.br",
+        "anf.org.br",
+        "correiocarioca.com.br",
+        "jornaldorecreio.com.br",
+        "ilhacarioca.com",
+        "jornalocidadao.net",
+        "expressocarioca.com.br",
+        "jbemfolhas.com.br"
+      ],
+      "prefeitura_e_agenda": [],
+      "rss_diretos": [
+        {"nome": "Voz das Comunidades RJ — RSS", "url": "https://vozdascomunidades.com.br/feed/", "target_escopo": "mixed"},
+        {"nome": "ANF Favelas RJ — RSS", "url": "https://www.anf.org.br/feed/", "target_escopo": "mixed"},
+        {"nome": "Correio Carioca ZN — RSS", "url": "https://correiocarioca.com.br/feed/", "target_escopo": "mixed"}
+      ]
+    },
+    "salvador-ba": {
+      "portais_gerais": [
+        "bahianoticias.com.br",
+        "correio24horas.com.br",
+        "atarde.com.br",
+        "metro1.com.br",
+        "bnews.com.br",
+        "aratuon.com.br",
+        "jornalmassa.com.br",
+        "ibahia.com",
+        "leiamaisba.com.br",
+        "relatabahia.com.br"
+      ],
+      "policiais_e_bairros": [
+        "suburbionews.com.br",
+        "suburbioonline.com",
+        "falacajazeiras.com.br",
+        "jornalcajazeiras.com.br",
+        "itapuacity.com.br",
+        "tbccabula.com.br",
+        "bocadoriomagazine.com.br"
+      ],
+      "prefeitura_e_agenda": [
+        "aloalobahia.com",
+        "prefeiturabairro.salvador.ba.gov.br"
+      ],
+      "rss_diretos": [
+        {"nome": "Aratu On Salvador — RSS", "url": "https://aratuon.com.br/feed/", "target_escopo": "mixed"}
+      ]
+    }
+  }
+}
