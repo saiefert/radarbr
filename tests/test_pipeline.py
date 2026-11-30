@@ -620,6 +620,80 @@ class TestWeatherForecast(unittest.TestCase):
         })
 
 
+class TestEventVenueEnrichment(unittest.TestCase):
+    """Local de eventos sem LLM: título -> memória do evento -> matéria completa no feed do portal."""
+
+    def test_extract_venue_from_real_titles(self) -> None:
+        cases = {
+            "Natal no Parque do Japão reúne decoração especial": "Parque do Japão",
+            "Praça da Catedral reúne atrações para toda a família": "Praça da Catedral",
+            "Tiê abre programação de shows de dezembro do Sesc Maringá": "Sesc Maringá",
+            "Festival Pé Vermelho movimenta Parque de Exposições": "Parque de Exposições",
+            "Evento acontece no Parque de Exposições de Maringá no sábado": "Parque de Exposições",
+            "Show de Ajuliacosta teve rap, dança e empoderamento em Maringá": "",
+        }
+        for text, expected in cases.items():
+            with self.subTest(text=text):
+                self.assertEqual(lib.extract_venue(text, "Maringá"), expected)
+
+    def test_extract_venue_does_not_cross_sentences(self) -> None:
+        # Regressão: "Praça da Prefeitura. Natal" atravessava o ponto final
+        self.assertEqual(lib.extract_venue("Atrações na Praça da Prefeitura. Natal no Limoeiro reúne", "Maringá"), "Praça da Prefeitura")
+
+    def test_main_venue_beats_sub_area(self) -> None:
+        text = ("Os visitantes encontram espaço na Arena Churrasco e Bravura. Instalada no Parque Internacional de "
+                "Exposições Francisco Feio Ribeiro, a praça gastronômica funciona até domingo.")
+        self.assertEqual(lib.extract_venue(text, "Maringá"), "Parque Internacional de Exposições Francisco Feio Ribeiro")
+
+    def test_roundup_articles_get_no_single_venue(self) -> None:
+        title = "Festival Pé Vermelho, shows, peças teatrais e mais o que fazer em Maringá neste fim de semana"
+        self.assertTrue(lib.is_roundup_title(title))
+        self.assertEqual(lib.extract_venue(title, "Maringá"), "")
+
+    def test_event_name_keys(self) -> None:
+        k = lib.event_name_keys
+        self.assertEqual(k("1º Festival Pé Vermelho em Maringá começa nesta sexta", "Maringá"), {"festival pe vermelho"})
+        self.assertEqual(k("KFC estreia no festival Pé Vermelho com estrutura", "Maringá"), {"festival pe vermelho"})
+        self.assertEqual(k("Show de Ajuliacosta teve rap", "Maringá"), {"show de ajuliacosta"})
+        self.assertEqual(k("Feira de Maringá", "Maringá"), set())
+
+    def test_memory_lets_same_event_inherit_venue_and_skips_roundups(self) -> None:
+        city = {"slug": "maringa-pr", "nome": "Maringá"}
+        memory = ingest_worker.EventVenueMemory(None)
+        memory.remember(city, "Festival Pé Vermelho reúne 70 mil pessoas", "Parque Internacional de Exposições")
+
+        class NoArticles:
+            def article_text(self, item, bases=None):
+                return ""
+
+        def run(title: str) -> str:
+            item = {"titulo": title, "resumo": "", "texto": "", "link": "https://news.google.com/x", "source_url": ""}
+            venue, _ = ingest_worker.enrich_event_venue(item, {"titulo": title, "resumo": ""}, city, NoArticles(), memory=memory)
+            return venue
+
+        self.assertEqual(run("KFC estreia no festival Pé Vermelho em Maringá"), "Parque Internacional de Exposições")
+        self.assertEqual(run("Festival Pé Vermelho e mais o que fazer em Maringá"), "")
+
+    def test_publisher_feed_matches_truncated_google_title(self) -> None:
+        same = ingest_worker.PublisherArticleResolver._same_article
+        self.assertTrue(same(
+            "Festival Pé Vermelho reúne mais de 70 mil pessoas apenas no...",
+            "Festival Pé Vermelho reúne mais de 70 mil pessoas apenas no sábado e se despede neste domingo",
+        ))
+        self.assertFalse(same("Festival Pé Vermelho é sucesso", "Acidente com helicóptero do Samu deixa 3 feridos"))
+
+    def test_rss_parser_keeps_full_text_and_source_url(self) -> None:
+        xml = """<?xml version="1.0"?><rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/"><channel>
+        <item><title>Festival no Parque - Portal X</title><link>https://news.google.com/rss/articles/abc</link>
+        <source url="https://www.portalx.com.br">Portal X</source>
+        <content:encoded><![CDATA[<p>O evento acontece no <b>Parque do Ingá</b>.</p>]]></content:encoded>
+        <pubDate>Mon, 30 Nov 2026 10:00:00 -0300</pubDate></item></channel></rss>""".encode("utf-8")
+        items = ingest_worker.parse_rss_or_atom(xml, "Teste", "America/Sao_Paulo")
+        self.assertEqual(items[0]["source_url"], "https://www.portalx.com.br")
+        self.assertIn("Parque do Ingá", items[0]["texto"])
+        self.assertEqual(items[0]["titulo"], "Festival no Parque")
+
+
 class TestGoldenDatasetIntegrity(unittest.TestCase):
     def test_golden_dataset_schema_and_coverage(self) -> None:
         path = ROOT_DIR / "evals" / "golden_dataset.json"

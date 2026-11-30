@@ -42,7 +42,10 @@ from radarbr_lib import (
     build_dedup_fingerprint,
     build_occurrence_id,
     clean_html,
+    event_name_keys,
+    extract_venue,
     get_env,
+    is_roundup_title,
     load_local_dev_vars,
     normalize_text,
     parse_pub_date,
@@ -127,6 +130,14 @@ def parse_rss_or_atom(xml_bytes: bytes, source_name: str, tz_name: str, limit: i
         raw_desc = clean_html(_child_text(elem, "description", "summary", "content"))
         raw_pub = _child_text(elem, "pubdate", "published", "updated", "date")
         pub_source = clean_html(_child_text(elem, "source"))
+        # Feeds WordPress trazem a matéria completa em <content:encoded>: usado só para extrair o LOCAL do evento
+        texto = clean_html(_child_text(elem, "encoded"))[:6000]
+        # Google News informa o portal de origem em <source url="https://portal...">
+        source_url = ""
+        for child in elem:
+            if _strip_ns(child.tag) == "source":
+                source_url = (child.attrib.get("url") or "").strip()
+                break
 
         # Google News inclui " - Nome do Portal" no fim do título
         titulo = raw_title
@@ -152,8 +163,71 @@ def parse_rss_or_atom(xml_bytes: bytes, source_name: str, tz_name: str, limit: i
             "data_hora_utc": data_hora_utc,
             "data_local": data_local,
             "hora_local": hora_local,
+            "texto": texto,
+            "source_url": source_url[:300] if source_url.startswith("http") else "",
         })
     return parsed
+
+
+class PublisherArticleResolver:
+    """Busca o TEXTO COMPLETO de uma matéria para extrair o local do evento, sem LLM.
+
+    Links do Google News (news.google.com/rss/articles/...) não levam direto à matéria. Em vez de
+    "desembrulhar" o link, lemos o feed WordPress do próprio portal (<source url> + /feed/), que costuma
+    trazer a matéria inteira em <content:encoded>, e achamos a mesma notícia pelo título.
+    Um download por portal por execução (cache), com limites de tamanho e de quantidade."""
+
+    def __init__(self, tz_name: str = "America/Sao_Paulo", max_feeds: int = 25, timeout: int = 12) -> None:
+        self.tz_name = tz_name
+        self.max_feeds = max_feeds
+        self.timeout = timeout
+        self._feeds: dict[str, list[dict[str, Any]]] = {}
+        self.feeds_fetched = 0
+
+    @staticmethod
+    def _base(url: str) -> str:
+        parts = urllib.parse.urlsplit(url)
+        if parts.scheme not in ("http", "https") or not parts.netloc:
+            return ""
+        return f"{parts.scheme}://{parts.netloc}"
+
+    def _publisher_items(self, base: str) -> list[dict[str, Any]]:
+        if base in self._feeds:
+            return self._feeds[base]
+        items: list[dict[str, Any]] = []
+        if self.feeds_fetched < self.max_feeds:
+            self.feeds_fetched += 1
+            try:
+                status, xml_bytes, _, _ = fetch_feed(f"{base}/feed/", timeout=self.timeout)
+                if status == 200 and xml_bytes:
+                    items = parse_rss_or_atom(xml_bytes, base, self.tz_name, limit=60)
+            except Exception:
+                items = []  # portal sem feed WordPress: segue sem texto completo
+        self._feeds[base] = items
+        return items
+
+    @staticmethod
+    def _same_article(short_title: str, full_title: str) -> bool:
+        a = normalize_text(short_title).rstrip(".… ").strip()
+        b = normalize_text(full_title)
+        if len(a) >= 25 and b.startswith(a):
+            return True  # título truncado pelo Google News ("...apenas no...")
+        ta, tb = title_tokens(short_title), title_tokens(full_title)
+        return bool(ta and tb) and len(ta & tb) / len(ta | tb) >= 0.6
+
+    def article_text(self, item: dict[str, Any], candidate_bases: list[str] | None = None) -> str:
+        if item.get("texto"):
+            return item["texto"]
+        bases = []
+        for url in [item.get("source_url") or "", item.get("link") or ""] + list(candidate_bases or []):
+            base = self._base(url)
+            if base and "news.google.com" not in base and base not in bases:
+                bases.append(base)
+        for base in bases:
+            for cand in self._publisher_items(base):
+                if cand.get("texto") and self._same_article(item.get("titulo", ""), cand["titulo"]):
+                    return cand["texto"]
+        return ""
 
 
 def source_matches_scope(src: dict[str, Any], wanted_escopo: str) -> bool:
@@ -255,6 +329,88 @@ PT_STOPWORDS = {
     "preso", "presa", "presos", "preso", "bairros", "bairro", "cidade", "regiao",
     "acidente", "crime", "operacao", "noticia", "noticias", "brasil", "estado",
 }
+
+
+def _excerpt(text: str, max_len: int = 280) -> str:
+    """Primeiras frases da matéria (resumo curto para o popup, com o link para a fonte)."""
+    t = re.sub(r"\s+", " ", text or "").strip()
+    if len(t) <= max_len:
+        return t
+    cut = t[:max_len]
+    dot = cut.rfind(". ")
+    return (cut[: dot + 1] if dot >= 120 else cut.rsplit(" ", 1)[0] + "…").strip()
+
+
+class EventVenueMemory:
+    """Lembra o local de eventos já resolvidos por cidade ("festival pe vermelho" -> Parque de Exposições...),
+    para que outras matérias do MESMO evento herdem o local. Pré-carrega do banco os eventos recentes."""
+
+    def __init__(self, sb: "SupabaseClient | None" = None, days: int = 45) -> None:
+        self.sb = sb
+        self.days = days
+        self._by_city: dict[str, dict[str, str]] = {}
+
+    def _ensure(self, city: dict[str, Any]) -> dict[str, str]:
+        slug = city["slug"]
+        if slug in self._by_city:
+            return self._by_city[slug]
+        mem: dict[str, str] = {}
+        self._by_city[slug] = mem
+        if self.sb is not None:
+            since = (datetime.now(timezone.utc) - timedelta(days=self.days)).strftime("%Y-%m-%d")
+            try:
+                rows = self.sb.get(
+                    "/rest/v1/occurrences?select=titulo,local_nome&escopo=eq.evento&local_nome=not.is.null"
+                    f"&city_slug=eq.{urllib.parse.quote(slug)}&data_local=gte.{since}&limit=500"
+                ) or []
+            except Exception:
+                rows = []
+            for r in rows:
+                self.remember(city, r.get("titulo") or "", r.get("local_nome") or "")
+        return mem
+
+    def remember(self, city: dict[str, Any], titulo: str, venue: str) -> None:
+        if not venue:
+            return
+        mem = self._by_city.setdefault(city["slug"], {})
+        for key in event_name_keys(titulo, city.get("nome", "")):
+            mem.setdefault(key, venue)
+
+    def recall(self, city: dict[str, Any], titulo: str) -> str:
+        mem = self._ensure(city)
+        for key in sorted(event_name_keys(titulo, city.get("nome", "")), key=len, reverse=True):
+            if key in mem:
+                return mem[key]
+        return ""
+
+
+def enrich_event_venue(
+    raw_it: dict[str, Any],
+    cls: dict[str, Any],
+    city: dict[str, Any],
+    resolver: "PublisherArticleResolver",
+    candidate_bases: list[str] | None = None,
+    memory: "EventVenueMemory | None" = None,
+) -> tuple[str, str]:
+    """(local, trecho) de um evento, do mais barato ao mais caro:
+    1) título + resumo; 2) memória de eventos da cidade (mesmo evento já resolvido em outra matéria);
+    3) texto completo da matéria no feed do portal.
+    Determinístico (sem LLM): o texto da matéria nunca é enviado a um modelo."""
+    city_nome = city.get("nome", "")
+    titulo = cls.get("titulo") or raw_it.get("titulo") or ""
+    if is_roundup_title(titulo) or is_roundup_title(raw_it.get("titulo") or ""):
+        return "", ""
+    head = f"{cls.get('titulo', '')}. {raw_it.get('titulo', '')}. {cls.get('resumo', '')} {raw_it.get('resumo', '')}"
+    venue = extract_venue(head, city_nome)
+    if not venue and memory is not None:
+        venue = memory.recall(city, titulo)
+    article = ""
+    if not venue:
+        article = resolver.article_text(raw_it, candidate_bases)
+        venue = extract_venue(article, city_nome) if article else ""
+    if venue and memory is not None:
+        memory.remember(city, titulo, venue)
+    return venue, _excerpt(article) if article else ""
 
 
 def title_tokens(titulo: str) -> set[str]:
@@ -448,6 +604,8 @@ def main() -> int:
         enable_osm=not args.no_osm,
         dry_run=args.dry_run,
     )
+    article_resolver = PublisherArticleResolver()
+    venue_memory = EventVenueMemory(None if args.dry_run else sb)
 
     stats = {
         "itens_lidos": 0,
@@ -456,6 +614,7 @@ def main() -> int:
         "duplicados": 0,
         "fontes_agrupadas": 0,
         "descartados": 0,
+        "locais_extraidos": 0,
         "erros": [],
     }
     new_occurrences: dict[str, dict[str, Any]] = {}
@@ -618,6 +777,18 @@ def main() -> int:
                 occ_id = build_occurrence_id(
                     resolved_slug, occ_escopo, raw_it["link"], cls["titulo"], cls["data_local"]
                 )
+                # Evento sem local: tenta título/resumo e, se preciso, a matéria completa no feed do portal
+                if occ_escopo == "evento" and resolved_city and not (cls.get("local_nome") or cls.get("endereco")):
+                    venue, excerpt = enrich_event_venue(
+                        raw_it, cls, resolved_city, article_resolver,
+                        candidate_bases=[f"https://{d}" for d in (cfg.get("domains") or [])],
+                        memory=venue_memory,
+                    )
+                    if venue:
+                        cls["local_nome"] = venue
+                        stats["locais_extraidos"] += 1
+                    if excerpt and not (cls.get("resumo") or raw_it.get("resumo")):
+                        cls["resumo"] = excerpt
                 geo = geocoder.geocode(
                     city=resolved_city,
                     bairro=cls.get("bairro", ""),
@@ -671,7 +842,8 @@ def main() -> int:
         print(
             f"[DRY-RUN] lidos={stats['itens_lidos']} | llm={stats['itens_llm']} | "
             f"novos={stats['novos']} | agrupados={stats['fontes_agrupadas']} | "
-            f"duplicados={stats['duplicados']} | descartados={stats['descartados']} | erros={len(stats['erros'])}"
+            f"duplicados={stats['duplicados']} | descartados={stats['descartados']} | "
+            f"locais_extraidos={stats['locais_extraidos']} | erros={len(stats['erros'])}"
         )
         for sample in occ_rows[:8]:
             print(

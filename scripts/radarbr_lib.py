@@ -325,6 +325,102 @@ class SupabaseClient:
 
 
 # ---------------------------------------------------------------------------
+# Extração de LOCAL de eventos (determinística, sem LLM)
+# ---------------------------------------------------------------------------
+# "no Parque do Ingá", "na Praça da Catedral", "pelo Parque Internacional de Exposições Francisco Feio
+# Ribeiro", "Sesc Maringá". O nome extraído segue para o geocodificador (cache -> OSM -> Google).
+
+_VENUE_TIER1 = (
+    "Parque de Exposições", "Centro de Eventos", "Centro de Convenções", "Centro de Exposições", "Centro Cultural",
+    "Casa de Cultura", "Concha Acústica", "Mercado Municipal", "Vila Olímpica", "Parque", "Praça", "Teatro",
+    "Estádio", "Ginásio", "Sesc", "SESC", "Catedral", "Santuário", "Igreja", "Paróquia", "Shopping", "Museu",
+    "Autódromo", "Kartódromo", "Calçadão", "Bosque", "Lago", "Biblioteca", "Expoingá",
+)
+_VENUE_TIER2 = ("Arena", "Espaço", "Complexo", "Clube", "Pavilhão", "Auditório", "Cine", "Cinema", "Memorial")
+# Cabeças que fazem sentido sozinhas ("Catedral", "Sesc"); as demais exigem complemento ("Parque do Ingá")
+_VENUE_ALLOW_BARE = {
+    "Parque de Exposições", "Centro de Eventos", "Centro de Convenções", "Centro de Exposições", "Casa de Cultura",
+    "Concha Acústica", "Mercado Municipal", "Vila Olímpica", "Sesc", "SESC", "Catedral", "Calçadão", "Autódromo",
+    "Kartódromo", "Expoingá",
+}
+_VENUE_HEADS_RE = "|".join(re.escape(h) for h in sorted(_VENUE_TIER1 + _VENUE_TIER2, key=len, reverse=True))
+# Sem "." no meio da palavra: "Praça da Prefeitura. Natal" não pode atravessar a frase
+_CAP_WORD = r"[A-ZÁÂÃÀÉÊÍÓÔÕÚÇ0-9][\w'’\-]*"
+_CONNECTOR = r"(?:de|do|da|dos|das|e|d['’])"
+_VENUE_RE = re.compile(rf"(?<![\w])((?:{_VENUE_HEADS_RE})(?:\s+(?:{_CONNECTOR}\s+)?{_CAP_WORD}){{0,7}})")
+# Matérias de agenda citam vários lugares: não dá para escolher um local único
+_ROUNDUP_RE = re.compile(r"o que fazer|agenda (?:cultural|da semana|do fim de semana)|confira a programa|programação da semana", re.IGNORECASE)
+
+
+def is_roundup_title(title: str) -> bool:
+    """Matéria de agenda ("o que fazer em...", "confira a programação") cita vários locais: sem local único."""
+    return bool(_ROUNDUP_RE.search(title or ""))
+
+
+def _clean_venue(raw: str, city_nome: str) -> str:
+    v = re.sub(r"\s+", " ", raw).strip(" ,.;:-–—")
+    # "Parque de Exposições de Maringá" -> "Parque de Exposições" (o geocodificador já usa a cidade)
+    if city_nome:
+        v = re.sub(rf"\s+{_CONNECTOR}\s+{re.escape(city_nome)}$", "", v, flags=re.IGNORECASE).strip()
+    v = re.sub(rf"\s+{_CONNECTOR}$", "", v).strip()
+    return v
+
+
+def extract_venue(text: str, city_nome: str = "") -> str:
+    """Retorna o local mais provável do evento citado no texto, ou "".
+    Prioriza locais "grandes" (parque, praça, teatro, Sesc...) sobre subáreas (arena, espaço, complexo)
+    e, entre eles, o mais citado; empate -> o primeiro que aparece."""
+    if not text or _ROUNDUP_RE.search(text[:200]):
+        return ""
+    candidates: dict[str, dict[str, int]] = {}
+    for m in _VENUE_RE.finditer(text[:6000]):
+        venue = _clean_venue(m.group(1), city_nome)
+        head = next((h for h in sorted(_VENUE_TIER1 + _VENUE_TIER2, key=len, reverse=True) if venue.startswith(h)), "")
+        if not head or (venue == head and head not in _VENUE_ALLOW_BARE) or len(venue) < 4:
+            continue
+        key = normalize_text(venue)
+        c = candidates.setdefault(key, {"venue": venue, "count": 0, "first": m.start(), "tier": 1 if head in _VENUE_TIER1 else 2})
+        c["count"] += 1
+        # Prefere a forma mais completa do mesmo local ("Parque ... Francisco Feio Ribeiro")
+        if len(venue) > len(c["venue"]):
+            c["venue"] = venue
+    if not candidates:
+        return ""
+    best = sorted(candidates.values(), key=lambda c: (c["tier"], -c["count"], c["first"]))[0]
+    return best["venue"][:150]
+
+
+# Nome do EVENTO no título ("Festival Pé Vermelho", "Semana do Hip-Hop"): permite que matérias diferentes
+# sobre o mesmo evento herdem o local já descoberto em outra matéria.
+_EVENT_STARTERS = (
+    "Festival", "Feira", "Festa", "Expo", "Exposição", "Mostra", "Semana", "Encontro", "Congresso", "Simpósio",
+    "Corrida", "Maratona", "Meia Maratona", "Rodeio", "Carnaval", "Natal", "Réveillon", "Circuito", "Copa",
+    "Campeonato", "Torneio", "Bienal", "Virada", "Jornada", "Arraiá", "Arraial", "Oktoberfest", "Show",
+)
+_EVENT_NAME_RE = re.compile(
+    rf"(?<![\w])((?i:{'|'.join(re.escape(x) for x in sorted(_EVENT_STARTERS, key=len, reverse=True))})"
+    rf"(?:\s+(?:{_CONNECTOR}|no|na|nos|nas)?\s*{_CAP_WORD}){{1,5}})"
+)
+
+
+def event_name_keys(title: str, city_nome: str = "") -> set[str]:
+    """Chaves normalizadas dos nomes de evento citados no título (sem a cidade e sem ordinais como "1º")."""
+    keys: set[str] = set()
+    city_norm = normalize_text(city_nome)
+    for m in _EVENT_NAME_RE.finditer(title or ""):
+        words = [w for w in normalize_text(m.group(1)).split() if not re.fullmatch(r"\d+[ºoa°]?", w)]
+        # corta a cidade no fim ("Festival Pé Vermelho em Maringá" já não casa; "de Maringá" casa)
+        while words and (words[-1] in ("de", "do", "da", "dos", "das", "e", "no", "na") or (city_norm and " ".join(words).endswith(city_norm))):
+            if city_norm and " ".join(words).endswith(city_norm):
+                words = " ".join(words)[: -len(city_norm)].split()
+            else:
+                words = words[:-1]
+        if len(words) >= 2:
+            keys.add(" ".join(words))
+    return keys
+
+
+# ---------------------------------------------------------------------------
 # Cidades monitoradas (alertas INMET + previsão do tempo)
 # ---------------------------------------------------------------------------
 
