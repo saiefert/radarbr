@@ -43,8 +43,11 @@ from radarbr_lib import (
     build_occurrence_id,
     clean_html,
     event_name_keys,
+    REGIONS_IN_PARALLEL,
+    SCOPE_TOKEN_SHARE,
     extract_venue,
     get_env,
+    load_run_budget,
     is_roundup_title,
     load_local_dev_vars,
     normalize_text,
@@ -596,7 +599,21 @@ def main() -> int:
             run_id = created[0].get("run_id")
 
     seen_links, fp_to_id, cluster_index = load_recent_dedup_state(sb, target_slugs)
-    classifier = LLMClassifier(groq_key=groq_key, gemini_key=gemini_key)
+    classifier = LLMClassifier(
+        groq_key=groq_key,
+        gemini_key=gemini_key,
+        cf_account_id="" if args.no_llm else get_env("CLOUDFLARE_ACCOUNT_ID", dev_vars),
+        cf_api_token="" if args.no_llm else get_env("CLOUDFLARE_API_TOKEN", dev_vars),
+    )
+    # Orçamento diário de tokens: fatia justa desta execução (camada x região x hora), limitada ao que resta em 24 h
+    if args.cidade or args.escopo not in SCOPE_TOKEN_SHARE:
+        run_kind, parts = "manual", 1
+    else:
+        run_kind, parts = args.escopo, (REGIONS_IN_PARALLEL if args.regiao != "all" else 1)
+    budget = None if args.no_llm else load_run_budget(None if args.dry_run else sb, run_kind, parts, dev_vars)
+    classifier.apply_budget(budget)
+    if budget:
+        print(budget.describe())
     geocoder = LayeredGeocoder(
         sb=sb,
         google_api_key=google_key,
@@ -615,6 +632,7 @@ def main() -> int:
         "fontes_agrupadas": 0,
         "descartados": 0,
         "locais_extraidos": 0,
+        "sem_ia_orcamento": 0,
         "erros": [],
     }
     new_occurrences: dict[str, dict[str, Any]] = {}
@@ -724,6 +742,8 @@ def main() -> int:
                     stats["itens_llm"] += len(batch)
             else:
                 from radarbr_lib import heuristic_classify_item
+                if classifier.budget_limited:
+                    stats["sem_ia_orcamento"] += len(batch)  # fatia do dia esgotada: heurística (visível na telemetria)
                 classified = [heuristic_classify_item(it, target_escopo, default_esfera) for it in batch]
 
             for raw_it, cls in zip(batch, classified):
@@ -878,8 +898,9 @@ def main() -> int:
     finally:
         if run_id:
             try:
-                sb.patch(
-                    f"/rest/v1/ingestion_runs?run_id=eq.{run_id}",
+                patch_run_telemetry(
+                    sb,
+                    run_id,
                     {
                         "status": final_status,
                         "finished_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -890,9 +911,10 @@ def main() -> int:
                         "tokens_groq": classifier.tokens_groq,
                         "tokens_gemini": classifier.tokens_gemini,
                         "google_geo_calls": geocoder.google_calls_used,
-                        # Falhas de IA (modelo aposentado, cota, JSON inválido) ficam visíveis no painel de status
-                        "erros_json": (stats["erros"][:20] + [f"llm {e}" for e in classifier.errors[:10]])[:30],
+                        # Falhas de IA (modelo aposentado, cota, JSON inválido) e cortes por orçamento ficam visíveis
+                        "erros_json": run_notes(stats, classifier),
                     },
+                    workers_ai_tokens=classifier.tokens_workers_ai,
                 )
             except Exception:
                 pass
@@ -900,14 +922,32 @@ def main() -> int:
     print(
         f"Concluído [{final_status}] | lidos={stats['itens_lidos']} | llm={stats['itens_llm']} | "
         f"novos={stats['novos']} | duplicados={stats['duplicados']} | descartados={stats['descartados']} | "
-        f"tokens_groq={classifier.tokens_groq} | tokens_gemini={classifier.tokens_gemini} | "
+        f"tokens_groq={classifier.tokens_groq} | tokens_workers_ai={classifier.tokens_workers_ai} | "
+        f"tokens_gemini={classifier.tokens_gemini} | sem_ia_orcamento={stats['sem_ia_orcamento']} | "
         f"schema_violations={classifier.schema_violations} | injection_signals={classifier.injection_signals} | "
         f"google_geo={geocoder.google_calls_used} | erros={len(stats['erros'])}"
     )
     if classifier.errors:
-        print("  Falhas de IA:", ", ".join(sorted(set(classifier.errors))[:12])
-    )
+        print("  Falhas de IA:", ", ".join(sorted(set(classifier.errors))[:12]))
     return 0
+
+
+def run_notes(stats: dict[str, Any], classifier: "LLMClassifier") -> list[str]:
+    notes = stats["erros"][:20] + [f"llm {e}" for e in classifier.errors[:8]]
+    if stats.get("sem_ia_orcamento"):
+        notes.append(f"orcamento: {stats['sem_ia_orcamento']} itens classificados pela heuristica (fatia diaria esgotada)")
+    return notes[:30]
+
+
+def patch_run_telemetry(sb: "SupabaseClient", run_id: str, payload: dict[str, Any], workers_ai_tokens: int = 0) -> None:
+    """Grava a telemetria incluindo tokens do Workers AI; se o banco ainda não tem a coluna
+    (schema.sql não reaplicado), grava o resto sem ela em vez de perder a telemetria inteira."""
+    try:
+        sb.patch(f"/rest/v1/ingestion_runs?run_id=eq.{run_id}", {**payload, "tokens_workers_ai": workers_ai_tokens})
+    except RuntimeError as exc:
+        if "tokens_workers_ai" not in str(exc):
+            raise
+        sb.patch(f"/rest/v1/ingestion_runs?run_id=eq.{run_id}", payload)
 
 
 if __name__ == "__main__":

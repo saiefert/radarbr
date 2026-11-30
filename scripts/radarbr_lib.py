@@ -1014,6 +1014,119 @@ def _extract_json_block(text: str) -> dict[str, Any] | None:
     return None
 
 
+# ---------------------------------------------------------------------------
+# Orçamento diário de tokens por provedor (planos gratuitos)
+# ---------------------------------------------------------------------------
+# Groq: ~200 mil tokens/dia POR MODELO. Workers AI: 10 mil "neurons"/dia (~450 mil tokens do gpt-oss-20b,
+# zera 00:00 UTC). Gemini: cota própria. Sem orçamento, a coleta da manhã queimava a cota do dia e o resto do
+# dia rodava só com a heurística. Cada execução recebe uma FATIA justa:
+#   (orçamento diário x peso da camada) / execuções por dia / execuções em paralelo,
+# limitada ao que ainda resta nas últimas 24 h segundo a telemetria (ingestion_runs).
+PROVIDERS = ("groq", "workers_ai", "gemini")
+DEFAULT_DAILY_TOKENS = {"groq": 350_000, "workers_ai": 420_000, "gemini": 300_000}
+BUDGET_ENV = {
+    "groq": "LLM_DAILY_TOKEN_BUDGET_GROQ",
+    "workers_ai": "LLM_DAILY_TOKEN_BUDGET_WORKERS_AI",
+    "gemini": "LLM_DAILY_TOKEN_BUDGET_GEMINI",
+}
+TOKEN_COLUMNS = {"groq": "tokens_groq", "workers_ai": "tokens_workers_ai", "gemini": "tokens_gemini"}
+REGIONS_IN_PARALLEL = 5
+
+# Peso de cada tipo de execução no orçamento do dia (soma = 1). Crimes são a camada principal.
+SCOPE_TOKEN_SHARE = {
+    "crime": 0.40, "transito": 0.18, "servicos": 0.12, "evento": 0.10,
+    "agrupamento": 0.10, "clima": 0.06, "pf": 0.04,
+}
+RUNS_PER_DAY = {"evento": 2}  # demais: de hora em hora (24)
+
+
+class RunTokenBudget:
+    """Fatia de tokens desta execução por provedor + contexto do cálculo (log e telemetria)."""
+
+    def __init__(self, allowance: dict[str, int], info: dict[str, Any]) -> None:
+        self.allowance = allowance
+        self.info = info
+
+    def describe(self) -> str:
+        parts = []
+        for prov in PROVIDERS:
+            used = self.info.get("usado_24h", {}).get(prov, 0)
+            daily = self.info.get("diario", {}).get(prov, 0)
+            parts.append(f"{prov} {self.allowance.get(prov, 0):,} (24h: {used:,}/{daily:,})")
+        return ("orçamento desta execução: " + " | ".join(parts)).replace(",", ".")
+
+
+def compute_run_budget(run_kind: str, parallel_parts: int, used: dict[str, int], daily: dict[str, int]) -> RunTokenBudget:
+    """Fatia desta execução (função pura, testável). run_kind: crime/transito/.../agrupamento ou "manual"."""
+    allowance: dict[str, int] = {}
+    for prov in PROVIDERS:
+        remaining = max(0, daily.get(prov, 0) - used.get(prov, 0))
+        if run_kind == "manual":
+            allowance[prov] = int(remaining * 0.10)  # execução avulsa (--cidade): até 10% do que resta
+            continue
+        share = SCOPE_TOKEN_SHARE.get(run_kind, 0.05)
+        per_run = int(daily.get(prov, 0) * share / RUNS_PER_DAY.get(run_kind, 24) / max(1, parallel_parts))
+        allowance[prov] = min(per_run, remaining)
+    return RunTokenBudget(allowance, {"camada": run_kind, "partes": parallel_parts, "usado_24h": used, "diario": daily})
+
+
+def tokens_used_last_24h(sb: "SupabaseClient") -> dict[str, int]:
+    """Tokens gastos nas últimas 24 h por provedor, somando a telemetria (ingestion_runs)."""
+    since = urllib.parse.quote((datetime.now(timezone.utc) - timedelta(hours=24)).strftime("%Y-%m-%dT%H:%M:%SZ"))
+    cols = ",".join(TOKEN_COLUMNS.values())
+    try:
+        rows = sb.get(f"/rest/v1/ingestion_runs?select={cols}&started_at=gte.{since}&limit=5000") or []
+    except Exception:
+        # Banco sem a coluna tokens_workers_ai (schema.sql não reaplicado): soma só Groq e Gemini
+        rows = sb.get(f"/rest/v1/ingestion_runs?select=tokens_groq,tokens_gemini&started_at=gte.{since}&limit=5000") or []
+    return {prov: sum(int(r.get(col) or 0) for r in rows) for prov, col in TOKEN_COLUMNS.items()}
+
+
+def load_run_budget(
+    sb: "SupabaseClient | None", run_kind: str, parallel_parts: int, dev_vars: dict[str, str] | None = None
+) -> RunTokenBudget | None:
+    """Orçamentos diários do ambiente (LLM_DAILY_TOKEN_BUDGET_*; 0 = sem limite para aquele provedor)."""
+    daily = {p: int(get_env(BUDGET_ENV[p], dev_vars, str(DEFAULT_DAILY_TOKENS[p])) or 0) for p in PROVIDERS}
+    if all(v <= 0 for v in daily.values()):
+        return None
+    used = {p: 0 for p in PROVIDERS}
+    if sb is not None:
+        try:
+            used = tokens_used_last_24h(sb)
+        except Exception:
+            pass  # sem telemetria: só a fatia limita (nunca bloqueia a coleta por erro de leitura)
+    budget = compute_run_budget(run_kind, parallel_parts, used, daily)
+    for p in PROVIDERS:  # 0 = provedor sem limite
+        if daily[p] <= 0:
+            budget.allowance.pop(p, None)
+    return budget
+
+
+def _extract_cf_text(result: Any) -> str:
+    """Texto da resposta do Workers AI em qualquer um dos formatos (clássico, chat ou Responses)."""
+    if isinstance(result, str):
+        return result
+    if not isinstance(result, dict):
+        return ""
+    if isinstance(result.get("response"), str):
+        return result["response"]
+    if isinstance(result.get("response"), dict):
+        return json.dumps(result["response"], ensure_ascii=False)
+    choices = result.get("choices")
+    if isinstance(choices, list) and choices:
+        msg = (choices[0] or {}).get("message") or {}
+        if isinstance(msg.get("content"), str):
+            return msg["content"]
+    if isinstance(result.get("output_text"), str):
+        return result["output_text"]
+    texts: list[str] = []
+    for out in result.get("output") or []:
+        for part in (out or {}).get("content") or []:
+            if isinstance(part, dict) and part.get("type") in ("output_text", "text") and isinstance(part.get("text"), str):
+                texts.append(part["text"])
+    return "".join(texts)
+
+
 # Mesmo padrão do RadarImob: modelo configurável por ambiente (GROQ_MODEL / GEMINI_MODEL) + lista padrão.
 # Provedores aposentam modelos sem aviso (llama-3.1-8b-instant, gemini-2.5-flash-lite): os aliases "-latest"
 # do Gemini acompanham a versão atual, e cada falha fica registrada em `errors` para não passar em silêncio.
@@ -1055,14 +1168,26 @@ class LLMClassifier:
         gemini_key: str = "",
         groq_models: list[str] | None = None,
         gemini_models: list[str] | None = None,
+        cf_account_id: str = "",
+        cf_api_token: str = "",
+        workers_ai_models: list[str] | None = None,
     ) -> None:
         self.groq_key = groq_key.strip()
         self.gemini_key = gemini_key.strip()
         dev_vars = load_local_dev_vars()
         self.groq_models = groq_models or _model_list(get_env("GROQ_MODEL", dev_vars), DEFAULT_GROQ_MODELS)
         self.gemini_models = gemini_models or _model_list(get_env("GEMINI_MODEL", dev_vars), DEFAULT_GEMINI_MODELS)
+        # Workers AI (Cloudflare): mesmo gpt-oss-20b, cota gratuita própria (10 mil neurons/dia)
+        self.cf_account_id = (cf_account_id or "").strip()
+        self.cf_api_token = (cf_api_token or "").strip()
+        self.workers_ai_models = workers_ai_models or _model_list(get_env("WORKERS_AI_MODEL", dev_vars), ("@cf/openai/gpt-oss-20b",))
+        self.cf_gateway_id = get_env("CLOUDFLARE_AI_GATEWAY_ID", dev_vars).strip()
+        self.tokens_workers_ai = 0
+        self.workers_ai_exhausted = False
         self.errors: list[str] = []  # ex.: "groq:openai/gpt-oss-20b:429" — exibido no resumo e na telemetria
         self.provider_used = ""
+        self.allowance: dict[str, int] = {}  # fatia do orçamento diário por provedor (vazio = sem limite)
+        self.budget_limited = False
         self.rate_limit_retries = 3
         self.rate_limit_max_wait = 30.0
         # Teto de espera por chamada (todas as tentativas e modelos): nunca travar o job do GitHub Actions
@@ -1102,15 +1227,108 @@ class LLMClassifier:
         if len(self.errors) < 60:
             self.errors.append(entry)
 
+    def _under_budget(self, provider: str, used: int) -> bool:
+        limit = self.allowance.get(provider)
+        if limit is not None and used >= limit:
+            self.budget_limited = True
+            return False
+        return True
+
+    def _groq_available(self) -> bool:
+        return bool(self.groq_key) and not self.groq_exhausted and self._under_budget("groq", self.tokens_groq)
+
+    def _workers_ai_available(self) -> bool:
+        return (
+            bool(self.cf_account_id and self.cf_api_token)
+            and not self.workers_ai_exhausted
+            and self._under_budget("workers_ai", self.tokens_workers_ai)
+        )
+
+    def _gemini_available(self) -> bool:
+        return bool(self.gemini_key) and not self.gemini_exhausted and self._under_budget("gemini", self.tokens_gemini)
+
+    def apply_budget(self, budget: "RunTokenBudget | None") -> None:
+        self.allowance = dict(budget.allowance) if budget else {}
+
     @property
     def enabled(self) -> bool:
-        return bool((self.groq_key and not self.groq_exhausted) or (self.gemini_key and not self.gemini_exhausted))
+        return self._groq_available() or self._workers_ai_available() or self._gemini_available()
 
-    def _call_groq(self, user_payload: str, system_prompt: str = "", required_key: str = "items") -> dict[str, Any] | None:
-        if not self.groq_key or self.groq_exhausted:
+    @property
+    def tokens_total(self) -> int:
+        return self.tokens_groq + self.tokens_workers_ai + self.tokens_gemini
+
+    def call_json(self, user_payload: str, system_prompt: str = "", required_key: str = "items") -> dict[str, Any] | None:
+        """Cadeia de provedores, do mesmo modelo para os demais: Groq gpt-oss-20b -> Workers AI gpt-oss-20b
+        -> outros modelos do Groq -> Gemini. Cada um respeita a sua fatia do orçamento diário."""
+        first, rest = self.groq_models[:1], self.groq_models[1:]
+        result = self._call_groq(user_payload, system_prompt, required_key, models=first)
+        if result is None:
+            result = self._call_workers_ai(user_payload, system_prompt, required_key)
+        if result is None and rest:
+            result = self._call_groq(user_payload, system_prompt, required_key, models=rest)
+        if result is None:
+            result = self._call_gemini(user_payload, system_prompt, required_key)
+        return result
+
+    def _call_workers_ai(self, user_payload: str, system_prompt: str = "", required_key: str = "items") -> dict[str, Any] | None:
+        """Workers AI via API REST da Cloudflare (formato do painel: POST /accounts/{id}/ai/run, modelo no corpo)."""
+        if not self._workers_ai_available():
+            return None
+        messages = [
+            {"role": "system", "content": system_prompt or LLM_SYSTEM_PROMPT},
+            {"role": "user", "content": user_payload},
+        ]
+        for model in self.workers_ai_models:
+            body: dict[str, Any] = {"model": model, "input": {"messages": messages, "response_format": {"type": "json_object"}}}
+            if "gpt-oss" in model:
+                body["input"]["reasoning"] = {"effort": "low"}
+            headers = {
+                "Authorization": f"Bearer {self.cf_api_token}",
+                "Content-Type": "application/json",
+                "User-Agent": DEFAULT_USER_AGENT,
+            }
+            if self.cf_gateway_id:
+                headers["cf-aig-gateway-id"] = self.cf_gateway_id
+            req = urllib.request.Request(
+                f"https://api.cloudflare.com/client/v4/accounts/{urllib.parse.quote(self.cf_account_id)}/ai/run",
+                data=json.dumps(body).encode("utf-8"),
+                method="POST",
+                headers=headers,
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=90) as resp:
+                    data = json.loads(resp.read().decode("utf-8"))
+                result = data.get("result", data)
+                usage = (result.get("usage") if isinstance(result, dict) else None) or data.get("usage") or {}
+                used = int(usage.get("total_tokens") or 0) or int(usage.get("prompt_tokens") or usage.get("input_tokens") or 0) + int(
+                    usage.get("completion_tokens") or usage.get("output_tokens") or 0
+                )
+                # Sem "usage" na resposta: estima pelo tamanho (o orçamento nunca pode ficar cego)
+                self.tokens_workers_ai += used or int((len(system_prompt or LLM_SYSTEM_PROMPT) + len(user_payload)) / 3.2) + 500
+                parsed = _extract_json_block(_extract_cf_text(result))
+                if parsed and isinstance(parsed.get(required_key), list):
+                    self.provider_used = f"workers_ai:{model}"
+                    return parsed
+                self._log_error(f"workers_ai:{model}:json_invalido")
+            except urllib.error.HTTPError as exc:
+                self._log_error(f"workers_ai:{model}:{exc.code}")
+                if exc.code in (401, 403):
+                    self.workers_ai_exhausted = True  # token inválido ou sem permissão de Workers AI
+                    return None
+                if exc.code == 429:
+                    return None  # cota diária de neurons esgotada
+            except Exception as exc:
+                self._log_error(f"workers_ai:{model}:{type(exc).__name__}")
+        return None
+
+    def _call_groq(
+        self, user_payload: str, system_prompt: str = "", required_key: str = "items", models: list[str] | None = None
+    ) -> dict[str, Any] | None:
+        if not self._groq_available():
             return None
         self._call_started = time.time()
-        for model in self.groq_models:
+        for model in (models if models is not None else self.groq_models):
             body: dict[str, Any] = {
                 "model": model,
                 "temperature": 0.1,
@@ -1175,7 +1393,7 @@ class LLMClassifier:
         return None
 
     def _call_gemini(self, user_payload: str, system_prompt: str = "", required_key: str = "items") -> dict[str, Any] | None:
-        if not self.gemini_key or self.gemini_exhausted:
+        if not self._gemini_available():
             return None
         for model in self.gemini_models:
             url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={urllib.parse.quote(self.gemini_key)}"
@@ -1248,9 +1466,7 @@ class LLMClassifier:
         elif provider == "gemini":
             parsed = self._call_gemini(user_payload)
         else:
-            parsed = self._call_groq(user_payload)
-            if parsed is None:
-                parsed = self._call_gemini(user_payload)
+            parsed = self.call_json(user_payload)
 
         if parsed is None:
             self.fallback_items += len(batch)

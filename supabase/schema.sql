@@ -249,11 +249,15 @@ CREATE TABLE IF NOT EXISTS public.ingestion_runs (
   duplicados        INTEGER NOT NULL DEFAULT 0,
   tokens_groq       INTEGER NOT NULL DEFAULT 0,
   tokens_gemini     INTEGER NOT NULL DEFAULT 0,
+  tokens_workers_ai INTEGER NOT NULL DEFAULT 0,
   google_geo_calls  INTEGER NOT NULL DEFAULT 0,
   erros_json        JSONB NOT NULL DEFAULT '[]'::jsonb
 );
 
 CREATE INDEX IF NOT EXISTS idx_ingestion_runs_started ON public.ingestion_runs (started_at DESC);
+
+-- Workers AI (Cloudflare) como provedor: entra no orçamento diário de tokens (projetos já existentes)
+ALTER TABLE public.ingestion_runs ADD COLUMN IF NOT EXISTS tokens_workers_ai INTEGER NOT NULL DEFAULT 0;
 
 -- ----------------------------------------------------------------------------
 -- 7b. PREVISÃO DO TEMPO (Open-Meteo, CC BY 4.0) — snapshots a cada 6 horas

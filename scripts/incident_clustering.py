@@ -316,9 +316,7 @@ class IncidentClusterer:
             return groups, "heuristica", []
         if self.classifier is not None and getattr(self.classifier, "enabled", False):
             payload = build_cluster_payload(items, city_label, escopo)
-            raw = self.classifier._call_groq(payload, INCIDENT_SYSTEM_PROMPT, "grupos")
-            if raw is None:
-                raw = self.classifier._call_gemini(payload, INCIDENT_SYSTEM_PROMPT, "grupos")
+            raw = self.classifier.call_json(payload, INCIDENT_SYSTEM_PROMPT, "grupos")
             if raw is not None:
                 groups, violations = validate_groups(raw, items, escopo)
                 self.violations += len(violations)
@@ -352,9 +350,7 @@ class IncidentClusterer:
         for start in range(0, len(pairs), MAX_PAIRS_PER_CALL):
             chunk = pairs[start : start + MAX_PAIRS_PER_CALL]
             payload = build_pairs_payload(items, groups, chunk, city_label)
-            raw = self.classifier._call_groq(payload, PAIR_SYSTEM_PROMPT, "decisoes")
-            if raw is None:
-                raw = self.classifier._call_gemini(payload, PAIR_SYSTEM_PROMPT, "decisoes")
+            raw = self.classifier.call_json(payload, PAIR_SYSTEM_PROMPT, "decisoes")
             if raw is None:
                 self.pair_call_failures += 1
                 continue

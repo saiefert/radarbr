@@ -24,7 +24,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from incident_clustering import MAX_BLOCK_ITEMS, IncidentClusterer, choose_canonical, majority_tipo
-from radarbr_lib import LLMClassifier, SupabaseClient, get_env, load_local_dev_vars
+from radarbr_lib import LLMClassifier, SupabaseClient, get_env, load_local_dev_vars, load_run_budget
 
 ESCOPOS = ("crime", "transito", "evento", "servicos", "clima")
 
@@ -185,7 +185,18 @@ def main() -> int:
         undo(sb, args.undo.strip())
         return 0
 
-    classifier = None if args.no_llm else LLMClassifier(get_env("GROQ_API_KEY", dev_vars), get_env("GEMINI_API_KEY", dev_vars))
+    classifier = None if args.no_llm else LLMClassifier(
+        get_env("GROQ_API_KEY", dev_vars),
+        get_env("GEMINI_API_KEY", dev_vars),
+        cf_account_id=get_env("CLOUDFLARE_ACCOUNT_ID", dev_vars),
+        cf_api_token=get_env("CLOUDFLARE_API_TOKEN", dev_vars),
+    )
+    if classifier is not None:
+        # Rodada horária: fatia "agrupamento" do orçamento diário; --full (backfill) e --cidade contam como manual
+        budget = load_run_budget(None if args.dry_run else sb, "manual" if (args.full or args.cidade) else "agrupamento", 1, dev_vars)
+        classifier.apply_budget(budget)
+        if budget:
+            print(budget.describe())
     clusterer = IncidentClusterer(classifier)
     rows = load_window(sb, max(1, args.days), args.cidade.strip().lower())
     new_since = None if args.full else (datetime.now(timezone.utc) - timedelta(hours=args.new_hours)).isoformat()
@@ -224,7 +235,7 @@ def main() -> int:
                 merged_total += len(g) - 1
             already.update(r["id"] for r in group_rows if r["id"] != canon["id"])
 
-    tokens = (classifier.tokens_groq + classifier.tokens_gemini) if classifier else 0
+    tokens = classifier.tokens_total if classifier else 0
     print(f"Concluído | ocorrências fundidas: {merged_total} | blocos LLM: {clusterer.llm_blocks} | "
           f"heurística: {clusterer.heuristic_blocks} | violações: {clusterer.violations} | tokens: {tokens} | "
           f"pares verificados: {clusterer.pairs_checked} (falhas: {clusterer.pair_call_failures})")
@@ -232,13 +243,19 @@ def main() -> int:
         print("  Falhas de IA:", ", ".join(sorted(set(classifier.errors))[:12]))
     if not args.dry_run:
         try:
-            sb.post("/rest/v1/ingestion_runs", {
+            run = {
                 "worker_name": args.worker_name, "regiao": args.cidade or "brasil", "escopo": "mixed", "status": "ok",
                 "finished_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "itens_lidos": len(rows),
                 "itens_llm": clusterer.llm_blocks, "novos": 0, "duplicados": merged_total,
                 "tokens_groq": classifier.tokens_groq if classifier else 0,
                 "tokens_gemini": classifier.tokens_gemini if classifier else 0,
-            }, prefer="return=minimal")
+            }
+            try:
+                sb.post("/rest/v1/ingestion_runs", {**run, "tokens_workers_ai": classifier.tokens_workers_ai if classifier else 0}, prefer="return=minimal")
+            except RuntimeError as exc:
+                if "tokens_workers_ai" not in str(exc):
+                    raise
+                sb.post("/rest/v1/ingestion_runs", run, prefer="return=minimal")  # banco sem a coluna nova
         except Exception:
             pass
     return 0
