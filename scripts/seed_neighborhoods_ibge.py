@@ -3,13 +3,14 @@
 RadarBR — Seed Oficial de Bairros das 27 Capitais + Maringá (IBGE Censo 2022).
 
 Baixa diretamente o GeoPackage oficial do IBGE (`BR_bairros_CD2022.gpkg`, 53 MB),
-lê via `sqlite3` + `struct` da stdlib (zero dependências externas, sem timeout de Overpass),
+lê via `sqlite3` + `struct` da stdlib (zero dependências externas),
 calcula o centróide geográfico de cada bairro oficial pelo envelope/WKB e popula
 `public.neighborhoods` preservando registros existentes (`ignore_duplicates=True`).
 
-Para capitais cuja divisão intramunicipal oficial no IBGE usa subdistritos/RAs
-(ex.: Brasília-DF), baixa automaticamente o recorte estadual leve de subdistritos
-(`UF_subdistritos_CD2022.gpkg`).
+Capitais sem bairros oficiais no IBGE caem em fallbacks, nesta ordem:
+  1. Outra divisão do IBGE (`INTRAMUNICIPAL_FALLBACK`): 96 distritos de São Paulo, 33 RAs de Brasília.
+  2. OpenStreetMap via Overpass (ODbL): contornos `admin_level=10` (Goiânia, Palmas) ou, sem contornos,
+     só os pontos `place=suburb|neighbourhood|quarter` (Rio Branco, São Luís).
 
 Uso:
   python scripts/seed_neighborhoods_ibge.py --dry-run
@@ -27,6 +28,7 @@ import sqlite3
 import struct
 import sys
 import tempfile
+import time
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -50,6 +52,14 @@ IBGE_INTRAMUNICIPAL_UF_URL = (
     "https://geoftp.ibge.gov.br/organizacao_do_territorio/malhas_territoriais/"
     "malhas_de_setores_censitarios__divisoes_intramunicipais/censo_2022/{layer}/gpkg/UF/{uf}/{uf}_{layer}_CD2022.gpkg"
 )
+
+# OpenStreetMap (ODbL) para capitais sem nenhuma divisão útil no IBGE (Goiânia, Palmas, Rio Branco, São Luís).
+# O servidor principal vem primeiro; o espelho cobre quedas e o certificado vencido visto em 2026-11.
+OVERPASS_ENDPOINTS = (
+    "https://overpass-api.de/api/interpreter",
+    "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
+)
+OSM_PLACE_TYPES = "suburb|neighbourhood|quarter"
 
 # Capitais SEM bairros oficiais no IBGE, mas com outra divisão intramunicipal reconhecida pela população:
 #  - São Paulo: a prefeitura não define bairros por lei; a divisão oficial são os 96 distritos (Pinheiros, Moema...)
@@ -347,6 +357,168 @@ def _merge_polygons(a: dict[str, Any], b: dict[str, Any]) -> dict[str, Any]:
     return {"type": "MultiPolygon", "coordinates": parts}
 
 
+def overpass_query(query: str) -> dict[str, Any]:
+    last_exc: Exception | None = None
+    for attempt in range(3):
+        if attempt:
+            time.sleep(20 * attempt)  # 504/429 do Overpass costuma passar em segundos
+        for endpoint in OVERPASS_ENDPOINTS:
+            req = urllib.request.Request(
+                endpoint,
+                data=urllib.parse.urlencode({"data": query}).encode("utf-8"),
+                headers={"User-Agent": DEFAULT_USER_AGENT},
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=240) as resp:
+                    return json.loads(resp.read().decode("utf-8"))
+            except Exception as exc:  # servidor fora, certificado vencido, timeout: tenta o próximo
+                print(f"[WARN] Overpass {endpoint}: {exc}")
+                last_exc = exc
+    raise RuntimeError(f"Nenhum servidor Overpass respondeu: {last_exc}")
+
+
+def _osm_coords(geometry: list[dict[str, float]] | None) -> list[tuple[float, float]]:
+    return [(float(g["lon"]), float(g["lat"])) for g in (geometry or []) if "lat" in g and "lon" in g]
+
+
+def stitch_rings(segments: list[list[tuple[float, float]]]) -> list[list[tuple[float, float]]]:
+    """Junta as vias de uma relação OSM (pedaços do contorno, em qualquer ordem e sentido) em anéis fechados."""
+    pending = [list(seg) for seg in segments if len(seg) >= 2]
+    rings: list[list[tuple[float, float]]] = []
+    while pending:
+        ring = pending.pop(0)
+        while ring[0] != ring[-1]:
+            for i, seg in enumerate(pending):
+                if seg[0] == ring[-1]:
+                    ring.extend(seg[1:])
+                elif seg[-1] == ring[-1]:
+                    ring.extend(reversed(seg[:-1]))
+                elif seg[-1] == ring[0]:
+                    ring[:0] = seg[:-1]
+                elif seg[0] == ring[0]:
+                    ring[:0] = list(reversed(seg[1:]))
+                else:
+                    continue
+                pending.pop(i)
+                break
+            else:
+                break  # contorno incompleto no OSM: descarta este anel
+        if len(ring) >= 4 and ring[0] == ring[-1]:
+            rings.append(ring)
+    return rings
+
+
+def _osm_element_rings(el: dict[str, Any]) -> list[list[tuple[float, float]]]:
+    if el.get("type") == "way":
+        return stitch_rings([_osm_coords(el.get("geometry"))])
+    outer = [
+        _osm_coords(m.get("geometry"))
+        for m in el.get("members") or []
+        if m.get("type") == "way" and m.get("role") in ("outer", "")
+    ]
+    return stitch_rings(outer)
+
+
+def _ring_contains(lng: float, lat: float, ring: list[tuple[float, float]]) -> bool:
+    inside = False
+    j = len(ring) - 1
+    for i in range(len(ring)):
+        xi, yi = ring[i]
+        xj, yj = ring[j]
+        if (yi > lat) != (yj > lat) and lng < (xj - xi) * (lat - yi) / ((yj - yi) or 1e-12) + xi:
+            inside = not inside
+        j = i
+    return inside
+
+
+def _rings_centroid(rings: list[list[tuple[float, float]]]) -> tuple[float, float]:
+    """Centro do envelope do maior anel (mesmo critério do IBGE): (lat, lng)."""
+    ring = max(rings, key=len)
+    xs = [p[0] for p in ring]
+    ys = [p[1] for p in ring]
+    return round((min(ys) + max(ys)) / 2.0, 6), round((min(xs) + max(xs)) / 2.0, 6)
+
+
+def fetch_osm_neighbourhoods(slug: str, ibge_code: str, tolerance: float = 0.00022) -> list[dict[str, Any]]:
+    """Bairros do OSM: contornos admin_level=10 quando existem; senão, pontos place=suburb/neighbourhood/quarter."""
+    data = overpass_query(
+        f"""[out:json][timeout:200];
+area["boundary"="administrative"]["IBGE:GEOCODIGO"="{ibge_code}"]->.a;
+relation["boundary"="administrative"]["IBGE:GEOCODIGO"="{ibge_code}"];
+out geom;
+(relation["boundary"="administrative"]["admin_level"="10"](area.a);
+ way["boundary"="administrative"]["admin_level"="10"](area.a););
+out geom;
+node["place"~"^({OSM_PLACE_TYPES})$"](area.a);
+out;"""
+    )
+    elements = data.get("elements") or []
+    municipio = [e for e in elements if (e.get("tags") or {}).get("IBGE:GEOCODIGO") == ibge_code]
+    municipio_rings = _osm_element_rings(municipio[0]) if municipio else []
+
+    bucket: dict[str, dict[str, Any]] = {}
+    for el in elements:
+        tags = el.get("tags") or {}
+        if el.get("type") == "node" or tags.get("admin_level") != "10":
+            continue
+        name = str(tags.get("name") or "").strip()
+        norm = normalize_text(name)
+        rings = _osm_element_rings(el)
+        if not norm or len(norm) < 2 or norm.isdigit() or not rings:
+            continue
+        lat, lng = _rings_centroid(rings)
+        # A busca por área também traz bairros de cidades vizinhas que só encostam na divisa
+        if municipio_rings and not any(_ring_contains(lng, lat, r) for r in municipio_rings):
+            continue
+        simplified = [r for r in (simplify_ring(r, tolerance=tolerance) for r in rings) if len(r) >= 4]
+        if not simplified:
+            continue
+        simplified.sort(key=len, reverse=True)
+        simplified = simplified[:4]
+        poly = (
+            {"type": "Polygon", "coordinates": [simplified[0]]}
+            if len(simplified) == 1
+            else {"type": "MultiPolygon", "coordinates": [[r] for r in simplified]}
+        )
+        if norm in bucket:
+            bucket[norm]["polygon_json"] = _merge_polygons(bucket[norm]["polygon_json"], poly)
+            continue
+        bucket[norm] = {
+            "city_slug": slug,
+            "nome_normalizado": norm,
+            "nome_exibicao": name[:120],
+            "lat": lat,
+            "lng": lng,
+            "aliases": [],
+            "fonte": "osm_admin10",
+            "polygon_json": poly,
+        }
+
+    if len(bucket) >= 5:
+        return list(bucket.values())
+
+    # Sem contornos: só os pontos dos bairros (o mapa desenha círculos, mas as notícias ganham bairro)
+    points: dict[str, dict[str, Any]] = {}
+    for el in elements:
+        if el.get("type") != "node" or "lat" not in el:
+            continue
+        name = str((el.get("tags") or {}).get("name") or "").strip()
+        norm = normalize_text(name)
+        if not norm or len(norm) < 2 or norm.isdigit() or norm in points:
+            continue
+        points[norm] = {
+            "city_slug": slug,
+            "nome_normalizado": norm,
+            "nome_exibicao": name[:120],
+            "lat": round(float(el["lat"]), 6),
+            "lng": round(float(el["lon"]), 6),
+            "aliases": [],
+            "fonte": "osm_place",
+            "polygon_json": None,
+        }
+    return list(points.values())
+
+
 def read_ibge_gpkg(
     gpkg_path: Path,
     cd_mun_to_slug: dict[str, str],
@@ -558,6 +730,18 @@ def main() -> int:
         except Exception as exc:
             print(f"[WARN] Malha de {layer} ({uf}) indisponível para {slug}: {exc}")
 
+    # Último recurso: OpenStreetMap para capitais sem nada utilizável no IBGE
+    for c in target_cities:
+        slug = c["slug"]
+        if len(by_slug.get(slug, [])) >= 5:
+            continue
+        try:
+            osm_rows = fetch_osm_neighbourhoods(slug, CITY_IBGE_CODES[slug])
+            if osm_rows:
+                by_slug[slug] = osm_rows
+        except Exception as exc:
+            print(f"[WARN] OpenStreetMap indisponível para {slug}: {exc}")
+
     total_sent = 0
     root_dir = Path(__file__).resolve().parent.parent
     for c in target_cities:
@@ -587,9 +771,10 @@ def main() -> int:
             )
         total_sent += len(rows)
         poly_cnt = sum(1 for r in rows if r.get("polygon_json"))
-        print(f"[OK]   {slug:20s} | IBGE={len(rows):3d} bairros ({poly_cnt:3d} polígonos) | tinha {existing_counts.get(slug, 0)}")
+        fontes = ",".join(sorted({r["fonte"] for r in rows})) or "-"
+        print(f"[OK]   {slug:20s} | {len(rows):3d} bairros ({poly_cnt:3d} polígonos) | fonte {fontes} | tinha {existing_counts.get(slug, 0)}")
 
-    print(f"\nTotal de bairros oficiais IBGE enviados: {total_sent}{' (dry-run)' if args.dry_run else ''}.")
+    print(f"\nTotal de bairros enviados: {total_sent}{' (dry-run)' if args.dry_run else ''}.")
 
     if args.regeocode_recent:
         regeocode_city_level_occurrences(sb, dry_run=args.dry_run)
