@@ -80,76 +80,79 @@
         <span class="feed-pill__dot"></span>
         <span id="feedStatusText">Carregando…</span>
       </button>
-
-      <button type="button" class="feed-toggle-btn" id="toggleFeedPanelBtn" title="Mostrar ou recolher lista de notícias" aria-expanded="true">
-        <svg class="ico" viewBox="0 0 20 20" fill="none" aria-hidden="true">
-          <rect x="3" y="4" width="14" height="12" rx="2.2" stroke="currentColor" stroke-width="1.7"/>
-          <path d="M12.5 4v12" stroke="currentColor" stroke-width="1.7"/>
-        </svg>
-        <span>Notícias</span>
-        <span class="feed-toggle-btn__cnt" id="headerFeedCount">0</span>
-      </button>
     </div>
   </header>
 
-  <!-- ============ MAIN WORKSPACE ============ -->
+  <!-- ============ MAIN WORKSPACE (DOCKED LEFT SIDEBAR + FULL MAP) ============ -->
   <main class="workspace" id="workspace">
 
-    <!-- MAP STAGE -->
-    <section class="map-stage" id="mapStage" aria-label="Mapa interativo de ocorrências urbanas">
-      <div id="map" class="map-canvas"></div>
+    <!-- UNIFIED DOCKED LEFT SIDEBAR: SEARCH + TIME + 2-COL CATEGORIES + NEWS FEED / BAIRROS -->
+    <aside class="left-panel" id="leftPanel" aria-label="Menu principal: filtros, notícias e bairros">
+      <!-- Top bar: search + tabs + desktop collapse -->
+      <div class="left-panel__top">
+        <div class="left-panel__search-row">
+          <label class="sidebar-search" aria-label="Buscar ocorrências, rua, bairro ou fonte">
+            <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+              <circle cx="9" cy="9" r="5.8" stroke="currentColor" stroke-width="1.7"/>
+              <path d="M13.5 13.5L17 17" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+            </svg>
+            <input id="reportSearchInput" type="search" placeholder="Buscar ocorrências, rua ou bairro…" autocomplete="off" enterkeyhint="search">
+            <button id="clearReportSearchBtn" class="sidebar-search__clear" type="button" hidden aria-label="Limpar busca">×</button>
+          </label>
 
-      <!-- Mobile backdrop for floating left control drawer -->
-      <div class="left-panel-backdrop" id="leftPanelBackdrop" hidden></div>
-
-      <!-- Floating button to expand left controls (collapsed on desktop or closed on mobile) -->
-      <button type="button" class="panel-open-btn panel-open-btn--left" id="openLeftPanelBtn" title="Abrir filtros e bairros" aria-label="Abrir filtros e bairros">
-        <svg class="ico" viewBox="0 0 20 20" fill="none" aria-hidden="true">
-          <path d="M3.5 5.5h13M5.5 10h9M7.5 14.5h5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
-        </svg>
-        <span>Filtros &amp; Bairros</span>
-        <span class="panel-open-btn__count" id="openLeftCount">0</span>
-        <span class="panel-open-btn__badge" id="openLeftBadge" hidden>0</span>
-      </button>
-
-      <!-- Floating button to re-open right feed drawer when collapsed on desktop -->
-      <button type="button" class="panel-open-btn panel-open-btn--right" id="openRightFeedBtn" title="Abrir lista de notícias" aria-label="Abrir lista de notícias">
-        <svg class="ico" viewBox="0 0 20 20" fill="none" aria-hidden="true">
-          <path d="M4 5.5h12M4 10h12M4 14.5h8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
-        </svg>
-        <span>Notícias</span>
-        <span class="panel-open-btn__count" id="openRightCount">0</span>
-      </button>
-
-      <!-- LEFT CONTROL PANEL: FILTROS (CLICK-TO-FOCUS) + BAIRROS (STATS) -->
-      <aside class="left-panel" id="leftPanel" aria-label="Filtros, camadas e estatísticas por bairro">
-        <div class="left-panel__head">
-          <div class="left-panel__tabs" role="tablist" aria-label="Seções do menu">
-            <button type="button" class="left-panel__tab is-active" data-left-tab="filtros" role="tab" aria-selected="true">
-              <span>Filtros</span>
-              <span class="left-panel__tab-cnt" id="leftPanelTotal">0</span>
-            </button>
-            <button type="button" class="left-panel__tab" data-left-tab="bairros" role="tab" aria-selected="false">
-              <span>Bairros</span>
-              <span class="left-panel__tab-cnt" id="leftBairrosTotal">0</span>
-            </button>
-          </div>
-          <button type="button" class="left-panel__collapse" id="collapseLeftPanelBtn" title="Recolher menu" aria-label="Recolher menu">
+          <button type="button" class="left-panel__collapse" id="collapseLeftPanelBtn" title="Recolher menu lateral" aria-label="Recolher menu lateral">
             <svg class="ico" viewBox="0 0 20 20" fill="none" aria-hidden="true">
               <path d="M12.5 5L7.5 10l5 5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
             </svg>
           </button>
         </div>
 
-        <!-- Active neighborhood / focus banner (shown only when filtered) -->
-        <div class="left-panel__active-bar" id="leftActiveBar" hidden></div>
+        <!-- Horizontal time window row -->
+        <div class="time-bar" id="timeBar" role="group" aria-label="Período"></div>
+        <div class="date-range-row" id="dateRangeRow" hidden>
+          <label><span>De</span><input type="date" id="dateFromInput"></label>
+          <label><span>Até</span><input type="date" id="dateToInput"></label>
+        </div>
 
-        <!-- Tab 1: Filters (Time window, precision, layers + click-to-focus categories) -->
-        <div class="left-panel__body" id="leftFiltersBody" role="tabpanel"></div>
+        <!-- Clean 2-view switcher: Ocorrências (Filtros + Notícias) | Bairros (Estatísticas) -->
+        <div class="left-panel__tabs" role="tablist" aria-label="Visualização do painel">
+          <button type="button" class="left-panel__tab is-active" data-left-tab="feed" role="tab" aria-selected="true">
+            <span>Ocorrências</span>
+            <span class="left-panel__tab-cnt" id="leftPanelTotal">0</span>
+          </button>
+          <button type="button" class="left-panel__tab" data-left-tab="bairros" role="tab" aria-selected="false">
+            <span>Bairros</span>
+            <span class="left-panel__tab-cnt" id="leftBairrosTotal">0</span>
+          </button>
+        </div>
+      </div>
 
-        <!-- Tab 2: Neighborhood statistics & ranking -->
-        <div class="left-panel__body" id="leftBairrosBody" role="tabpanel" hidden></div>
-      </aside>
+      <!-- Active neighborhood filter chip (when a neighborhood is selected) -->
+      <div class="left-panel__active-bar" id="leftActiveBar" hidden></div>
+
+      <!-- View 1: Compact 2-Col Category Grid + Minimal News Feed -->
+      <div class="left-panel__view" id="leftFeedView" role="tabpanel">
+        <div class="cat-panel" id="catPanel"></div>
+        <div class="feed-divider" id="feedDivider"></div>
+        <div class="report-list" id="reportList" role="list"></div>
+      </div>
+
+      <!-- View 2: Neighborhood Statistics & Ranking -->
+      <div class="left-panel__view left-panel__view--scroll" id="leftBairrosView" role="tabpanel" hidden></div>
+    </aside>
+
+    <!-- MAP STAGE -->
+    <section class="map-stage" id="mapStage" aria-label="Mapa interativo de ocorrências urbanas">
+      <div id="map" class="map-canvas"></div>
+
+      <!-- Floating pill on map to reopen left sidebar when collapsed (desktop) -->
+      <button type="button" class="map-reopen-btn" id="openLeftPanelBtn" title="Abrir menu e notícias" aria-label="Abrir menu e notícias">
+        <svg class="ico" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+          <path d="M4 5.5h12M4 10h12M4 14.5h8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+        </svg>
+        <span>Painel</span>
+        <span class="map-reopen-btn__cnt" id="openLeftCount">0</span>
+      </button>
 
       <!-- Mobile floating update pill -->
       <button type="button" class="mobile-status-strip" id="mobileStatusStrip" title="Ver status dos robôs">
@@ -175,7 +178,7 @@
         </button>
       </div>
 
-      <!-- Desktop bottom-left controls bar -->
+      <!-- Desktop bottom-left map controls bar -->
       <div class="map-controls-bar">
         <div class="map-pill-group" role="group" aria-label="Estilo do mapa">
           <button type="button" class="map-pill is-active" data-basemap="clean">Clean</button>
@@ -198,11 +201,6 @@
         </span>
       </div>
     </section>
-
-    <!-- RIGHT COLLAPSIBLE FEED DRAWER (NEWS LIST ONLY) -->
-    <aside class="feed-drawer" id="feedDrawer" aria-label="Lista de notícias e ocorrências">
-      <section class="report-view" id="reportView" aria-label="Feed de notícias"></section>
-    </aside>
   </main>
 
   <!-- ============ MOBILE BOTTOM NAVIGATION BAR ============ -->
@@ -229,7 +227,7 @@
       <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <path d="M5 6h14M5 12h14M5 18h9"/>
       </svg>
-      <span>Notícias</span>
+      <span>Ocorrências</span>
       <span class="bottom-nav__pill" id="navReportsCount" hidden>0</span>
     </button>
   </nav>
