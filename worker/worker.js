@@ -149,6 +149,14 @@ function mapRowToFrontendOccurrence(row) {
   if (typeof row.gratuito === "boolean") item.gratuito = row.gratuito;
   if (row.gravidade) item.gravidade = row.gravidade;
   if (Number(row.fontes_extras) > 0) item.fontes_extras = Number(row.fontes_extras);
+  // Matérias agrupadas no mesmo caso (cada uma com seu link "Ver matéria")
+  if (Array.isArray(row.fontes_json) && row.fontes_json.length) {
+    item.fontes = row.fontes_json
+      .filter((f) => f && typeof f.link === "string" && /^https?:\/\//i.test(f.link))
+      .slice(0, 30)
+      .map((f) => ({ fonte: String(f.fonte || "").slice(0, 140), link: f.link.slice(0, 600), titulo: String(f.titulo || "").slice(0, 280) }));
+    item.fontes_extras = item.fontes.length;
+  }
 
   return item;
 }

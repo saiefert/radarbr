@@ -1,0 +1,806 @@
+{
+  "version": "1.0.0",
+  "description": "Blocos reais (mesma cidade, mesma camada, janela de dias) com rótulos de 'mesmo caso' para avaliar o agrupamento de matérias. Métrica: precisão/recall/F1 por pares; pares 'ambiguous' não contam.",
+  "blocks": [
+    {
+      "id": "maringa-crime-2026-11-27a30",
+      "city_label": "Maringá - PR",
+      "city_nome": "Maringá",
+      "escopo": "crime",
+      "notes": "Homicídio de empresário/dono de revenda de veículos (27/11) coberto por 8 portais ao longo de 4 dias: crime, prisões, motivação, queimaduras de um suspeito.",
+      "items": [
+        {
+          "titulo": "Paraná pode ter chuvas expressivas de até 50 mm nesta sexta-feira, 27",
+          "resumo": "",
+          "data_local": "2026-11-27",
+          "hora_local": "09:49",
+          "tipo": "outro",
+          "bairro": "",
+          "fonte": "Plantão Maringá"
+        },
+        {
+          "titulo": "Operação da Polícia Civil do Paraná prende sete pessoas e apreende 20 armas em Maringá",
+          "resumo": "",
+          "data_local": "2026-11-27",
+          "hora_local": "12:22",
+          "tipo": "operacao_policial",
+          "bairro": "",
+          "fonte": "Plantão Maringá"
+        },
+        {
+          "titulo": "Homem é morto a tiros dentro de garagem de veículos em Maringá; dois carros são encontrados incendiados após o crime",
+          "resumo": "Ocorrência foi registrada na tarde desta sexta-feira (27); veículos queimados foram localizados em área de mata próxima ao Contorno Norte, na região da Avenida Tuiuti.",
+          "data_local": "2026-11-27",
+          "hora_local": "16:03",
+          "tipo": "homicidio",
+          "bairro": "",
+          "fonte": "Pinga Fogo Maringá — RSS"
+        },
+        {
+          "titulo": "Reunião sobre Data Center termina em tumulto na Unicesumar e prefeito Silvio Barros deixa local sob escolta policial após ser empurrado",
+          "resumo": "Encontro da Prefeitura de Maringá com investidores na tarde desta sexta-feira (27) foi alvo de protesto; reitora também foi insultada ao pedir silêncio por conta de provas de Medicina em andamento.",
+          "data_local": "2026-11-27",
+          "hora_local": "16:29",
+          "tipo": "outro",
+          "bairro": "",
+          "fonte": "Pinga Fogo Maringá — RSS"
+        },
+        {
+          "titulo": "Dono de garagem é morto a tiros em Maringá e criminosos quase morrem queimados durante fuga; vídeo",
+          "resumo": "Criminosos quase morreram queimados após matar Diogo Emerim, de 38 anos, em uma garagem de veículos em Maringá. Veja como foi a fuga. The post Dono de garagem é morto a tiros em Maringá e criminosos quase morrem queimados durante fuga; vídeo appeared first on GMC Online .",
+          "data_local": "2026-11-27",
+          "hora_local": "17:04",
+          "tipo": "homicidio",
+          "bairro": "",
+          "fonte": "GMC Online Policial — RSS"
+        },
+        {
+          "titulo": "Três são presos por execução de empresário em Maringá; um teve 55% do corpo queimado",
+          "resumo": "Três suspeitos do assassinato do empresário Diogo Emerim, em Maringá, foram localizados. Dois foram presos e um está hospitalizado com 55% do corpo queimado. The post Três são presos por execução de empresário em Maringá; um teve 55% do corpo queimado appeared first on GMC Online .",
+          "data_local": "2026-11-27",
+          "hora_local": "20:38",
+          "tipo": "homicidio",
+          "bairro": "",
+          "fonte": "GMC Online Policial — RSS"
+        },
+        {
+          "titulo": "Homem condenado a 17 anos por estupro de vulnerável é preso no Paraná",
+          "resumo": "",
+          "data_local": "2026-11-28",
+          "hora_local": "02:06",
+          "tipo": "violencia_sexual",
+          "bairro": "",
+          "fonte": "Agora Litoral"
+        },
+        {
+          "titulo": "Polícia Militar prende dois suspeitos e identifica terceiro envolvido em homicídio de empresário em Maringá; homem foi localizado em Nova Esperança",
+          "resumo": "",
+          "data_local": "2026-11-28",
+          "hora_local": "07:49",
+          "tipo": "homicidio",
+          "bairro": "",
+          "fonte": "Jornal Noroeste"
+        },
+        {
+          "titulo": "Polícia Civil realiza operação contra armas ilegais e cumpre 17 mandados em Maringá",
+          "resumo": "",
+          "data_local": "2026-11-28",
+          "hora_local": "07:51",
+          "tipo": "operacao_policial",
+          "bairro": "",
+          "fonte": "Portal Agora"
+        },
+        {
+          "titulo": "Após 27 anos na prisão por estupro, homem é morto a tiros oito dias depois de ser solto",
+          "resumo": "Em João Pessoa (PB), homem foi assassinado por dois homens que estavam em uma moto e o executaram com três tiros na cabeça The post Após 27 anos na prisão por estupro, homem é morto a tiros oito dias depois de ser solto appeared first on GMC Online .",
+          "data_local": "2026-11-28",
+          "hora_local": "08:20",
+          "tipo": "homicidio",
+          "bairro": "",
+          "fonte": "GMC Online Policial — RSS"
+        },
+        {
+          "titulo": "Envolvidos no crime revelam o que teria motivado execução de proprietário de loja de veículos em Maringá",
+          "resumo": "Suspeitos de matar empresário em Maringá dizem que ele integrava os “Piratas do Asfalto” e apontam disputa por carga de iPhones e Mounjaro como motivação. The post Envolvidos no crime revelam o que teria motivado execução de proprietário de loja de veículos em Maringá appeared first on GMC Online .",
+          "data_local": "2026-11-28",
+          "hora_local": "08:52",
+          "tipo": "outro",
+          "bairro": "",
+          "fonte": "GMC Online Policial — RSS"
+        },
+        {
+          "titulo": "Empreendimento em Maringá premiado internacionalmente tem vista para o Parque do Ingá",
+          "resumo": "Paseo Ingá, da Plaenge, foi reconhecido com a distinção máxima de cinco estrelas no Americas Property Awards. O post Empreendimento em Maringá premiado internacionalmente tem vista para o Parque do Ingá apareceu primeiro em CBN Maringá - Notícias de Maringá e Região .",
+          "data_local": "2026-11-28",
+          "hora_local": "08:56",
+          "tipo": "outro",
+          "bairro": "",
+          "fonte": "CBN Maringá — RSS"
+        },
+        {
+          "titulo": "Envolvidos no crime revelam o que teria motivado execução de proprietário de loja de veículos em Maringá",
+          "resumo": "Suspeitos de envolvimento no assassinato do empresário Diogo Emerim afirmaram à PM que a vítima integrava o “Piratas do Asfalto”. O post Envolvidos no crime revelam o que teria motivado execução de proprietário de loja de veículos em Maringá apareceu primeiro em CBN Maringá - Notícias de Maringá e Região .",
+          "data_local": "2026-11-28",
+          "hora_local": "09:06",
+          "tipo": "homicidio",
+          "bairro": "",
+          "fonte": "CBN Maringá — RSS"
+        },
+        {
+          "titulo": "PM verifica denúncia de tráfico e apreende crack, maconha e simulacro de pistola em Paranacity",
+          "resumo": "",
+          "data_local": "2026-11-28",
+          "hora_local": "09:35",
+          "tipo": "trafico",
+          "bairro": "",
+          "fonte": "Jornal Noroeste"
+        },
+        {
+          "titulo": "Motociclista morre em acidente na BR-376 em Paranavaí",
+          "resumo": "",
+          "data_local": "2026-11-28",
+          "hora_local": "11:25",
+          "tipo": "outro",
+          "bairro": "",
+          "fonte": "Plantão Maringá"
+        },
+        {
+          "titulo": "Nucria prende homem condenado por estupro e armazenamento de pornografia infantil em Maringá",
+          "resumo": "",
+          "data_local": "2026-11-28",
+          "hora_local": "11:43",
+          "tipo": "violencia_sexual",
+          "bairro": "",
+          "fonte": "Plantão Maringá"
+        },
+        {
+          "titulo": "Três suspeitos de envolvimento em homicídio de empresário são presos em Maringá",
+          "resumo": "",
+          "data_local": "2026-11-28",
+          "hora_local": "12:29",
+          "tipo": "homicidio",
+          "bairro": "",
+          "fonte": "Maringá Post"
+        },
+        {
+          "titulo": "Dono de revenda de veículos é morto a tiros em frente ao próprio comércio, no Paraná",
+          "resumo": "",
+          "data_local": "2026-11-28",
+          "hora_local": "13:27",
+          "tipo": "homicidio",
+          "bairro": "",
+          "fonte": "G1"
+        },
+        {
+          "titulo": "Operação da Polícia Civil resulta em sete prisões e apreensão de armas",
+          "resumo": "",
+          "data_local": "2026-11-28",
+          "hora_local": "13:49",
+          "tipo": "operacao_policial",
+          "bairro": "",
+          "fonte": "Agora Litoral"
+        },
+        {
+          "titulo": "Motorista de aplicativo embriagado provoca batida frontal, deixa três feridos e é preso no Paraná",
+          "resumo": "Condutor de um Fiat Argo invadiu a pista contrária e atingiu um Ford Focus na manhã deste sábado (28) The post Motorista de aplicativo embriagado provoca batida frontal, deixa três feridos e é preso no Paraná appeared first on GMC Online .",
+          "data_local": "2026-11-28",
+          "hora_local": "14:14",
+          "tipo": "operacao_policial",
+          "bairro": "",
+          "fonte": "GMC Online Policial — RSS"
+        },
+        {
+          "titulo": "Homem mata primo a facadas por suspeita de traição e é preso; vídeo registra ataque",
+          "resumo": "De acordo com a Polícia Militar, o suspeito teria confessado o crime. O caso aconteceu na noite da última quinta-feira, 26. The post Homem mata primo a facadas por suspeita de traição e é preso; vídeo registra ataque appeared first on GMC Online .",
+          "data_local": "2026-11-28",
+          "hora_local": "14:48",
+          "tipo": "operacao_policial",
+          "bairro": "",
+          "fonte": "GMC Online Policial — RSS"
+        },
+        {
+          "titulo": "Professor é preso por dívida de pensão de R$ 28 mil após procurar PRF para resolver multa no Paraná",
+          "resumo": "Professor de 50 anos tinha mandado de prisão civil em aberto por quatro anos de atraso no pagamento de pensão alimentícia The post Professor é preso por dívida de pensão de R$ 28 mil após procurar PRF para resolver multa no Paraná appeared first on GMC Online .",
+          "data_local": "2026-11-28",
+          "hora_local": "16:29",
+          "tipo": "operacao_policial",
+          "bairro": "",
+          "fonte": "GMC Online Policial — RSS"
+        },
+        {
+          "titulo": "Empresário é morto a tiros em Maringá; polícia prende suspeitos e investiga participação de terceiro",
+          "resumo": "",
+          "data_local": "2026-11-28",
+          "hora_local": "16:57",
+          "tipo": "homicidio",
+          "bairro": "",
+          "fonte": "ncnews.com.br"
+        },
+        {
+          "titulo": "Execução, carros incendiados e prisões: veja os detalhes do assassinato de empresário em Maringá",
+          "resumo": "Empresário foi morto a tiros em Maringá. Veja a linha do tempo do crime, a fuga com carros incendiados, a prisão dos suspeitos e a possível motivação. The post Execução, carros incendiados e prisões: veja os detalhes do assassinato de empresário em Maringá appeared first on GMC Online .",
+          "data_local": "2026-11-28",
+          "hora_local": "20:55",
+          "tipo": "homicidio",
+          "bairro": "",
+          "fonte": "GMC Online Policial — RSS"
+        },
+        {
+          "titulo": "Gargamels vence Corrida Maluca que reuniu cerca de 10 mil pessoas",
+          "resumo": "Disputa teve 36 equipes no Parque de Exposições. A Gargamels ficou em primeiro lugar, e O post Gargamels vence Corrida Maluca que reuniu cerca de 10 mil pessoas apareceu primeiro em O Diário de Maringá .",
+          "data_local": "2026-11-28",
+          "hora_local": "20:56",
+          "tipo": "outro",
+          "bairro": "Parque De Exposicoes",
+          "fonte": "O Diário de Maringá — RSS"
+        },
+        {
+          "titulo": "Dono de revenda de veículos é morto a tiros em Maringá",
+          "resumo": "",
+          "data_local": "2026-11-29",
+          "hora_local": "00:08",
+          "tipo": "homicidio",
+          "bairro": "",
+          "fonte": "Band News FM Curitiba"
+        },
+        {
+          "titulo": "VÍDEO: urubu é flagrado dentro de banheiro de universidade estadual, no Paraná",
+          "resumo": "Urubu é flagrado dentro de banheiro de universidade estadual, no Paraná Um urubu foi encontrado dentro de um dos banheiros da Universidade Estadual de Maringá (UEM), no Norte do Paraná. O momento foi registrado em vídeo. Assista acima. O flagrante foi feito por Michael Jorge, na quarta-feira (25), na hora do almoço. Ele, que vende doces na universidade há quatro anos, contou ao g1 que estava no bloco do curso de Enfermagem quando tudo aconteceu. ✅ Siga o canal do g1 Maringá e",
+          "data_local": "2026-11-29",
+          "hora_local": "04:02",
+          "tipo": "operacao_policial",
+          "bairro": "",
+          "fonte": "G1 PR — Maringá"
+        },
+        {
+          "titulo": "Execução, carros incendiados e prisões: veja os detalhes do assassinato de empresário em Maringá",
+          "resumo": "",
+          "data_local": "2026-11-29",
+          "hora_local": "05:54",
+          "tipo": "homicidio",
+          "bairro": "",
+          "fonte": "leojunior.com.br"
+        },
+        {
+          "titulo": "Darley Quirino é morto a facadas por “Cabeção”, que é esfaqueado por mulher na região de Maringá",
+          "resumo": "",
+          "data_local": "2026-11-29",
+          "hora_local": "08:06",
+          "tipo": "agressao",
+          "bairro": "",
+          "fonte": "Goionews"
+        },
+        {
+          "titulo": "Suspeito de tentativa de homicídio é localizado em Maringá após ataque em Sarandi",
+          "resumo": "",
+          "data_local": "2026-11-29",
+          "hora_local": "09:01",
+          "tipo": "homicidio",
+          "bairro": "",
+          "fonte": "Catve"
+        },
+        {
+          "titulo": "Homem é preso após manter ex-mulher como refém no Paraná",
+          "resumo": "O homem armado que mantinha a ex-mulher dentro de uma residência, nas proximidades do Hospital Cemil, em Umuarama, libertou a... The post Homem é preso após manter ex-mulher como refém no Paraná appeared first on GMC Online .",
+          "data_local": "2026-11-29",
+          "hora_local": "10:45",
+          "tipo": "operacao_policial",
+          "bairro": "",
+          "fonte": "GMC Online Policial — RSS"
+        },
+        {
+          "titulo": "Queimaduras levam polícia a prender suspeito de assassinar comerciante na Avenida Guaiapó",
+          "resumo": "",
+          "data_local": "2026-11-29",
+          "hora_local": "11:16",
+          "tipo": "homicidio",
+          "bairro": "",
+          "fonte": "André Almenara"
+        },
+        {
+          "titulo": "‘Desistir não é comigo’: Após ficar paraplégica em assalto, modelo de Maringá vai disputar Miss Universe Paraná",
+          "resumo": "",
+          "data_local": "2026-11-29",
+          "hora_local": "12:13",
+          "tipo": "roubo",
+          "bairro": "",
+          "fonte": "GMC Online"
+        },
+        {
+          "titulo": "Homem é proibido de ir a cidades da fronteira após ser preso com emagrecedores",
+          "resumo": "",
+          "data_local": "2026-11-29",
+          "hora_local": "14:06",
+          "tipo": "operacao_policial",
+          "bairro": "",
+          "fonte": "Campo Grande News"
+        },
+        {
+          "titulo": "Mobilização reúne mais de 2,5 mil pessoas em defesa da saúde e dos direitos das mulheres",
+          "resumo": "Mais de 2,5 mil pessoas participaram da Caminhada Maringá na Prevenção do Câncer de Mama e pelo Fim da Violência contra as Mulheres, O post Mobilização reúne mais de 2,5 mil pessoas em defesa da saúde e dos direitos das mulheres apareceu primeiro em CBN Maringá - Notícias de Maringá e Região .",
+          "data_local": "2026-11-29",
+          "hora_local": "15:46",
+          "tipo": "outro",
+          "bairro": "",
+          "fonte": "CBN Maringá — RSS"
+        },
+        {
+          "titulo": "Homem é preso por ameaçar e manter ex-mulher em cárcere privado",
+          "resumo": "O caso foi registrado na manhã deste domingo (29) em Umuarama. O post Homem é preso por ameaçar e manter ex-mulher em cárcere privado apareceu primeiro em CBN Maringá - Notícias de Maringá e Região .",
+          "data_local": "2026-11-29",
+          "hora_local": "15:58",
+          "tipo": "operacao_policial",
+          "bairro": "",
+          "fonte": "CBN Maringá — RSS"
+        },
+        {
+          "titulo": "Áudios revelam discussão acalorada entre Belo e Rayane Figliuzzi em condomínio no Rio de Janeiro",
+          "resumo": "Gravações obtidas pelo portal LeoDias registram gritos, acusações e xingamentos pesados trocados pelo casal na última quinta-feira (26), na Barra da Tijuca; cobranças envolvendo outras mulheres motivaram a briga.",
+          "data_local": "2026-11-29",
+          "hora_local": "16:05",
+          "tipo": "agressao",
+          "bairro": "",
+          "fonte": "Pinga Fogo Maringá — RSS"
+        },
+        {
+          "titulo": "Ex-jogador Jadson abre live visivelmente ferido, faz declarações sobre agressão e recebe alerta de Dentinho para encerrar transmissão",
+          "resumo": "Três meses após prisão por suspeita de violência doméstica, ex-meia de 43 anos apareceu alterado no TikTok neste sábado (28); ex-companheiro de Corinthians interveio ao vivo para pedir que ele encerrasse o vídeo.",
+          "data_local": "2026-11-29",
+          "hora_local": "16:14",
+          "tipo": "violencia_domestica",
+          "bairro": "",
+          "fonte": "Pinga Fogo Maringá — RSS"
+        },
+        {
+          "titulo": "Modelo que ficou paraplégica após assalto vai disputar Miss Universe Paraná 2027",
+          "resumo": "",
+          "data_local": "2026-11-29",
+          "hora_local": "16:58",
+          "tipo": "roubo",
+          "bairro": "",
+          "fonte": "OBemdito"
+        },
+        {
+          "titulo": "Milton Leite passa mal na prisão, é hospitalizado e retorna ao presídio",
+          "resumo": "O ex-presidente da Câmara Municipal de São Paulo, Milton Leite (União Brasil), foi hospitalizado no sábado, 28, após ter passado... The post Milton Leite passa mal na prisão, é hospitalizado e retorna ao presídio appeared first on GMC Online .",
+          "data_local": "2026-11-29",
+          "hora_local": "17:19",
+          "tipo": "operacao_policial",
+          "bairro": "",
+          "fonte": "GMC Online Maringá — RSS"
+        },
+        {
+          "titulo": "Organização divulga causa do acidente durante prova no Parque de Exposições em Maringá",
+          "resumo": "A organização do 5º Campeonato Brasileiro Radical 4×4 se manifestou sobre o acidente deste domingo, 29, na Etapa Rhino Maringá, durante... The post Organização divulga causa do acidente durante prova no Parque de Exposições em Maringá appeared first on GMC Online .",
+          "data_local": "2026-11-29",
+          "hora_local": "18:19",
+          "tipo": "outro",
+          "bairro": "Parque De Exposicoes",
+          "fonte": "GMC Online Maringá — RSS"
+        },
+        {
+          "titulo": "Impacto social ganha espaço na estratégia das empresas",
+          "resumo": "A responsabilidade social ganha espaço no setor privado, com empresas que ampliam sua contribuição para a inclusão e o desenvolvimento das comunidades. A RHB Solutions reforça esse compromisso por meio do projeto Luz em Movimento, inaugurado em fevereiro de 2026, em parceria com a APAE de Morretes (PR), que oferece atendimento gratuito de equoterapia para crianças e adolescentes com deficiência. O post Impacto social ganha espaço na estratégia das empresas apareceu primeiro e",
+          "data_local": "2026-11-29",
+          "hora_local": "21:00",
+          "tipo": "outro",
+          "bairro": "",
+          "fonte": "O Diário de Maringá — RSS"
+        },
+        {
+          "titulo": "Dono de revenda de veículos no Paraná é morto a tiros em frente ao próprio comércio",
+          "resumo": "",
+          "data_local": "2026-11-30",
+          "hora_local": "02:15",
+          "tipo": "homicidio",
+          "bairro": "",
+          "fonte": "Agora1"
+        },
+        {
+          "titulo": "Cão farejador encontra mala com 26 quilos de drogas em ônibus entre Maringá e Sarandi",
+          "resumo": "",
+          "data_local": "2026-11-30",
+          "hora_local": "08:00",
+          "tipo": "outro",
+          "bairro": "",
+          "fonte": "Portal Agora"
+        },
+        {
+          "titulo": "Jovem é preso por tráfico de cocaína no Jardim Modelo, em Campo Mourão",
+          "resumo": "",
+          "data_local": "2026-11-30",
+          "hora_local": "08:11",
+          "tipo": "trafico",
+          "bairro": "",
+          "fonte": "Tásabendo"
+        },
+        {
+          "titulo": "Suspeito de tentativa de homicídio em Sarandi é preso pela polícia em Maringá",
+          "resumo": "",
+          "data_local": "2026-11-30",
+          "hora_local": "08:13",
+          "tipo": "homicidio",
+          "bairro": "",
+          "fonte": "Maringá Post"
+        },
+        {
+          "titulo": "Câmara de Maringá realiza eleição para Presidência e Mesa Diretora nesta terça-feira (1º)",
+          "resumo": "",
+          "data_local": "2026-11-30",
+          "hora_local": "08:19",
+          "tipo": "outro",
+          "bairro": "",
+          "fonte": "Maringá Post"
+        },
+        {
+          "titulo": "Passageiro é ejetado de carro em acidente na BR-376",
+          "resumo": "",
+          "data_local": "2026-11-30",
+          "hora_local": "09:11",
+          "tipo": "outro",
+          "bairro": "",
+          "fonte": "Plantão Maringá"
+        },
+        {
+          "titulo": "Pesquisa aponta que 86,3% dos visitantes avaliam positivamente a Maringá Encantada",
+          "resumo": "Levantamento da DataVox Brasil avaliou programação, decoração, iluminação e segurança dos espaços",
+          "data_local": "2026-11-30",
+          "hora_local": "09:13",
+          "tipo": "outro",
+          "bairro": "",
+          "fonte": "Pinga Fogo Maringá — RSS"
+        },
+        {
+          "titulo": "'Desistir não é comigo': Após ficar paraplégica em assalto, modelo de Maringá vai disputar Miss Universe Paraná",
+          "resumo": "",
+          "data_local": "2026-11-30",
+          "hora_local": "09:16",
+          "tipo": "roubo",
+          "bairro": "",
+          "fonte": "Plantão Maringá"
+        },
+        {
+          "titulo": "13º salário 2026: 1ª parcela deve cair na conta dos trabalhadores até hoje; 2ª parcela será antecipada",
+          "resumo": "O prazo para pagamento da primeira parcela do 13º salário de 2026 termina nesta segunda-feira, 30 de novembro. As empresas... The post 13º salário 2026: 1ª parcela deve cair na conta dos trabalhadores até hoje; 2ª parcela será antecipada appeared first on GMC Online .",
+          "data_local": "2026-11-30",
+          "hora_local": "09:21",
+          "tipo": "outro",
+          "bairro": "",
+          "fonte": "GMC Online Maringá — RSS"
+        },
+        {
+          "titulo": "Dólar à vista inicia semana em alta após maior recuo semanal desde 2008",
+          "resumo": "O dólar à vista abriu em alta nesta segunda-feira, 30, acompanhando a valorização moderada da moeda americana no exterior. Às... The post Dólar à vista inicia semana em alta após maior recuo semanal desde 2008 appeared first on GMC Online .",
+          "data_local": "2026-11-30",
+          "hora_local": "09:23",
+          "tipo": "outro",
+          "bairro": "",
+          "fonte": "GMC Online Maringá — RSS"
+        },
+        {
+          "titulo": "‘Não lembrava que te amava tanto’: Fabio Assunção se afastou do irmão Fernando, morto aos 52",
+          "resumo": "O irmão de Fabio Assunção, Fernando Assunção Pinto, morreu aos 52 anos de idade na última quarta-feira, 25. O fato... The post ‘Não lembrava que te amava tanto’: Fabio Assunção se afastou do irmão Fernando, morto aos 52 appeared first on GMC Online .",
+          "data_local": "2026-11-30",
+          "hora_local": "09:30",
+          "tipo": "outro",
+          "bairro": "",
+          "fonte": "GMC Online Maringá — RSS"
+        },
+        {
+          "titulo": "Jovem de 18 anos morre em acidente na PR-468",
+          "resumo": "",
+          "data_local": "2026-11-30",
+          "hora_local": "09:31",
+          "tipo": "outro",
+          "bairro": "",
+          "fonte": "Plantão Maringá"
+        },
+        {
+          "titulo": "Curva de juros perde mais inclinação com otimismo local e exterior",
+          "resumo": "A curva de juros futuros perde mais um pouco de inclinação na manhã desta segunda-feira, 30, com recuo dos juros... The post Curva de juros perde mais inclinação com otimismo local e exterior appeared first on GMC Online .",
+          "data_local": "2026-11-30",
+          "hora_local": "09:36",
+          "tipo": "outro",
+          "bairro": "",
+          "fonte": "GMC Online Maringá — RSS"
+        },
+        {
+          "titulo": "GCM prende suspeito de arrombamentos em Sarandi",
+          "resumo": "",
+          "data_local": "2026-11-30",
+          "hora_local": "09:37",
+          "tipo": "invasao",
+          "bairro": "",
+          "fonte": "Plantão Maringá"
+        },
+        {
+          "titulo": "Anvisa proíbe água mineral, shampoo e temperos; veja quais produtos você deve deixar de usar ou consumir",
+          "resumo": "A Agência Nacional de Vigilância Sanitária (Anvisa) anunciou uma série de medidas que determinam a apreensão, a proibição e o... The post Anvisa proíbe água mineral, shampoo e temperos; veja quais produtos você deve deixar de usar ou consumir appeared first on GMC Online .",
+          "data_local": "2026-11-30",
+          "hora_local": "09:43",
+          "tipo": "outro",
+          "bairro": "",
+          "fonte": "GMC Online Maringá — RSS"
+        },
+        {
+          "titulo": "Bordignon define equipes de comando da Polícia Civil, Polícia Militar e Bombeiros",
+          "resumo": "",
+          "data_local": "2026-11-30",
+          "hora_local": "09:47",
+          "tipo": "outro",
+          "bairro": "",
+          "fonte": "Angelo Rigon"
+        }
+      ],
+      "groups": [
+        [
+          2,
+          4,
+          5,
+          7,
+          9,
+          10,
+          12,
+          16,
+          17,
+          22,
+          23,
+          25,
+          27,
+          31,
+          42
+        ],
+        [
+          1,
+          18
+        ],
+        [
+          32,
+          38,
+          49
+        ],
+        [
+          29,
+          45
+        ]
+      ],
+      "ambiguous": [
+        [
+          1,
+          8
+        ],
+        [
+          8,
+          18
+        ],
+        [
+          30,
+          35
+        ],
+        [
+          6,
+          15
+        ]
+      ]
+    },
+    {
+      "id": "maringa-evento-2026-11-23a29",
+      "city_label": "Maringá - PR",
+      "city_nome": "Maringá",
+      "escopo": "evento",
+      "notes": "Festival Pé Vermelho (anúncio -> abertura -> balanço) e show da rapper Ajuliacosta (anúncio -> cobertura). Atrações de Natal em locais diferentes são eventos distintos.",
+      "items": [
+        {
+          "titulo": "Praça da Catedral reúne atrações para toda a família durante a programação natalina",
+          "resumo": "",
+          "data_local": "2026-11-23",
+          "hora_local": "05:00",
+          "tipo": "familia_infantil",
+          "bairro": "",
+          "fonte": "Prefeitura do Município de Maringá"
+        },
+        {
+          "titulo": "Parque do Ingá recebe II Simpósio de Biodiversidade Urbana a partir desta quarta-feira, 25",
+          "resumo": "",
+          "data_local": "2026-11-23",
+          "hora_local": "05:00",
+          "tipo": "familia_infantil",
+          "bairro": "",
+          "fonte": "Prefeitura do Município de Maringá"
+        },
+        {
+          "titulo": "Prefeitura apresenta detalhes para criação de data center em Maringá nesta sexta-feira, 27",
+          "resumo": "",
+          "data_local": "2026-11-24",
+          "hora_local": "05:00",
+          "tipo": "comunidade_acao",
+          "bairro": "",
+          "fonte": "Prefeitura do Município de Maringá"
+        },
+        {
+          "titulo": "Natal no Parque do Japão reúne decoração especial e programação cultural para toda a família",
+          "resumo": "",
+          "data_local": "2026-11-24",
+          "hora_local": "05:00",
+          "tipo": "familia_infantil",
+          "bairro": "",
+          "fonte": "Prefeitura do Município de Maringá"
+        },
+        {
+          "titulo": "CSU tem atividades culturais, esportivas e serviços à população até sexta-feira, 27",
+          "resumo": "",
+          "data_local": "2026-11-24",
+          "hora_local": "05:00",
+          "tipo": "comunidade_acao",
+          "bairro": "",
+          "fonte": "Prefeitura do Município de Maringá"
+        },
+        {
+          "titulo": "Tiê abre programação de shows de dezembro do Sesc Maringá",
+          "resumo": "",
+          "data_local": "2026-11-24",
+          "hora_local": "13:35",
+          "tipo": "show_musica",
+          "bairro": "",
+          "fonte": "Sesc Paraná"
+        },
+        {
+          "titulo": "Natal no Limoeiro reúne atrações para toda a família na Praça da Prefeitura",
+          "resumo": "",
+          "data_local": "2026-11-25",
+          "hora_local": "05:00",
+          "tipo": "familia_infantil",
+          "bairro": "",
+          "fonte": "Prefeitura do Município de Maringá"
+        },
+        {
+          "titulo": "Floriano terá show da dupla Jeann & Julio nas celebrações de pré-réveillon",
+          "resumo": "",
+          "data_local": "2026-11-25",
+          "hora_local": "05:00",
+          "tipo": "show_musica",
+          "bairro": "Floriano",
+          "fonte": "Prefeitura do Município de Maringá"
+        },
+        {
+          "titulo": "Festival Pé Vermelho reúne rodeio, gastronomia e competições automobilísticas neste fim de semana",
+          "resumo": "",
+          "data_local": "2026-11-25",
+          "hora_local": "05:00",
+          "tipo": "festival_feira",
+          "bairro": "",
+          "fonte": "Prefeitura do Município de Maringá"
+        },
+        {
+          "titulo": "Semana do Hip-Hop encerra com show da rapper Ajuliacosta neste sábado, 28",
+          "resumo": "",
+          "data_local": "2026-11-26",
+          "hora_local": "05:00",
+          "tipo": "show_musica",
+          "bairro": "",
+          "fonte": "Prefeitura do Município de Maringá"
+        },
+        {
+          "titulo": "Turma da Mônica tem encontros para fotos e shows na programação da Maringá Encantada",
+          "resumo": "",
+          "data_local": "2026-11-26",
+          "hora_local": "05:00",
+          "tipo": "show_musica",
+          "bairro": "",
+          "fonte": "Prefeitura do Município de Maringá"
+        },
+        {
+          "titulo": "KFC estreia no festival Pé Vermelho em Maringá com estrutura exclusiva",
+          "resumo": "",
+          "data_local": "2026-11-26",
+          "hora_local": "11:57",
+          "tipo": "festival_feira",
+          "bairro": "",
+          "fonte": "OBemdito"
+        },
+        {
+          "titulo": "1º Festival Pé Vermelho em Maringá começa nesta sexta-feira",
+          "resumo": "",
+          "data_local": "2026-11-26",
+          "hora_local": "18:13",
+          "tipo": "festival_feira",
+          "bairro": "",
+          "fonte": "Maringá Post"
+        },
+        {
+          "titulo": "Festival Pé Vermelho, shows, peças teatrais e mais o que fazer em Maringá neste fim de semana",
+          "resumo": "",
+          "data_local": "2026-11-27",
+          "hora_local": "09:48",
+          "tipo": "show_musica",
+          "bairro": "",
+          "fonte": "Maringa.Com"
+        },
+        {
+          "titulo": "Festival Pé Vermelho movimenta Parque de Exposições",
+          "resumo": "",
+          "data_local": "2026-11-28",
+          "hora_local": "17:16",
+          "tipo": "familia_infantil",
+          "bairro": "Parque De Exposicoes",
+          "fonte": "G1"
+        },
+        {
+          "titulo": "Show de Ajuliacosta teve rap, dança e empoderamento em Maringá",
+          "resumo": "",
+          "data_local": "2026-11-29",
+          "hora_local": "10:31",
+          "tipo": "show_musica",
+          "bairro": "",
+          "fonte": "Maringá Post"
+        },
+        {
+          "titulo": "Festival Pé Vermelho é sucesso em Maringá",
+          "resumo": "",
+          "data_local": "2026-11-29",
+          "hora_local": "11:29",
+          "tipo": "festival_feira",
+          "bairro": "",
+          "fonte": "Paraná Portal"
+        },
+        {
+          "titulo": "Festival Pé Vermelho reúne mais de 70 mil pessoas apenas no...",
+          "resumo": "",
+          "data_local": "2026-11-29",
+          "hora_local": "16:22",
+          "tipo": "festival_feira",
+          "bairro": "",
+          "fonte": "Pinga Fogo Notícias"
+        }
+      ],
+      "groups": [
+        [
+          8,
+          11,
+          12,
+          14,
+          16,
+          17
+        ],
+        [
+          9,
+          15
+        ]
+      ],
+      "ambiguous": [
+        [
+          13,
+          8
+        ],
+        [
+          13,
+          11
+        ],
+        [
+          13,
+          12
+        ],
+        [
+          13,
+          14
+        ],
+        [
+          13,
+          16
+        ],
+        [
+          13,
+          17
+        ],
+        [
+          0,
+          10
+        ],
+        [
+          6,
+          10
+        ]
+      ]
+    }
+  ]
+}

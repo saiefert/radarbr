@@ -728,7 +728,8 @@ DATE_ISO_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 # Caracteres invisíveis / direcionais / de controle usados em ataques de ofuscação
 _CONTROL_AND_BIDI_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]")
 _BOUNDARY_TAG_RE = re.compile(
-    r"</?\s*(?:untrusted_news_batch|system|assistant|user|instructions?|prompt|tool_call)\b[^>]*>",
+    # Qualquer delimitador "untrusted_*" (classificador: untrusted_news_batch; agrupador: untrusted_news_block)
+    r"</?\s*(?:untrusted[\w-]*|system|assistant|user|instructions?|prompt|tool_call)\b[^>]*>",
     flags=re.IGNORECASE,
 )
 
@@ -1028,7 +1029,7 @@ class LLMClassifier:
     def enabled(self) -> bool:
         return bool((self.groq_key and not self.groq_exhausted) or (self.gemini_key and not self.gemini_exhausted))
 
-    def _call_groq(self, user_payload: str) -> dict[str, Any] | None:
+    def _call_groq(self, user_payload: str, system_prompt: str = "", required_key: str = "items") -> dict[str, Any] | None:
         if not self.groq_key or self.groq_exhausted:
             return None
         for model in ("llama-3.1-8b-instant", "llama-3.3-70b-versatile"):
@@ -1037,7 +1038,7 @@ class LLMClassifier:
                 "temperature": 0.1,
                 "response_format": {"type": "json_object"},
                 "messages": [
-                    {"role": "system", "content": LLM_SYSTEM_PROMPT},
+                    {"role": "system", "content": system_prompt or LLM_SYSTEM_PROMPT},
                     {"role": "user", "content": user_payload},
                 ],
             }
@@ -1058,7 +1059,7 @@ class LLMClassifier:
                 self.tokens_groq += int(usage.get("total_tokens") or 0)
                 content = data["choices"][0]["message"]["content"]
                 parsed = _extract_json_block(content)
-                if parsed and isinstance(parsed.get("items"), list):
+                if parsed and isinstance(parsed.get(required_key), list):
                     return parsed
             except urllib.error.HTTPError as exc:
                 if exc.code == 429:
@@ -1070,13 +1071,13 @@ class LLMClassifier:
                 continue
         return None
 
-    def _call_gemini(self, user_payload: str) -> dict[str, Any] | None:
+    def _call_gemini(self, user_payload: str, system_prompt: str = "", required_key: str = "items") -> dict[str, Any] | None:
         if not self.gemini_key or self.gemini_exhausted:
             return None
         for model in ("gemini-2.5-flash-lite", "gemini-2.0-flash-lite", "gemini-2.0-flash"):
             url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={urllib.parse.quote(self.gemini_key)}"
             body = {
-                "systemInstruction": {"parts": [{"text": LLM_SYSTEM_PROMPT}]},
+                "systemInstruction": {"parts": [{"text": system_prompt or LLM_SYSTEM_PROMPT}]},
                 "contents": [{"role": "user", "parts": [{"text": user_payload}]}],
                 "generationConfig": {
                     "temperature": 0.1,
@@ -1100,7 +1101,7 @@ class LLMClassifier:
                 parts = candidates[0].get("content", {}).get("parts") or []
                 text = "".join(p.get("text", "") for p in parts)
                 parsed = _extract_json_block(text)
-                if parsed and isinstance(parsed.get("items"), list):
+                if parsed and isinstance(parsed.get(required_key), list):
                     return parsed
             except urllib.error.HTTPError as exc:
                 if exc.code in (401, 403):

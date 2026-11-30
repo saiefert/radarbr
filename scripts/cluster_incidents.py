@@ -1,0 +1,218 @@
+#!/usr/bin/env python3
+"""
+RadarBR — Agrupa matérias do mesmo caso em UMA ocorrência (com todas as fontes) — reversível.
+
+Fluxo por bloco (mesma cidade + mesma camada + janela de dias, só onde chegou notícia nova):
+  1. IncidentClusterer: LLM (Groq -> Gemini) agrupa o bloco; heurística conservadora se não houver LLM.
+  2. Para cada grupo com 2+ ocorrências: escolhe a canônica (melhor localização, mais antiga), move as outras
+     para `occurrence_sources` (fonte + título + link de cada matéria) e remove as duplicadas.
+  3. Grava em `occurrence_merges` a linha removida inteira + suas fontes (permite --undo).
+
+Uso:
+  python scripts/cluster_incidents.py --cidade maringa-pr --dry-run
+  python scripts/cluster_incidents.py                      # todas as cidades, só blocos com notícia nova (3h)
+  python scripts/cluster_incidents.py --full --days 5      # revisa a janela inteira
+  python scripts/cluster_incidents.py --undo <id_canonico> # desfaz as fusões de um caso
+"""
+
+from __future__ import annotations
+
+import argparse
+import sys
+import urllib.parse
+from datetime import datetime, timedelta, timezone
+from typing import Any
+
+from incident_clustering import MAX_BLOCK_ITEMS, IncidentClusterer, choose_canonical, majority_tipo
+from radarbr_lib import LLMClassifier, SupabaseClient, get_env, load_local_dev_vars
+
+ESCOPOS = ("crime", "transito", "evento", "servicos", "clima")
+
+
+def _q(v: str) -> str:
+    return urllib.parse.quote(v, safe="")
+
+
+def load_window(sb: SupabaseClient, days: int, cidade: str) -> list[dict[str, Any]]:
+    since = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    city_filter = f"&city_slug=eq.{_q(cidade)}" if cidade else "&city_slug=not.is.null"
+    rows: list[dict[str, Any]] = []
+    offset = 0
+    while True:
+        chunk = sb.get(
+            f"/rest/v1/occurrences?select=*&data_hora_utc=gte.{_q(since)}{city_filter}"
+            f"&escopo=in.({','.join(ESCOPOS)})&order=data_hora_utc.asc&limit=1000&offset={offset}"
+        ) or []
+        rows.extend(chunk)
+        if len(chunk) < 1000:
+            break
+        offset += 1000
+    # Alertas oficiais do INMET já são estruturados (um por aviso e cidade): não entram no agrupamento
+    return [r for r in rows if r.get("origem") != "alerta_inmet"]
+
+
+def build_blocks(rows: list[dict[str, Any]], new_since: str | None) -> list[tuple[str, str, list[dict[str, Any]]]]:
+    by_key: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for r in rows:
+        by_key.setdefault((r["city_slug"], r["escopo"]), []).append(r)
+    blocks = []
+    for (slug, escopo), items in sorted(by_key.items()):
+        if len(items) < 2:
+            continue
+        if new_since and not any(str(r.get("created_at") or "") >= new_since for r in items):
+            continue  # nada novo neste bloco desde a última rodada: não gasta LLM
+        # Blocos grandes (capitais) em fatias por tempo, com sobreposição para não cortar um caso ao meio
+        step = MAX_BLOCK_ITEMS - 20
+        for start in range(0, len(items), step):
+            part = items[start : start + MAX_BLOCK_ITEMS]
+            if len(part) >= 2:
+                blocks.append((slug, escopo, part))
+            if start + MAX_BLOCK_ITEMS >= len(items):
+                break
+    return blocks
+
+
+def merge_group(sb: SupabaseClient, group_rows: list[dict[str, Any]], metodo: str, motivo: str) -> tuple[str, int]:
+    """Funde o grupo na ocorrência canônica. Retorna (id_canonico, quantidade_fundida)."""
+    canon = group_rows[choose_canonical(group_rows)]
+    others = [r for r in group_rows if r["id"] != canon["id"]]
+    ids_csv = ",".join(_q(r["id"]) for r in others)
+    old_sources = sb.get(f"/rest/v1/occurrence_sources?select=*&occurrence_id=in.({ids_csv})&limit=2000") or []
+    src_by_occ: dict[str, list[dict[str, Any]]] = {}
+    for s in old_sources:
+        src_by_occ.setdefault(s["occurrence_id"], []).append(s)
+
+    new_sources: list[dict[str, Any]] = []
+    audits: list[dict[str, Any]] = []
+    for r in others:
+        if r.get("link_principal") and r["link_principal"] != canon.get("link_principal"):
+            new_sources.append({
+                "occurrence_id": canon["id"], "fonte": (r.get("fonte_principal") or "")[:140] or "Fonte",
+                "link": r["link_principal"][:600], "origem": r.get("origem") or "midia",
+                "publicado_em": r.get("data_hora_utc"), "titulo": (r.get("titulo") or "")[:280],
+            })
+        for s in src_by_occ.get(r["id"], []):
+            if s.get("link") and s["link"] != canon.get("link_principal"):
+                new_sources.append({
+                    "occurrence_id": canon["id"], "fonte": s.get("fonte") or "Fonte", "link": s["link"],
+                    "origem": s.get("origem") or "midia", "publicado_em": s.get("publicado_em"),
+                    "titulo": s.get("titulo") or (r.get("titulo") or "")[:280],
+                })
+        audits.append({
+            "canonical_id": canon["id"], "merged_id": r["id"], "metodo": metodo,
+            "confianca": None, "motivo": (motivo or "")[:300],
+            "snapshot_json": {"occurrence": r, "sources": src_by_occ.get(r["id"], [])},
+        })
+
+    # 1) auditoria primeiro (se algo falhar depois, nada se perde); 2) fontes; 3) remove duplicadas
+    sb.post("/rest/v1/occurrence_merges", audits, prefer="return=minimal")
+    if new_sources:
+        sb.upsert("occurrence_sources", "occurrence_id,link", new_sources, ignore_duplicates=True)
+    patch: dict[str, Any] = {}
+    tipo = majority_tipo(group_rows, canon.get("tipo") or "")
+    if tipo and tipo != canon.get("tipo"):
+        patch["tipo"] = tipo
+    if not canon.get("resumo"):
+        best = max((r.get("resumo") or "" for r in others), key=len, default="")
+        if best:
+            patch["resumo"] = best[:1000]
+    if patch:
+        sb.patch(f"/rest/v1/occurrences?id=eq.{_q(canon['id'])}", patch)
+    sb.request(f"/rest/v1/occurrences?id=in.({ids_csv})", method="DELETE")
+    return canon["id"], len(others)
+
+
+def undo(sb: SupabaseClient, canonical_id: str) -> int:
+    audits = sb.get(f"/rest/v1/occurrence_merges?select=*&canonical_id=eq.{_q(canonical_id)}&order=id.asc") or []
+    if not audits:
+        print(f"Nenhuma fusão registrada para {canonical_id}.")
+        return 0
+    restored_rows = [a["snapshot_json"]["occurrence"] for a in audits]
+    restored_sources = [s for a in audits for s in (a["snapshot_json"].get("sources") or [])]
+    moved_links = {r.get("link_principal") for r in restored_rows} | {s.get("link") for s in restored_sources}
+    sb.upsert("occurrences", "id", restored_rows)
+    if restored_sources:
+        clean = [{k: v for k, v in s.items() if k != "id"} for s in restored_sources]
+        sb.upsert("occurrence_sources", "occurrence_id,link", clean, ignore_duplicates=True)
+    for link in moved_links:
+        if link:
+            sb.request(f"/rest/v1/occurrence_sources?occurrence_id=eq.{_q(canonical_id)}&link=eq.{_q(link)}", method="DELETE")
+    sb.request(f"/rest/v1/occurrence_merges?canonical_id=eq.{_q(canonical_id)}", method="DELETE")
+    print(f"Desfeito: {len(restored_rows)} ocorrências restauradas a partir de {canonical_id}.")
+    return len(restored_rows)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="RadarBR — Agrupa matérias do mesmo caso (reversível).")
+    parser.add_argument("--cidade", default="", help="Slug da cidade (vazio = todas).")
+    parser.add_argument("--days", type=int, default=4, help="Janela de ocorrências consideradas.")
+    parser.add_argument("--new-hours", type=int, default=3, help="Só blocos com ocorrência criada nas últimas N horas.")
+    parser.add_argument("--full", action="store_true", help="Ignora --new-hours e revisa todos os blocos da janela.")
+    parser.add_argument("--no-llm", action="store_true", help="Usa só a heurística conservadora.")
+    parser.add_argument("--dry-run", action="store_true", help="Mostra os grupos sem alterar o banco.")
+    parser.add_argument("--undo", default="", help="Desfaz as fusões do caso com este id canônico.")
+    parser.add_argument("--worker-name", default="local-agrupamento")
+    args = parser.parse_args()
+
+    dev_vars = load_local_dev_vars()
+    sb_url, sb_key = get_env("SUPABASE_URL", dev_vars), get_env("SUPABASE_SERVICE_ROLE_KEY", dev_vars)
+    if not sb_url or not sb_key:
+        print("Erro: defina SUPABASE_URL e SUPABASE_SERVICE_ROLE_KEY.", file=sys.stderr)
+        return 1
+    sb = SupabaseClient(sb_url, sb_key)
+    if args.undo:
+        undo(sb, args.undo.strip())
+        return 0
+
+    classifier = None if args.no_llm else LLMClassifier(get_env("GROQ_API_KEY", dev_vars), get_env("GEMINI_API_KEY", dev_vars))
+    clusterer = IncidentClusterer(classifier)
+    rows = load_window(sb, max(1, args.days), args.cidade.strip().lower())
+    new_since = None if args.full else (datetime.now(timezone.utc) - timedelta(hours=args.new_hours)).isoformat()
+    blocks = build_blocks(rows, new_since)
+    cities = {c["slug"]: c for c in (sb.get("/rest/v1/cities?select=slug,nome,uf&slug=in.(" + ",".join(sorted({b[0] for b in blocks})) + ")") or [])} if blocks else {}
+
+    print(f"Ocorrências na janela: {len(rows)} | blocos a revisar: {len(blocks)} | "
+          f"modo: {'LLM' if classifier and classifier.enabled else 'heurística'} | dry_run={args.dry_run}")
+    merged_total = 0
+    already: set[str] = set()  # fatias sobrepostas: uma ocorrência já fundida não entra de novo
+    for slug, escopo, items in blocks:
+        items = [r for r in items if r["id"] not in already]
+        if len(items) < 2:
+            continue
+        city = cities.get(slug) or {"nome": slug, "uf": ""}
+        groups, metodo, motivos = clusterer.group(items, escopo, f"{city['nome']} - {city.get('uf', '')}", city["nome"])
+        multi = [g for g in groups if len(g) > 1]
+        for gi, g in enumerate(multi):
+            group_rows = [items[i] for i in g]
+            motivo = motivos[gi] if gi < len(motivos) else ""
+            canon = group_rows[choose_canonical(group_rows)]
+            print(f"  [{metodo}] {slug}/{escopo}: {len(g)} matérias -> 1 caso | {canon['titulo'][:80]}")
+            for r in group_rows:
+                if r["id"] != canon["id"]:
+                    print(f"      + {(r.get('fonte_principal') or '')[:22]:22} {r['titulo'][:80]}")
+            if not args.dry_run:
+                _, n = merge_group(sb, group_rows, metodo, motivo)
+                merged_total += n
+            else:
+                merged_total += len(g) - 1
+            already.update(r["id"] for r in group_rows if r["id"] != canon["id"])
+
+    tokens = (classifier.tokens_groq + classifier.tokens_gemini) if classifier else 0
+    print(f"Concluído | ocorrências fundidas: {merged_total} | blocos LLM: {clusterer.llm_blocks} | "
+          f"heurística: {clusterer.heuristic_blocks} | violações: {clusterer.violations} | tokens: {tokens}")
+    if not args.dry_run:
+        try:
+            sb.post("/rest/v1/ingestion_runs", {
+                "worker_name": args.worker_name, "regiao": args.cidade or "brasil", "escopo": "mixed", "status": "ok",
+                "finished_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "itens_lidos": len(rows),
+                "itens_llm": clusterer.llm_blocks, "novos": 0, "duplicados": merged_total,
+                "tokens_groq": classifier.tokens_groq if classifier else 0,
+                "tokens_gemini": classifier.tokens_gemini if classifier else 0,
+            }, prefer="return=minimal")
+        except Exception:
+            pass
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

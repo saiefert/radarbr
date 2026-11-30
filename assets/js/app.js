@@ -925,6 +925,17 @@
     return { bairro: rawStr, bairroNorm: textBairroKey(rawNorm), bairroOficial: rawStr };
   }
 
+  // Matérias do MESMO caso agrupadas pelo backend (cada uma com fonte, título e link próprio)
+  function normalizeFontes(raw) {
+    if (!Array.isArray(raw)) return [];
+    const seen = new Set();
+    return raw
+      .filter((f) => f && typeof f.link === "string" && /^https?:\/\//i.test(f.link))
+      .filter((f) => (seen.has(f.link) ? false : seen.add(f.link)))
+      .slice(0, 30)
+      .map((f) => ({ fonte: String(f.fonte || "Fonte"), link: f.link, titulo: String(f.titulo || "") }));
+  }
+
   // ==================== DATA INGESTION ====================
   function ingestCrimes(rawData) {
     if (!rawData) {
@@ -976,6 +987,7 @@
           esfera: String(raw.esfera || "municipal"),
           origem: String(raw.origem || "midia"),
           fontesExtras: Number(raw.fontes_extras) || 0,
+          fontes: normalizeFontes(raw.fontes),
           fonte: String(raw.fonte || state.crimesFeed?.fonte || ""),
           link,
           descricao: String(raw.descricao || raw.resumo || ""),
@@ -1051,6 +1063,7 @@
           gratuito: typeof raw.gratuito === "boolean" ? raw.gratuito : null,
           origem: String(raw.origem || "midia"),
           fontesExtras: Number(raw.fontes_extras) || 0,
+          fontes: normalizeFontes(raw.fontes),
           fonte: String(raw.fonte || state.eventsFeed?.fonte || ""),
           link,
           descricao: String(raw.descricao || raw.resumo || ""),
@@ -1109,6 +1122,8 @@
           displayLng: coords.lng,
           precisao: coords.precisao,
           nova: Boolean(raw.nova),
+          fontesExtras: Number(raw.fontes_extras) || 0,
+          fontes: normalizeFontes(raw.fontes),
           fonte: String(raw.fonte || state.trafficFeed?.fonte || ""),
           link,
           descricao: String(raw.descricao || raw.resumo || ""),
@@ -1179,6 +1194,7 @@
           nova: Boolean(raw.nova),
           origem: String(raw.origem || "midia"),
           fontesExtras: Number(raw.fontes_extras) || 0,
+          fontes: normalizeFontes(raw.fontes),
           fonte: String(raw.fonte || state[feedKey]?.fonte || ""),
           link,
           descricao: String(raw.descricao || raw.resumo || ""),
@@ -1874,6 +1890,28 @@
     return "";
   }
 
+  // "Cobertura": todas as matérias agrupadas no mesmo caso, cada uma com seu link
+  function buildCoverageListHtml(item) {
+    const fontes = item.fontes || [];
+    if (!fontes.length) return "";
+    const rows = fontes
+      .map(
+        (f) => `
+          <li>
+            <span class="coverage__src">${escapeHtml(f.fonte)}</span>
+            ${f.titulo ? `<span class="coverage__title">${escapeHtml(f.titulo)}</span>` : ""}
+            <a href="${escapeHtml(f.link)}" target="_blank" rel="noopener noreferrer">Ver matéria ↗</a>
+          </li>`
+      )
+      .join("");
+    return `
+      <details class="coverage">
+        <summary>Cobertura: mais ${fontes.length} ${fontes.length === 1 ? "matéria" : "matérias"} sobre este caso</summary>
+        <ul>${rows}</ul>
+      </details>
+    `;
+  }
+
   function createEventPopupHtml(item) {
     const isTraffic = item.kind === "transito";
     const isEvento = item.kind === "eventos";
@@ -1923,6 +1961,7 @@
             <span>${item.fonte ? escapeHtml(item.fonte) : "Registro local"}${extraSources}</span>
             ${item.link ? `<a href="${escapeHtml(item.link)}" target="_blank" rel="noopener noreferrer">Matéria ↗</a>` : ""}
           </div>
+          ${buildCoverageListHtml(item)}
         </div>
       </div>
     `;

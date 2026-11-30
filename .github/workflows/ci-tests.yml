@@ -25,3 +25,6 @@ jobs:
 
       - name: Executar eval offline (baseline heurístico)
         run: python scripts/run_eval.py --providers heuristic --verbose
+
+      - name: Executar eval do agrupamento de casos (baseline heurístico)
+        run: python scripts/run_cluster_eval.py --providers heuristic

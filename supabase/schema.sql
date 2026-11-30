@@ -192,6 +192,26 @@ CREATE TABLE IF NOT EXISTS public.occurrence_sources (
 
 CREATE INDEX IF NOT EXISTS idx_occ_sources_occ ON public.occurrence_sources (occurrence_id);
 
+-- Título de cada matéria agrupada (popup lista "Fonte — título — Ver matéria")
+ALTER TABLE public.occurrence_sources ADD COLUMN IF NOT EXISTS titulo TEXT;
+
+-- ----------------------------------------------------------------------------
+-- 5b. AGRUPAMENTO DE CASOS (resolução de entidades: várias matérias -> um caso)
+-- ----------------------------------------------------------------------------
+-- Auditoria e REVERSÃO: cada fusão guarda a linha removida inteira (snapshot_json) e as fontes dela.
+CREATE TABLE IF NOT EXISTS public.occurrence_merges (
+  id              BIGSERIAL PRIMARY KEY,
+  canonical_id    TEXT NOT NULL,
+  merged_id       TEXT NOT NULL,
+  metodo          TEXT NOT NULL CHECK (metodo IN ('llm', 'heuristica', 'manual')),
+  confianca       REAL,
+  motivo          TEXT,
+  snapshot_json   JSONB NOT NULL,
+  created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_occ_merges_canonical ON public.occurrence_merges (canonical_id);
+
 -- ----------------------------------------------------------------------------
 -- 6. CACHE DE GEOCODIFICAÇÃO (Camada 1 — economiza 60–85% da cota Google)
 -- ----------------------------------------------------------------------------
@@ -288,6 +308,9 @@ AS $$
   WHERE started_at >= date_trunc('month', NOW() AT TIME ZONE 'UTC');
 $$;
 
+-- Retorno ganhou fontes_json (Entrega C): Postgres exige DROP antes de mudar o tipo de retorno
+DROP FUNCTION IF EXISTS public.get_public_feed(TEXT, TEXT, INTEGER, INTEGER);
+
 CREATE OR REPLACE FUNCTION public.get_public_feed(
   p_city_slug TEXT,
   p_escopo TEXT DEFAULT 'crime',
@@ -321,7 +344,8 @@ RETURNS TABLE (
   gravidade         TEXT,
   fonte_principal   TEXT,
   link_principal    TEXT,
-  fontes_extras     INTEGER
+  fontes_extras     INTEGER,
+  fontes_json       JSONB
 )
 LANGUAGE sql
 STABLE
@@ -354,7 +378,12 @@ AS $$
     o.gravidade,
     o.fonte_principal,
     o.link_principal,
-    (SELECT COUNT(*)::INTEGER FROM public.occurrence_sources s WHERE s.occurrence_id = o.id) AS fontes_extras
+    (SELECT COUNT(*)::INTEGER FROM public.occurrence_sources s WHERE s.occurrence_id = o.id AND s.link <> o.link_principal) AS fontes_extras,
+    COALESCE((
+      SELECT jsonb_agg(jsonb_build_object('fonte', s.fonte, 'link', s.link, 'titulo', s.titulo) ORDER BY s.publicado_em NULLS LAST, s.id)
+      FROM public.occurrence_sources s
+      WHERE s.occurrence_id = o.id AND s.link <> o.link_principal
+    ), '[]'::jsonb) AS fontes_json
   FROM public.occurrences o
   WHERE o.city_slug = p_city_slug
     AND o.escopo = p_escopo
@@ -498,6 +527,7 @@ ALTER TABLE public.occurrence_sources ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.geocode_cache      ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.ingestion_runs     ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.weather_forecasts  ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.occurrence_merges  ENABLE ROW LEVEL SECURITY;
 
 -- Garante privilégios completos apenas para service_role (necessário em projetos Supabase recentes)
 GRANT USAGE ON SCHEMA public TO service_role;
@@ -509,7 +539,8 @@ GRANT ALL PRIVILEGES ON TABLE
   public.occurrence_sources,
   public.geocode_cache,
   public.ingestion_runs,
-  public.weather_forecasts
+  public.weather_forecasts,
+  public.occurrence_merges
 TO service_role;
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO service_role;
 

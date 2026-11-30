@@ -770,6 +770,7 @@ def main() -> int:
                         "link": raw_it["link"][:600],
                         "origem": default_origem,
                         "publicado_em": raw_it["data_hora_utc"],
+                        "titulo": raw_it["titulo"][:280],
                     })
                     seen_links.add(raw_it["link"])
                     continue
@@ -860,7 +861,14 @@ def main() -> int:
         if occ_rows:
             sb.upsert("occurrences", "id", occ_rows)
         if new_occ_sources:
-            sb.upsert("occurrence_sources", "occurrence_id,link", new_occ_sources, ignore_duplicates=True)
+            try:
+                sb.upsert("occurrence_sources", "occurrence_id,link", new_occ_sources, ignore_duplicates=True)
+            except RuntimeError as exc:
+                # Banco ainda sem a coluna occurrence_sources.titulo (schema.sql não reaplicado): grava sem o título
+                if "titulo" not in str(exc):
+                    raise
+                legacy = [{k: v for k, v in r.items() if k != "titulo"} for r in new_occ_sources]
+                sb.upsert("occurrence_sources", "occurrence_id,link", legacy, ignore_duplicates=True)
         if stats["erros"]:
             final_status = "partial"
     except Exception as exc:

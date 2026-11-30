@@ -21,6 +21,7 @@ Pipeline completo de engenharia de IA e dados geoespaciais **100% gratuito em pr
 - **Observabilidade completa:** cada rodada grava métricas em `public.ingestion_runs` (`itens_lidos`, `itens_llm`, `novos`, `duplicados`, `tokens_groq`, `tokens_gemini`, `google_geo_calls`, `erros_json`), expostas em `/api/status` e `/api/health`.
 - **Cobertura nacional curada:** catálogo de **359 portais locais curados** em `data/fontes_curadas.json` + **16 feeds RSS diretos**, gerando fontes regionais, policiais e culturais para 28 cidades + PF/PRF.
 - **Serviços essenciais & Clima (Entrega C):** concessionárias por UF em `data/concessionarias.json` (Copel, Sanepar, Sabesp, Enel, CPFL, Light, Cemig...) para desligamentos programados e falta d'água; portais locais e jornais de bairro também consultados para obras, interdições e Defesa Civil; e **alertas oficiais do INMET** sem LLM (aviso → mesorregiões do IBGE → cidades), em `scripts/ingest_inmet_alerts.py`.
+- **Agrupamento de casos (resolução de entidades com LLM):** o mesmo crime noticiado por 8 portais em 4 dias ("empresário", "dono de garagem", "comerciante") vira **um caso com todas as fontes**. A LLM agrupa cada bloco (cidade + camada + janela) numa chamada, com o mesmo envelope anti-prompt-injection; a resposta é validada (partição completa, janela máxima de dias) e há fallback heurístico conservador. Fusões auditadas e reversíveis (`occurrence_merges`, `--undo`), avaliadas em `evals/incident_clusters.json` (blocos reais rotulados, precisão/recall/F1 por pares).
 - **Tempo & previsão (formato híbrido):** previsão do **Open-Meteo** (CC BY 4.0) gravada a cada 6h em `public.weather_forecasts` (períodos madrugada/manhã/tarde/noite das próximas 48h + 7 dias, com histórico) por `scripts/ingest_weather_forecast.py`; o tempo atual é servido ao vivo pelo Worker (`/api/weather`, cache de 30 min) e aparece num widget no cabeçalho junto dos avisos do INMET vigentes.
 
 ---
@@ -132,6 +133,10 @@ RadarBR/
 │   ├── ingest_worker.py                 # Worker CLI de coleta horária/diária e telemetria
 │   ├── ingest_inmet_alerts.py           # Alertas oficiais do INMET (clima) sem LLM: mesorregião IBGE -> cidades
 │   ├── ingest_weather_forecast.py       # Previsão Open-Meteo a cada 6h (períodos + 7 dias) em weather_forecasts
+│   ├── incident_clustering.py           # Agrupamento de casos: LLM agrupa o bloco + validação + fallback heurístico
+│   ├── cluster_incidents.py             # Aplica as fusões no Supabase (auditoria em occurrence_merges, --undo)
+│   ├── run_cluster_eval.py              # Eval do agrupamento: precisão/recall/F1 por pares
+│   ├── enrich_event_venues.py           # Reprocessa o local de eventos (título, matéria completa, memória do evento)
 │   ├── run_eval.py                      # Benchmark comparativo (Heurística vs Groq vs Gemini)
 │   ├── seed_cities_and_sources.py       # Cadastro das 28 cidades e fontes curadas no Supabase
 │   ├── seed_neighborhoods_ibge.py       # Seeder oficial de bairros via GeoPackage IBGE Censo 2022

@@ -143,3 +143,30 @@ jobs:
           python scripts/ingest_inmet_alerts.py \
             --min-pop 100000 \
             --worker-name "gha-inmet-alertas"
+
+  # Agrupamento de casos: várias matérias do mesmo fato -> uma ocorrência com todas as fontes (reversível)
+  agrupar-casos:
+    needs: [ingest-regioes]
+    if: ${{ always() && inputs.cidade == '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Checkout repositório
+        uses: actions/checkout@v4
+
+      - name: Configurar Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Agrupar matérias do mesmo caso (LLM + validação, fallback heurístico)
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          python scripts/cluster_incidents.py \
+            --days 4 \
+            --new-hours 3 \
+            --worker-name "gha-agrupamento"
