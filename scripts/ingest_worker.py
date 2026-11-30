@@ -172,13 +172,47 @@ def source_matches_scope(src: dict[str, Any], wanted_escopo: str) -> bool:
     return True
 
 
+def sort_cities_by_priority(cities: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Ordena cidades na ordem oficial: Capitais mais populosas primeiro, depois cidades mais populosas."""
+    return sorted(
+        cities,
+        key=lambda c: (
+            0 if c.get("capital") else 1,
+            -int(c.get("populacao") or 0),
+            str(c.get("nome") or ""),
+        ),
+    )
+
+
 def match_city_from_text(text: str, cities_by_slug: dict[str, dict[str, Any]]) -> dict[str, Any] | None:
+    """Resolve cidade mencionada em texto contra qualquer município (com desambiguação por UF e população)."""
     norm = f" {normalize_text(text)} "
+    candidates: list[dict[str, Any]] = []
     for city in cities_by_slug.values():
         cname = normalize_text(city["nome"])
         if len(cname) >= 4 and f" {cname} " in norm:
+            candidates.append(city)
+    if not candidates:
+        return None
+    if len(candidates) == 1:
+        return candidates[0]
+
+    # 1. Desambiguação explícita por UF citada próxima ao nome (ex.: "Campo Grande - AL", "Campo Grande/MS", "Bonito (PE)")
+    for city in candidates:
+        uf = str(city.get("uf") or "").strip().lower()
+        cname = normalize_text(city["nome"])
+        if uf and re.search(rf"\b{re.escape(cname)}\s*[-/,()\s]+\s*{re.escape(uf)}\b", norm):
             return city
-    return None
+
+    # 2. Se nenhuma UF explícita, prioriza nome mais longo, depois Capital mais populosa -> Cidade mais populosa
+    candidates.sort(
+        key=lambda c: (
+            -len(normalize_text(c["nome"])),
+            0 if c.get("capital") else 1,
+            -int(c.get("populacao") or 0),
+        )
+    )
+    return candidates[0]
 
 
 PT_STOPWORDS = {
@@ -304,11 +338,20 @@ def main() -> int:
 
     sb = SupabaseClient(sb_url, sb_key)
 
-    # 1. Carrega todas as cidades ativas (precisamos de todas para resolver PF nacional também)
-    all_cities = sb.get(
-        "/rest/v1/cities?select=slug,nome,uf,regiao,rotulo,lat,lng,timezone,bbox_json,ativa&ativa=eq.true&order=nome.asc&limit=200"
-    ) or []
+    # 1. Carrega cidades ativas ordenadas por prioridade: Capitais mais populosas -> Cidades mais populosas
+    try:
+        all_cities = sb.get(
+            "/rest/v1/cities?select=slug,nome,uf,regiao,rotulo,capital,populacao,prioridade_coleta,lat,lng,timezone,bbox_json,ativa"
+            "&ativa=eq.true&order=capital.desc,populacao.desc,nome.asc&limit=6000"
+        ) or []
+    except Exception:
+        all_cities = sb.get(
+            "/rest/v1/cities?select=slug,nome,uf,regiao,rotulo,capital,lat,lng,timezone,bbox_json,ativa"
+            "&ativa=eq.true&order=capital.desc,nome.asc&limit=6000"
+        ) or []
+    all_cities = sort_cities_by_priority(all_cities)
     cities_by_slug = {c["slug"]: c for c in all_cities}
+    city_rank = {c["slug"]: idx for idx, c in enumerate(all_cities)}
 
     if args.cidade:
         target_slugs = [args.cidade.strip().lower()] if args.cidade.strip().lower() in cities_by_slug else []
@@ -326,10 +369,13 @@ def main() -> int:
     if args.escopo == "pf":
         raw_sources = sb.get("/rest/v1/sources?select=*&ativa=eq.true&city_slug=is.null&limit=200") or []
     elif target_slugs:
-        slug_csv = ",".join(target_slugs)
-        raw_sources = sb.get(
-            f"/rest/v1/sources?select=*&ativa=eq.true&city_slug=in.({urllib.parse.quote(slug_csv, safe=',')})&limit=1000"
-        ) or []
+        raw_sources = []
+        for i in range(0, len(target_slugs), 60):
+            slug_csv = ",".join(target_slugs[i : i + 60])
+            chunk_rows = sb.get(
+                f"/rest/v1/sources?select=*&ativa=eq.true&city_slug=in.({urllib.parse.quote(slug_csv, safe=',')})&limit=1000"
+            ) or []
+            raw_sources.extend(chunk_rows)
     else:
         raw_sources = []
 
@@ -337,6 +383,8 @@ def main() -> int:
         s for s in raw_sources
         if source_matches_scope(s, args.escopo) and int(s.get("falhas_consecutivas") or 0) < 12
     ]
+    # Atualiza fontes respeitando ordem: Capitais mais populosas -> Cidades mais populosas -> PF/Nacional
+    sources.sort(key=lambda s: (city_rank.get(s.get("city_slug") or "", 999999), int(s.get("id") or 0)))
 
     if not sources:
         print(f"Nenhuma fonte ativa encontrada para regiao={args.regiao}, cidade={args.cidade or '-'}, escopo={args.escopo}.")

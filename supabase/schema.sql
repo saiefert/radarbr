@@ -14,27 +14,36 @@ CREATE EXTENSION IF NOT EXISTS postgis;
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
 
 -- ----------------------------------------------------------------------------
--- 1. CIDADES (27 capitais + cidades extras como Maringá)
+-- 1. CIDADES (Escala nacional: todos os 5.570 municípios do IBGE)
 -- ----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS public.cities (
-  slug          TEXT PRIMARY KEY,
-  nome          TEXT NOT NULL,
-  uf            CHAR(2) NOT NULL,
-  regiao        TEXT NOT NULL CHECK (regiao IN ('norte', 'nordeste', 'centro-oeste', 'sudeste', 'sul')),
-  rotulo        TEXT NOT NULL,
-  capital       BOOLEAN NOT NULL DEFAULT TRUE,
-  lat           DOUBLE PRECISION NOT NULL,
-  lng           DOUBLE PRECISION NOT NULL,
-  zoom          SMALLINT NOT NULL DEFAULT 12,
-  timezone      TEXT NOT NULL DEFAULT 'America/Sao_Paulo',
-  bbox_json     JSONB, -- {"min_lat": ..., "max_lat": ..., "min_lng": ..., "max_lng": ...}
-  ativa         BOOLEAN NOT NULL DEFAULT TRUE,
-  created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-  updated_at    TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  slug              TEXT PRIMARY KEY,
+  codigo_ibge       CHAR(7),
+  nome              TEXT NOT NULL,
+  uf                CHAR(2) NOT NULL,
+  regiao            TEXT NOT NULL CHECK (regiao IN ('norte', 'nordeste', 'centro-oeste', 'sudeste', 'sul')),
+  rotulo            TEXT NOT NULL,
+  capital           BOOLEAN NOT NULL DEFAULT FALSE,
+  populacao         INTEGER NOT NULL DEFAULT 0,
+  prioridade_coleta SMALLINT NOT NULL DEFAULT 3, -- 1=Capital, 2=Polo/Populosa, 3=Demais municípios
+  lat               DOUBLE PRECISION NOT NULL,
+  lng               DOUBLE PRECISION NOT NULL,
+  zoom              SMALLINT NOT NULL DEFAULT 12,
+  timezone          TEXT NOT NULL DEFAULT 'America/Sao_Paulo',
+  bbox_json         JSONB, -- {"min_lat": ..., "max_lat": ..., "min_lng": ..., "max_lng": ...}
+  ativa             BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at        TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at        TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+ALTER TABLE public.cities ADD COLUMN IF NOT EXISTS codigo_ibge CHAR(7);
+ALTER TABLE public.cities ADD COLUMN IF NOT EXISTS populacao INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE public.cities ADD COLUMN IF NOT EXISTS prioridade_coleta SMALLINT NOT NULL DEFAULT 3;
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_cities_codigo_ibge ON public.cities (codigo_ibge) WHERE codigo_ibge IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_cities_ativa_uf ON public.cities (ativa, uf);
 CREATE INDEX IF NOT EXISTS idx_cities_regiao ON public.cities (regiao) WHERE ativa = TRUE;
+CREATE INDEX IF NOT EXISTS idx_cities_priority_pop ON public.cities (ativa, capital DESC, populacao DESC);
 
 -- ----------------------------------------------------------------------------
 -- 2. BAIRROS (Dicionário IBGE/OSM para geocodificação gratuita Camada 2)
@@ -227,7 +236,7 @@ CREATE TABLE IF NOT EXISTS public.ingestion_runs (
 CREATE INDEX IF NOT EXISTS idx_ingestion_runs_started ON public.ingestion_runs (started_at DESC);
 
 -- ----------------------------------------------------------------------------
--- 8. FUNÇÕES AUXILIARES (Cota Google mensal + Feed público 30d / eventos ativos)
+-- 8. FUNÇÕES AUXILIARES (Cota Google + Feed 90d + Overview Nacional + Stats)
 -- ----------------------------------------------------------------------------
 CREATE OR REPLACE FUNCTION public.get_monthly_google_geo_calls()
 RETURNS INTEGER
@@ -311,11 +320,11 @@ AS $$
   WHERE o.city_slug = p_city_slug
     AND o.escopo = p_escopo
     AND (
-      (p_escopo <> 'evento' AND o.data_hora_utc >= NOW() - make_interval(days => GREATEST(1, LEAST(p_days, 30))))
+      (p_escopo <> 'evento' AND o.data_hora_utc >= NOW() - make_interval(days => GREATEST(1, LEAST(p_days, 90))))
       OR
       (p_escopo = 'evento' AND (
         COALESCE(o.data_fim_local, o.data_local) >= CURRENT_DATE
-        OR o.data_hora_utc >= NOW() - make_interval(days => GREATEST(1, LEAST(p_days, 30)))
+        OR o.data_hora_utc >= NOW() - make_interval(days => GREATEST(1, LEAST(p_days, 90)))
       ))
     )
   ORDER BY
@@ -323,6 +332,102 @@ AS $$
     CASE WHEN p_escopo = 'evento' THEN o.data_local END ASC,
     o.data_hora_utc DESC
   LIMIT GREATEST(1, LEAST(p_limit, 1000));
+$$;
+
+CREATE OR REPLACE FUNCTION public.get_national_overview(
+  p_days INTEGER DEFAULT 30,
+  p_escopo TEXT DEFAULT 'all',
+  p_uf TEXT DEFAULT NULL
+)
+RETURNS TABLE (
+  city_slug   TEXT,
+  nome        TEXT,
+  uf          CHAR(2),
+  regiao      TEXT,
+  capital     BOOLEAN,
+  populacao   INTEGER,
+  lat         DOUBLE PRECISION,
+  lng         DOUBLE PRECISION,
+  total       INTEGER,
+  crimes      INTEGER,
+  transito    INTEGER,
+  eventos     INTEGER
+)
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+AS $$
+  SELECT
+    c.slug AS city_slug,
+    c.nome,
+    c.uf,
+    c.regiao,
+    c.capital,
+    c.populacao,
+    c.lat,
+    c.lng,
+    COUNT(o.id)::INTEGER AS total,
+    COUNT(o.id) FILTER (WHERE o.escopo = 'crime')::INTEGER AS crimes,
+    COUNT(o.id) FILTER (WHERE o.escopo = 'transito')::INTEGER AS transito,
+    COUNT(o.id) FILTER (WHERE o.escopo = 'evento')::INTEGER AS eventos
+  FROM public.occurrences o
+  JOIN public.cities c ON c.slug = o.city_slug
+  WHERE o.data_hora_utc >= NOW() - make_interval(days => GREATEST(1, LEAST(p_days, 90)))
+    AND (p_escopo = 'all' OR o.escopo = p_escopo)
+    AND (p_uf IS NULL OR p_uf = '' OR UPPER(c.uf) = UPPER(p_uf))
+  GROUP BY c.slug, c.nome, c.uf, c.regiao, c.capital, c.populacao, c.lat, c.lng
+  ORDER BY c.capital DESC, c.populacao DESC, COUNT(o.id) DESC
+  LIMIT 1500;
+$$;
+
+CREATE OR REPLACE FUNCTION public.get_neighborhood_stats(
+  p_city_slug TEXT,
+  p_days INTEGER DEFAULT 90,
+  p_escopo TEXT DEFAULT 'all'
+)
+RETURNS TABLE (
+  bairro        TEXT,
+  total         INTEGER,
+  crimes        INTEGER,
+  transito      INTEGER,
+  eventos       INTEGER,
+  street_exact  INTEGER
+)
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+AS $$
+  SELECT
+    o.bairro,
+    COUNT(*)::INTEGER AS total,
+    COUNT(*) FILTER (WHERE o.escopo = 'crime')::INTEGER AS crimes,
+    COUNT(*) FILTER (WHERE o.escopo = 'transito')::INTEGER AS transito,
+    COUNT(*) FILTER (WHERE o.escopo = 'evento')::INTEGER AS eventos,
+    COUNT(*) FILTER (WHERE o.precisao = 'rua')::INTEGER AS street_exact
+  FROM public.occurrences o
+  WHERE o.city_slug = p_city_slug
+    AND o.bairro <> ''
+    AND o.data_hora_utc >= NOW() - make_interval(days => GREATEST(1, LEAST(p_days, 90)))
+    AND (p_escopo = 'all' OR o.escopo = p_escopo)
+  GROUP BY o.bairro
+  ORDER BY COUNT(*) DESC, o.bairro ASC
+  LIMIT 500;
+$$;
+
+CREATE OR REPLACE FUNCTION public.purge_old_occurrences(p_keep_days INTEGER DEFAULT 90)
+RETURNS INTEGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+AS $$
+DECLARE
+  deleted_count INTEGER;
+BEGIN
+  DELETE FROM public.occurrences
+  WHERE data_hora_utc < NOW() - make_interval(days => GREATEST(30, p_keep_days))
+    AND (escopo <> 'evento' OR COALESCE(data_fim_local, data_local) < CURRENT_DATE - INTERVAL '7 days');
+  GET DIAGNOSTICS deleted_count = ROW_COUNT;
+  RETURN deleted_count;
+END;
 $$;
 
 -- ----------------------------------------------------------------------------
@@ -359,3 +464,12 @@ GRANT EXECUTE ON FUNCTION public.get_public_feed(TEXT, TEXT, INTEGER, INTEGER) T
 
 REVOKE ALL ON FUNCTION public.get_monthly_google_geo_calls() FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.get_monthly_google_geo_calls() TO service_role;
+
+REVOKE ALL ON FUNCTION public.get_national_overview(INTEGER, TEXT, TEXT) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.get_national_overview(INTEGER, TEXT, TEXT) TO service_role;
+
+REVOKE ALL ON FUNCTION public.get_neighborhood_stats(TEXT, INTEGER, TEXT) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.get_neighborhood_stats(TEXT, INTEGER, TEXT) TO service_role;
+
+REVOKE ALL ON FUNCTION public.purge_old_occurrences(INTEGER) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.purge_old_occurrences(INTEGER) TO service_role;

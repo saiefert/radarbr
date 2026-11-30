@@ -55,6 +55,21 @@
     "palmas-to": 302692,
   };
 
+  const NATIONAL_OVERVIEW_CITY = {
+    slug: "brasil",
+    nome: "Brasil",
+    uf: "BR",
+    regiao: "nacional",
+    rotulo: "Brasil — Visão Nacional",
+    capital: false,
+    national: true,
+    overview: true,
+    populacao: 203080757,
+    centro: { lat: -14.235, lng: -51.9253 },
+    zoom: 4,
+    ativa: true,
+  };
+
   const NATIONAL_PF_CITY = {
     slug: "brasil-pf",
     nome: "Brasil",
@@ -63,10 +78,23 @@
     rotulo: "Brasil — Polícia Federal / PRF",
     capital: false,
     national: true,
+    overview: false,
     populacao: 203080756,
     centro: { lat: -14.235, lng: -51.9253 },
     zoom: 4,
     ativa: true,
+  };
+
+  const UF_META_FRONTEND = {
+    AC: ["Acre", -9.02, -70.81], AL: ["Alagoas", -9.57, -36.78], AM: ["Amazonas", -3.47, -65.10],
+    AP: ["Amapá", 1.41, -51.77], BA: ["Bahia", -12.58, -41.70], CE: ["Ceará", -5.20, -39.53],
+    DF: ["DF", -15.83, -47.86], ES: ["Espírito Santo", -19.19, -40.34], GO: ["Goiás", -15.98, -49.86],
+    MA: ["Maranhão", -5.42, -45.44], MG: ["Minas Gerais", -18.51, -44.55], MS: ["Mato Grosso do Sul", -20.51, -54.54],
+    MT: ["Mato Grosso", -12.64, -55.42], PA: ["Pará", -3.79, -52.48], PB: ["Paraíba", -7.28, -36.72],
+    PE: ["Pernambuco", -8.38, -37.86], PI: ["Piauí", -6.60, -42.28], PR: ["Paraná", -24.89, -51.55],
+    RJ: ["Rio de Janeiro", -22.25, -42.66], RN: ["Rio Grande do Norte", -5.81, -36.59], RO: ["Rondônia", -10.83, -63.34],
+    RR: ["Roraima", 1.99, -61.33], RS: ["Rio Grande do Sul", -30.17, -53.50], SC: ["Santa Catarina", -27.45, -50.95],
+    SE: ["Sergipe", -10.57, -37.45], SP: ["São Paulo", -22.19, -48.79], TO: ["Tocantins", -9.46, -48.26],
   };
 
   // Sober, semantic icon set (Homicídio = skull, Arma = handgun, crisp 1.8px geometry)
@@ -221,8 +249,8 @@
     { id: "3d", label: "3d", desc: "últimos 3 dias", days: 3 },
     { id: "7d", label: "7d", desc: "últimos 7 dias", days: 7 },
     { id: "30d", label: "30d", desc: "últimos 30 dias", days: 30 },
-    { id: "0", label: "Tudo", desc: "todo o período" },
-    { id: "custom", label: "Datas", desc: "período personalizado" },
+    { id: "90d", label: "90d", desc: "últimos 90 dias", days: 90 },
+    { id: "0", label: "Tudo", desc: "até 90 dias" },
   ];
 
   const state = {
@@ -263,6 +291,8 @@
     events: [],
     trafficFeed: null,
     traffic: [],
+    overviewCities: [],
+    loadedWindowDays: 30,
 
     timeWindow: "0",
     dateFrom: "",
@@ -278,6 +308,7 @@
   let neighborhoodLayer = null;
   let neighborhoodLabelLayer = null;
   let selectedBairroLayer = null;
+  let overviewLayer = null;
   let crimeLayer = null;
   let eventLayer = null;
   let trafficLayer = null;
@@ -1212,9 +1243,146 @@
     neighborhoodLayer = L.layerGroup().addTo(map);
     selectedBairroLayer = L.layerGroup().addTo(map);
     neighborhoodLabelLayer = L.layerGroup().addTo(map);
+    overviewLayer = L.layerGroup().addTo(map);
     eventLayer = L.layerGroup().addTo(map);
     trafficLayer = L.layerGroup().addTo(map);
     crimeLayer = L.layerGroup().addTo(map);
+
+    map.on("zoomend", () => {
+      if (state.cityMeta?.overview) {
+        renderNationalOverviewLayer();
+      }
+    });
+  }
+
+  // ==================== NATIONAL OVERVIEW (PROGRESSIVE ZOOM: UF -> CITY) ====================
+  function buildDonutRingSvg(crimes, transito, eventos, size = 40) {
+    const total = Math.max(1, crimes + transito + eventos);
+    const r = 16;
+    const c = 2 * Math.PI * r;
+    const segs = [
+      { val: crimes, color: "#991b1b" },
+      { val: transito, color: "#b45309" },
+      { val: eventos, color: "#166534" },
+    ].filter((s) => s.val > 0);
+
+    let offset = 0;
+    const circles = segs
+      .map((s) => {
+        const len = (s.val / total) * c;
+        const dash = `${len.toFixed(2)} ${(c - len).toFixed(2)}`;
+        const out = `<circle cx="20" cy="20" r="${r}" fill="none" stroke="${s.color}" stroke-width="3.6" stroke-dasharray="${dash}" stroke-dashoffset="${(-offset).toFixed(2)}" transform="rotate(-90 20 20)"/>`;
+        offset += len;
+        return out;
+      })
+      .join("");
+
+    return `<svg viewBox="0 0 40 40" width="${size}" height="${size}" aria-hidden="true"><circle cx="20" cy="20" r="14.5" fill="#0f172a"/><circle cx="20" cy="20" r="${r}" fill="none" stroke="#334155" stroke-width="3.6"/>${circles}</svg>`;
+  }
+
+  function renderNationalOverviewLayer() {
+    if (!map || !overviewLayer) return;
+    overviewLayer.clearLayers();
+    if (!state.cityMeta?.overview) return;
+
+    const zoom = map.getZoom();
+    const rows = state.overviewCities || [];
+    if (!rows.length) return;
+
+    if (zoom <= 5) {
+      // State-level aggregation (Brasil -> Estados)
+      const byUf = new Map();
+      for (const r of rows) {
+        const uf = String(r.uf || "").toUpperCase();
+        if (!uf) continue;
+        if (!byUf.has(uf)) {
+          const meta = UF_META_FRONTEND[uf] || [uf, r.lat, r.lng];
+          byUf.set(uf, {
+            uf,
+            nome: meta[0],
+            lat: meta[1],
+            lng: meta[2],
+            total: 0,
+            crimes: 0,
+            transito: 0,
+            eventos: 0,
+            citiesCount: 0,
+          });
+        }
+        const b = byUf.get(uf);
+        b.total += Number(r.total) || 0;
+        b.crimes += Number(r.crimes) || 0;
+        b.transito += Number(r.transito) || 0;
+        b.eventos += Number(r.eventos) || 0;
+        b.citiesCount += 1;
+      }
+
+      for (const ufItem of byUf.values()) {
+        if (ufItem.total <= 0) continue;
+        const size = ufItem.total >= 200 ? 46 : ufItem.total >= 50 ? 42 : 38;
+        const icon = L.divIcon({
+          className: "overview-ring-wrap",
+          html: `
+            <div class="overview-ring" title="${escapeHtml(ufItem.nome)}: ${ufItem.total} ocorrências em ${ufItem.citiesCount} ${ufItem.citiesCount === 1 ? "cidade" : "cidades"}">
+              <div class="overview-ring__circle" style="width:${size}px;height:${size}px">
+                ${buildDonutRingSvg(ufItem.crimes, ufItem.transito, ufItem.eventos, size)}
+                <span class="overview-ring__num">${ufItem.total}</span>
+              </div>
+              <span class="overview-ring__label">${escapeHtml(ufItem.nome)}</span>
+            </div>
+          `,
+          iconSize: [0, 0],
+        });
+        const marker = L.marker([ufItem.lat, ufItem.lng], { icon, zIndexOffset: 200 + Math.min(ufItem.total, 200) }).addTo(overviewLayer);
+        marker.on("click", () => {
+          map.flyTo([ufItem.lat, ufItem.lng], 7, { duration: 0.5 });
+        });
+      }
+    } else {
+      // Municipality-level bubbles (Estado -> Municípios)
+      for (const c of rows) {
+        const total = Number(c.total) || 0;
+        if (total <= 0) continue;
+        const size = total >= 100 ? 42 : total >= 20 ? 38 : 34;
+        const icon = L.divIcon({
+          className: "overview-ring-wrap",
+          html: `
+            <div class="overview-ring overview-ring--city" title="Abrir ${escapeHtml(c.nome)} — ${escapeHtml(c.uf)} (${total})">
+              <div class="overview-ring__circle" style="width:${size}px;height:${size}px">
+                ${buildDonutRingSvg(Number(c.crimes) || 0, Number(c.transito) || 0, Number(c.eventos) || 0, size)}
+                <span class="overview-ring__num">${total}</span>
+              </div>
+              <span class="overview-ring__label">${escapeHtml(c.nome)}</span>
+            </div>
+          `,
+          iconSize: [0, 0],
+        });
+        const marker = L.marker([Number(c.lat), Number(c.lng)], { icon, zIndexOffset: 240 }).addTo(overviewLayer);
+        marker.on("click", () => {
+          const slug = c.city_slug || c.slug;
+          if (slug) {
+            if (!state.cities.some((x) => x.slug === slug)) {
+              state.cities = sortCitiesByPopulation([
+                ...state.cities,
+                {
+                  slug,
+                  nome: c.nome,
+                  uf: c.uf,
+                  regiao: c.regiao || "",
+                  rotulo: `${c.nome} — ${c.uf}`,
+                  capital: Boolean(c.capital),
+                  populacao: Number(c.populacao) || 0,
+                  centro: { lat: Number(c.lat), lng: Number(c.lng) },
+                  zoom: 12,
+                  ativa: true,
+                },
+              ]);
+            }
+            loadCityData(slug, { silent: false, fit: true });
+          }
+        });
+      }
+    }
   }
 
   // ==================== NEIGHBORHOOD POLYGONS (IBGE GEOJSON + SMART FALLBACK) ====================
@@ -1542,6 +1710,7 @@
   }
 
   function clearRadarMapLayers() {
+    if (overviewLayer) overviewLayer.clearLayers();
     if (crimeLayer) crimeLayer.clearLayers();
     if (eventLayer) eventLayer.clearLayers();
     if (trafficLayer) trafficLayer.clearLayers();
@@ -1553,6 +1722,13 @@
   function renderRadarMapLayers() {
     if (!map) return;
     clearRadarMapLayers();
+    if (state.cityMeta?.overview) {
+      if (neighborhoodLayer) neighborhoodLayer.clearLayers();
+      if (selectedBairroLayer) selectedBairroLayer.clearLayers();
+      if (neighborhoodLabelLayer) neighborhoodLabelLayer.clearLayers();
+      renderNationalOverviewLayer();
+      return;
+    }
     renderNeighborhoodMapLayers();
 
     if (!state.showPointsLayer) return;
@@ -1782,7 +1958,17 @@
 
     el.timeBar.querySelectorAll("[data-time-win]").forEach((btn) => {
       btn.addEventListener("click", () => {
-        state.timeWindow = btn.dataset.timeWin;
+        const nextWin = btn.dataset.timeWin;
+        state.timeWindow = nextWin;
+        const needs90 = nextWin === "90d" || nextWin === "0";
+        if (state.cityMeta?.overview) {
+          loadCityData(state.currentCitySlug, { silent: true, fit: false });
+          return;
+        }
+        if (state.usingApi && needs90 && state.loadedWindowDays < 90) {
+          loadCityData(state.currentCitySlug, { silent: true, fit: false });
+          return;
+        }
         refreshRadarViews();
       });
     });
@@ -1856,6 +2042,15 @@
   // Compact 2-column category grid with single-click toggle-switch behavior
   function renderCategoryPanel() {
     if (!el.catPanel) return;
+    if (state.cityMeta?.overview) {
+      el.catPanel.innerHTML = `
+        <div class="overview-hint">
+          <strong>Visão Nacional · Zoom Progressivo</strong>
+          <span>Aproxime o mapa para expandir Estados em Municípios ou clique em qualquer cidade abaixo.</span>
+        </div>
+      `;
+      return;
+    }
     const isNational = Boolean(state.cityMeta?.national);
     if (isNational) state.activeDomainTab = "crimes";
 
@@ -2008,6 +2203,59 @@
   // Minimal news list directly inside the left sidebar
   function renderNewsFeed() {
     if (!el.feedDivider || !el.reportList) return;
+
+    // In Brasil National Overview mode, show ranked cities list to drill straight into any municipality
+    if (state.cityMeta?.overview) {
+      const q = normalizeText(state.query);
+      const list = (state.overviewCities || []).filter((c) => {
+        if (!q) return true;
+        return normalizeText(`${c.nome} ${c.uf} ${c.regiao || ""}`).includes(q);
+      });
+      const totalOcc = list.reduce((s, c) => s + (Number(c.total) || 0), 0);
+      el.feedDivider.innerHTML = `
+        <div class="feed-divider__count">
+          <strong>${totalOcc.toLocaleString("pt-BR")}</strong>
+          <span>ocorrências · ${list.length} ${list.length === 1 ? "cidade" : "cidades"}</span>
+        </div>
+      `;
+      if (!list.length) {
+        el.reportList.innerHTML = `<div class="empty-box"><h3>Visão Nacional</h3><p>Nenhuma cidade com ocorrências neste filtro.</p></div>`;
+        return;
+      }
+      el.reportList.innerHTML = list
+        .map((c) => {
+          const slug = c.city_slug || c.slug;
+          const total = Number(c.total) || 0;
+          const parts = [
+            Number(c.crimes) ? `${c.crimes} crimes` : "",
+            Number(c.transito) ? `${c.transito} trânsito` : "",
+            Number(c.eventos) ? `${c.eventos} eventos` : "",
+          ]
+            .filter(Boolean)
+            .join(" · ");
+          return `
+            <article class="news-row news-row--overview" data-open-city="${escapeHtml(slug)}" role="listitem">
+              <span class="overview-row-badge">${total}</span>
+              <div class="news-row__body">
+                <div class="news-row__head">
+                  <span class="news-row__cat">${escapeHtml(c.nome)} — ${escapeHtml(c.uf)}</span>
+                  <span class="news-row__age">${c.capital ? "Capital" : "Município"}</span>
+                </div>
+                <div class="news-row__loc">${escapeHtml(parts || "Abrir mapa da cidade")}</div>
+              </div>
+            </article>
+          `;
+        })
+        .join("");
+      el.reportList.querySelectorAll("[data-open-city]").forEach((row) => {
+        row.addEventListener("click", () => {
+          const slug = row.dataset.openCity;
+          if (slug) loadCityData(slug, { silent: false, fit: true });
+        });
+      });
+      return;
+    }
+
     const items = getReportItems();
     const mapTotal = state.selectedBairro ? getReportItems({ ignoreBairro: true }).length : items.length;
     const winMeta = TIME_WINDOWS.find((w) => w.id === state.timeWindow);
@@ -2403,7 +2651,10 @@
       let eventsJson = null;
       let trafficJson = null;
 
-      if (cityObj.national && state.usingApi) {
+      const reqDays = state.timeWindow === "90d" || state.timeWindow === "0" ? 90 : 30;
+      state.loadedWindowDays = reqDays;
+
+      if (cityObj.overview) {
         cityGeo = {
           slug: cityObj.slug,
           nome: cityObj.nome,
@@ -2412,16 +2663,59 @@
           zoom: cityObj.zoom,
           bairros: {},
         };
-        crimesJson = await fetchJsonSafe(`${API_BASE}/api/pf`);
+        if (state.usingApi) {
+          const ov = await fetchJsonSafe(`${API_BASE}/api/overview?days=${reqDays}`);
+          state.overviewCities = Array.isArray(ov?.cidades) ? ov.cidades : [];
+        } else {
+          const localList = state.cities.filter((c) => !c.national);
+          const summaries = await Promise.all(
+            localList.map(async (c) => {
+              const [cr, tr] = await Promise.all([
+                fetchJsonSafe(`./data/${c.slug}/crimes.json`),
+                fetchJsonSafe(`./data/${c.slug}/transito.json`),
+              ]);
+              const crN = Array.isArray(cr) ? cr.length : (cr?.ocorrencias || cr?.crimes || []).length;
+              const trN = Array.isArray(tr) ? tr.length : (tr?.ocorrencias || tr?.acidentes || []).length;
+              return {
+                city_slug: c.slug,
+                nome: c.nome,
+                uf: c.uf,
+                regiao: c.regiao || "",
+                capital: Boolean(c.capital),
+                populacao: Number(c.populacao) || 0,
+                lat: c.centro?.lat,
+                lng: c.centro?.lng,
+                total: crN + trN,
+                crimes: crN,
+                transito: trN,
+                eventos: 0,
+              };
+            })
+          );
+          state.overviewCities = summaries.filter((s) => s.total > 0);
+        }
+        crimesJson = null;
+        eventsJson = null;
+        trafficJson = null;
+      } else if (cityObj.national && state.usingApi) {
+        cityGeo = {
+          slug: cityObj.slug,
+          nome: cityObj.nome,
+          uf: cityObj.uf,
+          centro: cityObj.centro,
+          zoom: cityObj.zoom,
+          bairros: {},
+        };
+        crimesJson = await fetchJsonSafe(`${API_BASE}/api/pf?days=${reqDays}`);
         eventsJson = null;
         trafficJson = null;
         state.showCrimes = true;
       } else if (state.usingApi) {
         [cityGeo, crimesJson, eventsJson, trafficJson] = await Promise.all([
           fetchJsonSafe(`${API_BASE}/api/city-geo?cidade=${qSlug}`),
-          fetchJsonSafe(`${API_BASE}/api/feed?cidade=${qSlug}&escopo=crime`),
-          fetchJsonSafe(`${API_BASE}/api/feed?cidade=${qSlug}&escopo=evento`),
-          fetchJsonSafe(`${API_BASE}/api/feed?cidade=${qSlug}&escopo=transito`),
+          fetchJsonSafe(`${API_BASE}/api/feed?cidade=${qSlug}&escopo=crime&days=${reqDays}`),
+          fetchJsonSafe(`${API_BASE}/api/feed?cidade=${qSlug}&escopo=evento&days=${reqDays}`),
+          fetchJsonSafe(`${API_BASE}/api/feed?cidade=${qSlug}&escopo=transito&days=${reqDays}`),
         ]);
       }
 
@@ -2467,10 +2761,28 @@
       else openCityCombo();
     });
 
+    let citySearchTimer = null;
     el.citySearchInput.addEventListener("input", () => {
       state.citySearchQuery = el.citySearchInput.value;
       state.cityHighlightedIndex = 0;
       renderCityComboList();
+
+      // Remote search across all 5,570 municipalities when API is connected
+      const q = state.citySearchQuery.trim();
+      clearTimeout(citySearchTimer);
+      if (state.usingApi && q.length >= 2) {
+        citySearchTimer = setTimeout(async () => {
+          const resp = await fetchJsonSafe(`${API_BASE}/api/cities?q=${encodeURIComponent(q)}&limit=40`);
+          if (resp && Array.isArray(resp.cidades) && resp.cidades.length) {
+            const bySlug = new Map(state.cities.map((c) => [c.slug, c]));
+            for (const c of resp.cidades) {
+              if (c?.slug && !bySlug.has(c.slug)) bySlug.set(c.slug, c);
+            }
+            state.cities = sortCitiesByPopulation([...bySlug.values()]);
+            if (state.cityComboOpen) renderCityComboList();
+          }
+        }, 220);
+      }
     });
 
     el.citySearchInput.addEventListener("keydown", (e) => {
@@ -2641,7 +2953,11 @@
       }
       const localCities = (registry.cidades || []).filter((c) => c && c.ativa !== false);
       if (!localCities.length) throw new Error("Nenhuma cidade ativa encontrada");
-      state.cities = sortCitiesByPopulation(state.usingApi ? [NATIONAL_PF_CITY, ...localCities] : localCities);
+      state.cities = sortCitiesByPopulation(
+        state.usingApi
+          ? [NATIONAL_OVERVIEW_CITY, NATIONAL_PF_CITY, ...localCities]
+          : [NATIONAL_OVERVIEW_CITY, ...localCities]
+      );
 
       const requestedSlug = URL_PARAMS.get("cidade");
       const initialSlug = state.cities.some((c) => c.slug === requestedSlug)

@@ -9,7 +9,8 @@
  *  - Opcional: Cron Trigger (`scheduled`) para disparar GitHub Actions pontualmente via webhook.
  */
 
-const MAX_PUBLIC_DAYS = 30;
+const MAX_PUBLIC_DAYS = 90;
+const DEFAULT_PUBLIC_DAYS = 30;
 const DEFAULT_FEED_CACHE_TTL = 300; // 5 min na edge
 const DEFAULT_META_CACHE_TTL = 1800; // 30 min para cidades/bairros
 
@@ -190,21 +191,38 @@ async function handleHealth(request, env) {
   );
 }
 
-async function handleCities(request, env, ctx) {
-  const ttl = Number(env.META_CACHE_TTL || DEFAULT_META_CACHE_TTL);
+async function handleCities(request, env, ctx, url) {
+  const qRaw = (url?.searchParams?.get("q") || "").trim();
+  const qClean = qRaw.replace(/[*(),]/g, "").slice(0, 60);
+  const limitReq = Number(url?.searchParams?.get("limit") || (qClean ? 40 : 120));
+  const limit = Number.isFinite(limitReq) ? Math.max(1, Math.min(Math.trunc(limitReq), 1000)) : 120;
+
+  const ttl = qClean ? 300 : Number(env.META_CACHE_TTL || DEFAULT_META_CACHE_TTL);
   return withEdgeCache(request, ctx, ttl, async () => {
+    const searchFilter = qClean
+      ? `&or=(nome.ilike.*${encodeURIComponent(qClean)}*,uf.ilike.*${encodeURIComponent(qClean)}*,slug.ilike.*${encodeURIComponent(qClean)}*)`
+      : "";
+
     const rows = await sbFetch(
       env,
-      "/rest/v1/cities?select=slug,nome,uf,regiao,rotulo,capital,lat,lng,zoom,timezone,ativa,updated_at&ativa=eq.true&order=capital.desc,nome.asc"
+      `/rest/v1/cities?select=slug,codigo_ibge,nome,uf,regiao,rotulo,capital,populacao,prioridade_coleta,lat,lng,zoom,timezone,ativa,updated_at&ativa=eq.true${searchFilter}&order=capital.desc,populacao.desc,nome.asc&limit=${limit}`
+    ).catch(() =>
+      sbFetch(
+        env,
+        `/rest/v1/cities?select=slug,nome,uf,regiao,rotulo,capital,lat,lng,zoom,timezone,ativa,updated_at&ativa=eq.true${searchFilter}&order=capital.desc,nome.asc&limit=${limit}`
+      )
     );
 
     const cidades = (rows || []).map((c) => ({
       slug: c.slug,
+      codigo_ibge: c.codigo_ibge || null,
       nome: c.nome,
       uf: c.uf,
       regiao: c.regiao,
       rotulo: c.rotulo || `${c.nome} — ${c.uf}`,
       capital: Boolean(c.capital),
+      populacao: Number(c.populacao) || 0,
+      prioridade_coleta: Number(c.prioridade_coleta) || (c.capital ? 1 : 3),
       centro: { lat: c.lat, lng: c.lng },
       zoom: c.zoom || 12,
       timezone: c.timezone || "America/Sao_Paulo",
@@ -221,12 +239,13 @@ async function handleCities(request, env, ctx) {
       {
         atualizado_em: newest,
         cidade_padrao: env.DEFAULT_CITY_SLUG || cidades[0]?.slug || "campo-grande-ms",
+        busca: qClean || null,
         cidades,
       },
       {
         request,
         env,
-        cacheControl: `public, max-age=300, s-maxage=${ttl}`,
+        cacheControl: `public, max-age=180, s-maxage=${ttl}`,
       }
     );
   });
@@ -291,8 +310,8 @@ async function handleFeed(request, env, ctx, url) {
   const slug = (url.searchParams.get("cidade") || "").trim().toLowerCase();
   const escopoRaw = (url.searchParams.get("escopo") || "crime").trim().toLowerCase();
   const escopo = ["crime", "evento", "transito"].includes(escopoRaw) ? escopoRaw : "crime";
-  const daysReq = Number(url.searchParams.get("days") || MAX_PUBLIC_DAYS);
-  const days = Number.isFinite(daysReq) ? Math.max(1, Math.min(Math.trunc(daysReq), MAX_PUBLIC_DAYS)) : MAX_PUBLIC_DAYS;
+  const daysReq = Number(url.searchParams.get("days") || DEFAULT_PUBLIC_DAYS);
+  const days = Number.isFinite(daysReq) ? Math.max(1, Math.min(Math.trunc(daysReq), MAX_PUBLIC_DAYS)) : DEFAULT_PUBLIC_DAYS;
   const limitReq = Number(url.searchParams.get("limit") || 500);
   const limit = Number.isFinite(limitReq) ? Math.max(1, Math.min(Math.trunc(limitReq), 1000)) : 500;
 
@@ -338,9 +357,81 @@ async function handleFeed(request, env, ctx, url) {
   });
 }
 
-async function handleFederalPf(request, env, ctx, url) {
+async function handleOverview(request, env, ctx, url) {
+  const daysReq = Number(url.searchParams.get("days") || DEFAULT_PUBLIC_DAYS);
+  const days = Number.isFinite(daysReq) ? Math.max(1, Math.min(Math.trunc(daysReq), MAX_PUBLIC_DAYS)) : DEFAULT_PUBLIC_DAYS;
+  const escopoRaw = (url.searchParams.get("escopo") || "all").trim().toLowerCase();
+  const escopo = ["all", "crime", "transito", "evento"].includes(escopoRaw) ? escopoRaw : "all";
+  const uf = (url.searchParams.get("uf") || "").trim().toUpperCase().replace(/[^A-Z]/g, "").slice(0, 2);
+
+  return withEdgeCache(request, ctx, 600, async () => {
+    const rows = await sbFetch(env, "/rest/v1/rpc/get_national_overview", {
+      method: "POST",
+      body: {
+        p_days: days,
+        p_escopo: escopo,
+        p_uf: uf || null,
+      },
+    });
+
+    return jsonResponse(
+      {
+        ok: true,
+        atualizado_em: new Date().toISOString(),
+        janela_dias: days,
+        escopo,
+        uf: uf || null,
+        cidades: Array.isArray(rows) ? rows : [],
+      },
+      {
+        request,
+        env,
+        cacheControl: "public, max-age=180, s-maxage=600",
+      }
+    );
+  });
+}
+
+async function handleNeighborhoodStats(request, env, ctx, url) {
+  const slug = (url.searchParams.get("cidade") || "").trim().toLowerCase();
+  if (!slug || !/^[a-z0-9-]+$/.test(slug)) {
+    return jsonResponse({ error: "Parâmetro 'cidade' inválido." }, { status: 400, request, env });
+  }
   const daysReq = Number(url.searchParams.get("days") || MAX_PUBLIC_DAYS);
   const days = Number.isFinite(daysReq) ? Math.max(1, Math.min(Math.trunc(daysReq), MAX_PUBLIC_DAYS)) : MAX_PUBLIC_DAYS;
+  const escopoRaw = (url.searchParams.get("escopo") || "all").trim().toLowerCase();
+  const escopo = ["all", "crime", "transito", "evento"].includes(escopoRaw) ? escopoRaw : "all";
+
+  return withEdgeCache(request, ctx, 600, async () => {
+    const rows = await sbFetch(env, "/rest/v1/rpc/get_neighborhood_stats", {
+      method: "POST",
+      body: {
+        p_city_slug: slug,
+        p_days: days,
+        p_escopo: escopo,
+      },
+    });
+
+    return jsonResponse(
+      {
+        ok: true,
+        cidade: slug,
+        janela_dias: days,
+        escopo,
+        bairros: Array.isArray(rows) ? rows : [],
+      },
+      {
+        request,
+        env,
+        cacheControl: "public, max-age=180, s-maxage=600",
+      }
+    );
+  });
+}
+
+async function handleFederalPf(request, env, ctx, url) {
+  const daysReq = Number(url.searchParams.get("days") || DEFAULT_PUBLIC_DAYS);
+  const days = Number.isFinite(daysReq) ? Math.max(1, Math.min(Math.trunc(daysReq), MAX_PUBLIC_DAYS)) : DEFAULT_PUBLIC_DAYS;
   const sinceIso = new Date(Date.now() - days * 86400000).toISOString();
   const ttl = Number(env.FEED_CACHE_TTL || DEFAULT_FEED_CACHE_TTL);
 
@@ -506,7 +597,7 @@ async function handleStatus(request, env, ctx) {
         env,
         "/rest/v1/ingestion_runs?select=run_id,worker_name,regiao,escopo,status,started_at,finished_at,itens_lidos,itens_llm,novos,duplicados,tokens_groq,tokens_gemini,google_geo_calls&order=started_at.desc&limit=15"
       ),
-      sbFetch(env, "/rest/v1/cities?select=slug,ativa&ativa=eq.true&limit=200"),
+      sbFetch(env, "/rest/v1/cities?select=slug&ativa=eq.true&limit=6000"),
       sbFetch(env, "/rest/v1/sources?select=id,ativa,falhas_consecutivas&limit=1000"),
       sbFetch(env, "/rest/v1/rpc/get_monthly_google_geo_calls", { method: "POST", body: {} }).catch(() => 0),
     ]);
@@ -566,7 +657,13 @@ export default {
         return await handleStatus(request, env, ctx);
       }
       if (request.method === "GET" && path === "/api/cities") {
-        return await handleCities(request, env, ctx);
+        return await handleCities(request, env, ctx, url);
+      }
+      if (request.method === "GET" && path === "/api/overview") {
+        return await handleOverview(request, env, ctx, url);
+      }
+      if (request.method === "GET" && path === "/api/stats") {
+        return await handleNeighborhoodStats(request, env, ctx, url);
       }
       if (request.method === "GET" && path === "/api/city-geo") {
         return await handleCityGeo(request, env, ctx, (url.searchParams.get("cidade") || "").trim().toLowerCase());

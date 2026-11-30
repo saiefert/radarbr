@@ -21,6 +21,7 @@ if str(SCRIPTS_DIR) not in sys.path:
 
 import ingest_worker  # noqa: E402
 import radarbr_lib as lib  # noqa: E402
+import seed_brazil_municipalities as br_seed  # noqa: E402
 import seed_neighborhoods_ibge as nb_seed  # noqa: E402
 import struct  # noqa: E402
 
@@ -338,6 +339,35 @@ class TestDedupClusteringAndGeocoding(unittest.TestCase):
         coords = poly["coordinates"][0]
         self.assertEqual(coords[0], coords[-1])
         self.assertEqual(len(coords), 5)  # 4 vertices + fechamento (ponto colinear removido)
+
+    def test_city_update_priority_order_capitals_then_population(self) -> None:
+        sample = [
+            {"slug": "campinas-sp", "nome": "Campinas", "capital": False, "populacao": 1139047},
+            {"slug": "palmas-to", "nome": "Palmas", "capital": True, "populacao": 302692},
+            {"slug": "maringa-pr", "nome": "Maringá", "capital": False, "populacao": 409657},
+            {"slug": "sao-paulo-sp", "nome": "São Paulo", "capital": True, "populacao": 11451999},
+            {"slug": "campo-grande-ms", "nome": "Campo Grande", "capital": True, "populacao": 898100},
+            {"slug": "bonito-ms", "nome": "Bonito", "capital": False, "populacao": 23659},
+        ]
+        ordered = [c["slug"] for c in br_seed.sort_cities_by_update_priority(sample)]
+        self.assertEqual(
+            ordered,
+            ["sao-paulo-sp", "campo-grande-ms", "palmas-to", "campinas-sp", "maringa-pr", "bonito-ms"],
+        )
+        self.assertEqual(ordered, [c["slug"] for c in ingest_worker.sort_cities_by_priority(sample)])
+
+    def test_match_city_from_text_homonym_uf_disambiguation(self) -> None:
+        cities = {
+            "campo-grande-al": {"slug": "campo-grande-al", "nome": "Campo Grande", "uf": "AL", "capital": False, "populacao": 8142},
+            "campo-grande-ms": {"slug": "campo-grande-ms", "nome": "Campo Grande", "uf": "MS", "capital": True, "populacao": 898100},
+        }
+        hit_al = ingest_worker.match_city_from_text("Polícia Federal cumpre mandado em Campo Grande - AL", cities)
+        hit_default = ingest_worker.match_city_from_text("Polícia Federal cumpre mandado em Campo Grande hoje", cities)
+        self.assertIsNotNone(hit_al)
+        self.assertIsNotNone(hit_default)
+        assert hit_al is not None and hit_default is not None
+        self.assertEqual(hit_al["slug"], "campo-grande-al")
+        self.assertEqual(hit_default["slug"], "campo-grande-ms")
 
 
 class TestGoldenDatasetIntegrity(unittest.TestCase):
