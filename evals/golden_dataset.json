@@ -547,6 +547,176 @@
       }
     },
     {
+      "id": "sv-01",
+      "city_label": "Campo Grande - MS",
+      "target_escopo": "servicos",
+      "default_esfera": "municipal",
+      "titulo": "Energisa fará desligamento programado no bairro Tiradentes nesta quinta-feira",
+      "resumo": "Fornecimento de energia será interrompido das 8h às 12h para manutenção da rede elétrica.",
+      "fonte": "Campo Grande News",
+      "data_local": "2026-04-09",
+      "hora_local": "09:10",
+      "expected": {
+        "relevant": true,
+        "escopo": "servicos",
+        "tipo": "falta_energia",
+        "bairro": "Tiradentes"
+      }
+    },
+    {
+      "id": "sv-02",
+      "city_label": "Campo Grande - MS",
+      "target_escopo": "servicos",
+      "default_esfera": "municipal",
+      "titulo": "Rompimento de adutora deixa moradores das Moreninhas sem água",
+      "resumo": "Águas Guariroba informou que o abastecimento deve ser normalizado até a noite.",
+      "fonte": "Midiamax",
+      "data_local": "2026-04-10",
+      "hora_local": "07:45",
+      "expected": {
+        "relevant": true,
+        "escopo": "servicos",
+        "tipo": "falta_agua",
+        "bairro": "Moreninhas"
+      }
+    },
+    {
+      "id": "sv-03",
+      "city_label": "Campo Grande - MS",
+      "target_escopo": "servicos",
+      "default_esfera": "municipal",
+      "titulo": "Trecho da Rua 14 de Julho será interditado para obras de revitalização",
+      "resumo": "Agetran orienta motoristas a usar a Avenida Afonso Pena como desvio a partir de segunda-feira.",
+      "fonte": "Prefeitura de Campo Grande",
+      "data_local": "2026-04-10",
+      "hora_local": "11:00",
+      "expected": {
+        "relevant": true,
+        "escopo": "servicos",
+        "tipo": "interdicao",
+        "bairro": ""
+      }
+    },
+    {
+      "id": "sv-04",
+      "city_label": "Maringá - PR",
+      "target_escopo": "servicos",
+      "default_esfera": "municipal",
+      "titulo": "Prefeitura inicia recape asfáltico na Zona 7 nesta semana",
+      "resumo": "Serviço de pavimentação deve durar 15 dias e inclui nova sinalização.",
+      "fonte": "GMC Online",
+      "data_local": "2026-04-10",
+      "hora_local": "14:20",
+      "expected": {
+        "relevant": true,
+        "escopo": "servicos",
+        "tipo": "obra",
+        "bairro": "Zona 7"
+      }
+    },
+    {
+      "id": "sv-05",
+      "city_label": "Maringá - PR",
+      "target_escopo": "servicos",
+      "default_esfera": "municipal",
+      "titulo": "Cata-treco passa por bairros da região norte a partir de sábado",
+      "resumo": "Moradores devem deixar móveis velhos e entulho na calçada até as 7h.",
+      "fonte": "Prefeitura de Maringá",
+      "data_local": "2026-04-10",
+      "hora_local": "16:00",
+      "expected": {
+        "relevant": true,
+        "escopo": "servicos",
+        "tipo": "zeladoria",
+        "bairro": ""
+      }
+    },
+    {
+      "id": "cl-01",
+      "city_label": "Campo Grande - MS",
+      "target_escopo": "clima",
+      "default_esfera": "municipal",
+      "titulo": "Defesa Civil emite alerta de temporal com ventos de até 80 km/h para Campo Grande",
+      "resumo": "Inmet prevê chuva forte, raios e possibilidade de queda de árvores até a madrugada.",
+      "fonte": "Campo Grande News",
+      "data_local": "2026-04-10",
+      "hora_local": "15:30",
+      "expected": {
+        "relevant": true,
+        "escopo": "clima",
+        "tipo": "temporal",
+        "bairro": ""
+      }
+    },
+    {
+      "id": "cl-02",
+      "city_label": "Campo Grande - MS",
+      "target_escopo": "clima",
+      "default_esfera": "municipal",
+      "titulo": "Chuva forte deixa ruas alagadas no bairro Coronel Antonino",
+      "resumo": "Córrego transbordou e moradores registraram água dentro de casas.",
+      "fonte": "Midiamax",
+      "data_local": "2026-04-10",
+      "hora_local": "19:05",
+      "expected": {
+        "relevant": true,
+        "escopo": "clima",
+        "tipo": "alagamento",
+        "bairro": "Coronel Antonino"
+      }
+    },
+    {
+      "id": "cl-03",
+      "city_label": "Maringá - PR",
+      "target_escopo": "clima",
+      "default_esfera": "municipal",
+      "titulo": "Granizo atinge Maringá e danifica telhados de casas",
+      "resumo": "Defesa Civil distribuiu lonas para famílias afetadas na tarde de domingo.",
+      "fonte": "GMC Online",
+      "data_local": "2026-04-12",
+      "hora_local": "17:40",
+      "expected": {
+        "relevant": true,
+        "escopo": "clima",
+        "tipo": "granizo",
+        "bairro": ""
+      }
+    },
+    {
+      "id": "cl-04",
+      "city_label": "Campo Grande - MS",
+      "target_escopo": "clima",
+      "default_esfera": "municipal",
+      "titulo": "Inmet alerta para baixa umidade do ar e onda de calor em Mato Grosso do Sul",
+      "resumo": "Umidade relativa pode ficar abaixo de 20% nas tardes desta semana.",
+      "fonte": "Correio do Estado",
+      "data_local": "2026-04-10",
+      "hora_local": "08:00",
+      "expected": {
+        "relevant": true,
+        "escopo": "clima",
+        "tipo": "calor_seca",
+        "bairro": ""
+      }
+    },
+    {
+      "id": "nr-07",
+      "city_label": "Campo Grande - MS",
+      "target_escopo": "clima",
+      "default_esfera": "municipal",
+      "titulo": "Previsão do tempo: fim de semana terá sol entre nuvens em Campo Grande",
+      "resumo": "Temperaturas variam entre 19°C e 31°C, sem previsão de chuva.",
+      "fonte": "Portal Local",
+      "data_local": "2026-04-10",
+      "hora_local": "06:30",
+      "expected": {
+        "relevant": false,
+        "escopo": "clima",
+        "tipo": "outro_clima",
+        "bairro": ""
+      }
+    },
+    {
       "id": "nr-01",
       "city_label": "Campo Grande - MS",
       "target_escopo": "crime",

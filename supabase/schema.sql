@@ -73,7 +73,7 @@ CREATE TABLE IF NOT EXISTS public.sources (
   id                    BIGSERIAL PRIMARY KEY,
   city_slug             TEXT REFERENCES public.cities(slug) ON DELETE CASCADE, -- NULL para fontes nacionais (PF/PRF)
   nome                  TEXT NOT NULL,
-  escopo                TEXT NOT NULL CHECK (escopo IN ('local', 'pc', 'pm', 'ssp', 'pf', 'prf', 'cultura', 'esporte', 'prefeitura')),
+  escopo                TEXT NOT NULL CHECK (escopo IN ('local', 'pc', 'pm', 'ssp', 'pf', 'prf', 'cultura', 'esporte', 'prefeitura', 'energia', 'agua', 'defesa_civil', 'obras')),
   tipo_coleta           TEXT NOT NULL CHECK (tipo_coleta IN ('rss', 'gnews_rss', 'html', 'ckan', 'xlsx', 'csv', 'json_api', 'playwright')),
   url                   TEXT NOT NULL,
   config_json           JSONB NOT NULL DEFAULT '{}'::jsonb,
@@ -97,7 +97,7 @@ CREATE INDEX IF NOT EXISTS idx_sources_escopo ON public.sources (escopo) WHERE a
 CREATE TABLE IF NOT EXISTS public.occurrences (
   id                TEXT PRIMARY KEY, -- Slug estável ou UUID
   city_slug         TEXT REFERENCES public.cities(slug) ON DELETE SET NULL, -- Pode ser NULL se operação PF abranger o Brasil inteiro
-  escopo            TEXT NOT NULL DEFAULT 'crime' CHECK (escopo IN ('crime', 'evento', 'transito')),
+  escopo            TEXT NOT NULL DEFAULT 'crime' CHECK (escopo IN ('crime', 'evento', 'transito', 'servicos', 'clima')),
   esfera            TEXT NOT NULL DEFAULT 'municipal' CHECK (esfera IN ('municipal', 'estadual', 'federal')),
   tipo              TEXT NOT NULL, -- Categorias de crime, evento (show_musica, teatro_standup, esporte_corrida, festival_feira, ...) ou trânsito
   titulo            TEXT NOT NULL,
@@ -123,7 +123,7 @@ CREATE TABLE IF NOT EXISTS public.occurrences (
   geo_fonte         TEXT NOT NULL DEFAULT 'manual' CHECK (geo_fonte IN ('cache', 'ibge', 'osm', 'google', 'ssp_oficial', 'manual')),
 
   -- Metadados e procedência
-  origem            TEXT NOT NULL DEFAULT 'midia' CHECK (origem IN ('midia', 'nota_policial', 'microdado_ssp', 'agenda_oficial')),
+  origem            TEXT NOT NULL DEFAULT 'midia' CHECK (origem IN ('midia', 'nota_policial', 'microdado_ssp', 'agenda_oficial', 'alerta_inmet', 'concessionaria')),
   gratuito          BOOLEAN, -- Relevante para escopo='evento'
   gravidade         TEXT CHECK (gravidade IS NULL OR gravidade IN ('fatal', 'grave', 'leve', 'sem_vitimas')), -- Relevante para escopo='transito'
   fonte_principal   TEXT NOT NULL DEFAULT '',
@@ -219,7 +219,7 @@ CREATE TABLE IF NOT EXISTS public.ingestion_runs (
   run_id            UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   worker_name       TEXT NOT NULL, -- Ex.: "gha-crimes-sudeste", "gha-eventos-all", "local-bot-pc"
   regiao            TEXT,
-  escopo            TEXT NOT NULL DEFAULT 'crime' CHECK (escopo IN ('crime', 'evento', 'transito', 'pf', 'ssp', 'mixed')),
+  escopo            TEXT NOT NULL DEFAULT 'crime' CHECK (escopo IN ('crime', 'evento', 'transito', 'servicos', 'clima', 'pf', 'ssp', 'mixed')),
   status            TEXT NOT NULL DEFAULT 'running' CHECK (status IN ('running', 'ok', 'partial', 'error')),
   started_at        TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   finished_at       TIMESTAMPTZ,
@@ -234,6 +234,26 @@ CREATE TABLE IF NOT EXISTS public.ingestion_runs (
 );
 
 CREATE INDEX IF NOT EXISTS idx_ingestion_runs_started ON public.ingestion_runs (started_at DESC);
+
+-- Migração idempotente de CHECK constraints para projetos Supabase existentes (Entrega C)
+DO $$
+BEGIN
+  ALTER TABLE public.sources DROP CONSTRAINT IF EXISTS sources_escopo_check;
+  ALTER TABLE public.sources ADD CONSTRAINT sources_escopo_check
+    CHECK (escopo IN ('local', 'pc', 'pm', 'ssp', 'pf', 'prf', 'cultura', 'esporte', 'prefeitura', 'energia', 'agua', 'defesa_civil', 'obras'));
+
+  ALTER TABLE public.occurrences DROP CONSTRAINT IF EXISTS occurrences_escopo_check;
+  ALTER TABLE public.occurrences ADD CONSTRAINT occurrences_escopo_check
+    CHECK (escopo IN ('crime', 'evento', 'transito', 'servicos', 'clima'));
+
+  ALTER TABLE public.occurrences DROP CONSTRAINT IF EXISTS occurrences_origem_check;
+  ALTER TABLE public.occurrences ADD CONSTRAINT occurrences_origem_check
+    CHECK (origem IN ('midia', 'nota_policial', 'microdado_ssp', 'agenda_oficial', 'alerta_inmet', 'concessionaria'));
+
+  ALTER TABLE public.ingestion_runs DROP CONSTRAINT IF EXISTS ingestion_runs_escopo_check;
+  ALTER TABLE public.ingestion_runs ADD CONSTRAINT ingestion_runs_escopo_check
+    CHECK (escopo IN ('crime', 'evento', 'transito', 'servicos', 'clima', 'pf', 'ssp', 'mixed'));
+END $$;
 
 -- ----------------------------------------------------------------------------
 -- 8. FUNÇÕES AUXILIARES (Cota Google + Feed 90d + Overview Nacional + Stats)
@@ -320,9 +340,9 @@ AS $$
   WHERE o.city_slug = p_city_slug
     AND o.escopo = p_escopo
     AND (
-      (p_escopo <> 'evento' AND o.data_hora_utc >= NOW() - make_interval(days => GREATEST(1, LEAST(p_days, 90))))
+      (p_escopo NOT IN ('evento', 'clima', 'servicos') AND o.data_hora_utc >= NOW() - make_interval(days => GREATEST(1, LEAST(p_days, 90))))
       OR
-      (p_escopo = 'evento' AND (
+      (p_escopo IN ('evento', 'clima', 'servicos') AND (
         COALESCE(o.data_fim_local, o.data_local) >= CURRENT_DATE
         OR o.data_hora_utc >= NOW() - make_interval(days => GREATEST(1, LEAST(p_days, 90)))
       ))
@@ -333,6 +353,10 @@ AS $$
     o.data_hora_utc DESC
   LIMIT GREATEST(1, LEAST(p_limit, 1000));
 $$;
+
+-- Entrega C adicionou as colunas servicos/clima ao retorno: Postgres não permite CREATE OR REPLACE
+-- quando o tipo de retorno muda, então removemos a versão anterior antes (idempotente).
+DROP FUNCTION IF EXISTS public.get_national_overview(INTEGER, TEXT, TEXT);
 
 CREATE OR REPLACE FUNCTION public.get_national_overview(
   p_days INTEGER DEFAULT 30,
@@ -351,7 +375,9 @@ RETURNS TABLE (
   total       INTEGER,
   crimes      INTEGER,
   transito    INTEGER,
-  eventos     INTEGER
+  eventos     INTEGER,
+  servicos    INTEGER,
+  clima       INTEGER
 )
 LANGUAGE sql
 STABLE
@@ -369,7 +395,9 @@ AS $$
     COUNT(o.id)::INTEGER AS total,
     COUNT(o.id) FILTER (WHERE o.escopo = 'crime')::INTEGER AS crimes,
     COUNT(o.id) FILTER (WHERE o.escopo = 'transito')::INTEGER AS transito,
-    COUNT(o.id) FILTER (WHERE o.escopo = 'evento')::INTEGER AS eventos
+    COUNT(o.id) FILTER (WHERE o.escopo = 'evento')::INTEGER AS eventos,
+    COUNT(o.id) FILTER (WHERE o.escopo = 'servicos')::INTEGER AS servicos,
+    COUNT(o.id) FILTER (WHERE o.escopo = 'clima')::INTEGER AS clima
   FROM public.occurrences o
   JOIN public.cities c ON c.slug = o.city_slug
   WHERE o.data_hora_utc >= NOW() - make_interval(days => GREATEST(1, LEAST(p_days, 90)))
@@ -379,6 +407,8 @@ AS $$
   ORDER BY c.capital DESC, c.populacao DESC, COUNT(o.id) DESC
   LIMIT 1500;
 $$;
+
+DROP FUNCTION IF EXISTS public.get_neighborhood_stats(TEXT, INTEGER, TEXT);
 
 CREATE OR REPLACE FUNCTION public.get_neighborhood_stats(
   p_city_slug TEXT,
@@ -391,6 +421,8 @@ RETURNS TABLE (
   crimes        INTEGER,
   transito      INTEGER,
   eventos       INTEGER,
+  servicos      INTEGER,
+  clima         INTEGER,
   street_exact  INTEGER
 )
 LANGUAGE sql
@@ -403,6 +435,8 @@ AS $$
     COUNT(*) FILTER (WHERE o.escopo = 'crime')::INTEGER AS crimes,
     COUNT(*) FILTER (WHERE o.escopo = 'transito')::INTEGER AS transito,
     COUNT(*) FILTER (WHERE o.escopo = 'evento')::INTEGER AS eventos,
+    COUNT(*) FILTER (WHERE o.escopo = 'servicos')::INTEGER AS servicos,
+    COUNT(*) FILTER (WHERE o.escopo = 'clima')::INTEGER AS clima,
     COUNT(*) FILTER (WHERE o.precisao = 'rua')::INTEGER AS street_exact
   FROM public.occurrences o
   WHERE o.city_slug = p_city_slug
@@ -424,7 +458,7 @@ DECLARE
 BEGIN
   DELETE FROM public.occurrences
   WHERE data_hora_utc < NOW() - make_interval(days => GREATEST(30, p_keep_days))
-    AND (escopo <> 'evento' OR COALESCE(data_fim_local, data_local) < CURRENT_DATE - INTERVAL '7 days');
+    AND (escopo NOT IN ('evento', 'servicos', 'clima') OR COALESCE(data_fim_local, data_local) < CURRENT_DATE - INTERVAL '7 days');
   GET DIAGNOSTICS deleted_count = ROW_COUNT;
   RETURN deleted_count;
 END;

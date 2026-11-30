@@ -1,4 +1,4 @@
-name: RadarBR — Coleta Horária (Crimes, Trânsito & PF)
+name: RadarBR — Coleta Horária (Crimes, Trânsito, Serviços, Clima & PF)
 
 on:
   schedule:
@@ -10,7 +10,7 @@ on:
         required: false
         default: ""
       escopo:
-        description: "Escopo: all, crime, transito ou pf"
+        description: "Escopo: all, crime, transito, servicos, clima ou pf"
         required: false
         default: "all"
         type: choice
@@ -18,6 +18,8 @@ on:
           - all
           - crime
           - transito
+          - servicos
+          - clima
           - pf
 
 permissions:
@@ -31,7 +33,7 @@ jobs:
   ingest-regioes:
     if: ${{ github.event_name != 'workflow_dispatch' || inputs.escopo != 'pf' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 18
     strategy:
       fail-fast: false
       matrix:
@@ -50,7 +52,7 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Executar coleta regional (Crimes & Trânsito)
+      - name: Executar coleta regional (Crimes, Trânsito, Serviços & Clima)
         if: ${{ inputs.cidade == '' || matrix.regiao == 'centro-oeste' }}
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
@@ -77,6 +79,19 @@ jobs:
               --max-per-source 8 \
               --max-llm 40 \
               --worker-name "gha-transito-${{ matrix.regiao }}"
+            # Entrega C — alertas de clima/Defesa Civil e serviços essenciais (cortes, obras, interdições)
+            python scripts/ingest_worker.py \
+              --regiao "${{ matrix.regiao }}" \
+              --escopo "clima" \
+              --max-per-source 6 \
+              --max-llm 25 \
+              --worker-name "gha-clima-${{ matrix.regiao }}"
+            python scripts/ingest_worker.py \
+              --regiao "${{ matrix.regiao }}" \
+              --escopo "servicos" \
+              --max-per-source 6 \
+              --max-llm 30 \
+              --worker-name "gha-servicos-${{ matrix.regiao }}"
           fi
 
   ingest-federal-pf:

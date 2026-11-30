@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>RadarBR — Radar Urbano por Cidade &amp; Bairro</title>
-  <meta name="description" content="Mapa interativo em tempo real com segurança, trânsito, eventos e estatísticas por bairro nas cidades do Brasil.">
+  <meta name="description" content="Mapa interativo em tempo real com segurança, trânsito, eventos, serviços essenciais, alertas de clima e estatísticas por bairro nas cidades do Brasil.">
   <!-- Opcional: informe a URL do seu Cloudflare Worker (ex: https://radarbr-api.seu-subdominio.workers.dev) -->
   <meta name="radarbr-api-base" content="">
   <meta name="theme-color" content="#0f172a">
@@ -208,12 +208,8 @@
           <span>Enquadrar</span>
         </button>
 
-        <span class="map-legend-inline">
-          <span class="map-legend-chip"><span class="map-legend-shape map-legend-shape--crime"></span>Segurança</span>
-          <span class="map-legend-chip"><span class="map-legend-shape map-legend-shape--traffic"></span>Trânsito</span>
-          <span class="map-legend-chip"><span class="map-legend-shape map-legend-shape--evento"></span>Eventos</span>
-          <span class="map-legend-chip"><span class="map-legend-shape map-legend-shape--approx"></span>Aprox.</span>
-        </span>
+        <!-- Rendered by app.js: shows only the active layer (Crimes, Trânsito, Eventos, Serviços or Clima) -->
+        <span class="map-legend-inline" id="mapLegend"></span>
       </div>
     </section>
   </main>

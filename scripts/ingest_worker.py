@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-RadarBR — Worker de Coleta Automática (Crimes, PC/PM/PF, Trânsito & Eventos).
+RadarBR — Worker de Coleta Automática (Crimes, PC/PM/PF, Trânsito, Eventos, Serviços & Clima).
 
 Pipeline 100% gratuito (Python stdlib + Supabase privado + Groq/Gemini Free + OSM/Google):
   1. Carrega cidades e fontes ativas de `public.sources` (filtrado por região/cidade/escopo).
@@ -16,6 +16,8 @@ Uso:
   python scripts/ingest_worker.py --regiao centro-oeste --escopo crime
   python scripts/ingest_worker.py --escopo pf
   python scripts/ingest_worker.py --regiao sul --escopo evento
+  python scripts/ingest_worker.py --regiao sudeste --escopo servicos
+  python scripts/ingest_worker.py --regiao sul --escopo clima
 """
 
 from __future__ import annotations
@@ -169,6 +171,10 @@ def source_matches_scope(src: dict[str, Any], wanted_escopo: str) -> bool:
         return target in ("transito", "mixed")
     if wanted_escopo == "crime":
         return target in ("crime", "mixed") or src_escopo in ("pc", "pm", "ssp")
+    if wanted_escopo == "servicos":
+        return target == "servicos" or src_escopo in ("energia", "agua", "obras")
+    if wanted_escopo == "clima":
+        return target == "clima" or src_escopo == "defesa_civil"
     return True
 
 
@@ -313,7 +319,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="RadarBR — Worker de coleta automática horária.")
     parser.add_argument("--regiao", default="all", choices=["all", "norte", "nordeste", "centro-oeste", "sudeste", "sul"])
     parser.add_argument("--cidade", default="", help="Slug específico de uma cidade (ex.: campo-grande-ms).")
-    parser.add_argument("--escopo", default="all", choices=["all", "crime", "transito", "evento", "pf"])
+    parser.add_argument("--escopo", default="all", choices=["all", "crime", "transito", "evento", "servicos", "clima", "pf"])
     parser.add_argument("--max-per-source", type=int, default=12, help="Máximo de itens lidos por feed.")
     parser.add_argument("--max-llm", type=int, default=120, help="Máximo de itens enviados ao LLM por execução.")
     parser.add_argument("--batch-size", type=int, default=10, help="Tamanho do lote por chamada LLM.")
@@ -536,8 +542,8 @@ def main() -> int:
                 resolved_slug = resolved_city["slug"] if resolved_city else None
                 occ_escopo = cls["escopo"]
 
-                # Se a execução pediu escopo específico (crime/transito/evento), respeita
-                if args.escopo in ("crime", "transito", "evento") and occ_escopo != args.escopo:
+                # Se a execução pediu escopo específico (crime/transito/evento/servicos/clima), respeita
+                if args.escopo in ("crime", "transito", "evento", "servicos", "clima") and occ_escopo != args.escopo:
                     stats["descartados"] += 1
                     continue
 

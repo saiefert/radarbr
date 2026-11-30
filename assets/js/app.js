@@ -241,6 +241,92 @@
     },
   };
 
+  // Essential services catalog (Entrega C): outages, works, closures, municipal upkeep
+  const SERVICE_TYPES = {
+    falta_energia: {
+      id: "falta_energia", label: "Energia", short: "Corte ou falta de luz, desligamento programado", color: "#a16207",
+      icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 3.5L5.5 13h6l-1 7.5L18.5 11h-6l.5-7.5z"/></svg>`,
+    },
+    falta_agua: {
+      id: "falta_agua", label: "Água", short: "Falta d'água, manutenção de rede, rodízio", color: "#0369a1",
+      icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5s6 6.4 6 10.6a6 6 0 0 1-12 0c0-4.2 6-10.6 6-10.6z"/><path d="M9.2 14.5a2.8 2.8 0 0 0 2.8 2.8"/></svg>`,
+    },
+    obra: {
+      id: "obra", label: "Obras", short: "Asfalto, recape, praças, UBS, escolas", color: "#c2410c",
+      icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.8 4h4.4l4.3 15.5h-13L9.8 4z"/><path d="M8.3 9.5h7.4M6.9 14.5h10.2M3.5 19.5h17"/></svg>`,
+    },
+    interdicao: {
+      id: "interdicao", label: "Interdição", short: "Rua fechada, desvio, mudança de mão", color: "#b91c1c",
+      icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="7" width="17" height="6" rx="1"/><path d="M8 7l-3 6M13 7l-3 6M18 7l-3 6M6.5 13v6.5M17.5 13v6.5"/></svg>`,
+    },
+    zeladoria: {
+      id: "zeladoria", label: "Zeladoria", short: "Coleta de lixo, cata-treco, poda, iluminação", color: "#15803d",
+      icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 7h15M9.5 7V4.8h5V7M6.5 7l1 12.7h9l1-12.7"/><path d="M10.2 10.5v6M13.8 10.5v6"/></svg>`,
+    },
+    outro_servico: {
+      id: "outro_servico", label: "Outros", short: "Outros avisos de serviço público", color: "#475569",
+      icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 8v4.5"/><circle cx="12" cy="15.6" r="0.8" fill="currentColor" stroke="none"/></svg>`,
+    },
+  };
+
+  // Weather & Civil Defense catalog (Entrega C)
+  const CLIMA_TYPES = {
+    temporal: {
+      id: "temporal", label: "Temporal", short: "Chuva forte, vendaval, raios", color: "#4338ca",
+      icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 15.5a4 4 0 0 1-.5-8 5 5 0 0 1 9.7 1.3 3.4 3.4 0 0 1 .8 6.7"/><path d="M12.8 11.5l-2.3 4h3l-2.3 4"/></svg>`,
+    },
+    alagamento: {
+      id: "alagamento", label: "Alagamento", short: "Ruas alagadas, enchente, transbordo", color: "#0369a1",
+      icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 8.5c1.4 0 1.4-1.3 2.8-1.3s1.4 1.3 2.8 1.3 1.4-1.3 2.9-1.3 1.4 1.3 2.8 1.3 1.4-1.3 2.8-1.3 1.4 1.3 2.9 1.3"/><path d="M3.5 13c1.4 0 1.4-1.3 2.8-1.3s1.4 1.3 2.8 1.3 1.4-1.3 2.9-1.3 1.4 1.3 2.8 1.3 1.4-1.3 2.8-1.3 1.4 1.3 2.9 1.3"/><path d="M3.5 17.5c1.4 0 1.4-1.3 2.8-1.3s1.4 1.3 2.8 1.3 1.4-1.3 2.9-1.3 1.4 1.3 2.8 1.3 1.4-1.3 2.8-1.3 1.4 1.3 2.9 1.3"/></svg>`,
+    },
+    deslizamento: {
+      id: "deslizamento", label: "Deslizamento", short: "Risco geológico, queda de barreira", color: "#92400e",
+      icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 19.5L10 7.5l3.8 6.5 2-2.8 4.7 8.3h-17z"/><circle cx="17.5" cy="6" r="1.3"/><circle cx="20" cy="9.2" r="0.9"/></svg>`,
+    },
+    granizo: {
+      id: "granizo", label: "Granizo", short: "Chuva de granizo", color: "#0f766e",
+      icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 14.5a4 4 0 0 1-.5-8 5 5 0 0 1 9.7 1.3 3.4 3.4 0 0 1 .8 6.7"/><circle cx="8.5" cy="18" r="1" fill="currentColor" stroke="none"/><circle cx="12" cy="20" r="1" fill="currentColor" stroke="none"/><circle cx="15.5" cy="18" r="1" fill="currentColor" stroke="none"/></svg>`,
+    },
+    calor_seca: {
+      id: "calor_seca", label: "Calor / Seca", short: "Onda de calor, baixa umidade, fumaça", color: "#c2410c",
+      icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 14.3V5.5a2 2 0 0 1 4 0v8.8a4 4 0 1 1-4 0z"/><path d="M12 9v7.2"/></svg>`,
+    },
+    outro_clima: {
+      id: "outro_clima", label: "Outros alertas", short: "Outros alertas da Defesa Civil", color: "#475569",
+      icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4.5L4 18.5h16L12 4.5z"/><path d="M12 10v3.8"/><circle cx="12" cy="16.2" r="0.8" fill="currentColor" stroke="none"/></svg>`,
+    },
+  };
+
+  // One registry for every map layer. The layer switcher is EXCLUSIVE: only one domain is ever on the map.
+  const DOMAINS = [
+    {
+      kind: "crimes", escopo: "crime", label: "Crimes", noun: "crimes", color: "#991b1b", catalog: CRIME_TYPES, fallback: "outro", pinCls: "radar-pin--crime",
+      icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5l7 2.8v5.2c0 4.5-3 8.2-7 9.2-4-1-7-4.7-7-9.2V6.3l7-2.8z"/><path d="M12 8.3v4.2"/><circle cx="12" cy="15.6" r="0.9" fill="currentColor" stroke="none"/></svg>`,
+    },
+    {
+      kind: "transito", escopo: "transito", label: "Trânsito", noun: "registros de trânsito", color: "#b45309", catalog: TRAFFIC_TYPES, fallback: "outro", pinCls: "radar-pin--traffic",
+      icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="3" width="8" height="18" rx="3"/><circle cx="12" cy="7.5" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="12" cy="16.5" r="1.3"/></svg>`,
+    },
+    {
+      kind: "eventos", escopo: "evento", label: "Eventos", noun: "eventos", color: "#166534", catalog: EVENT_TYPES, fallback: "outro_evento", pinCls: "radar-pin--evento",
+      activeLabel: "Em cartaz",
+      icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7.5h16v3a1.5 1.5 0 0 0 0 3v3H4v-3a1.5 1.5 0 0 0 0-3v-3z"/><path d="M14.5 7.5v9" stroke-dasharray="1.6 2"/></svg>`,
+    },
+    {
+      kind: "servicos", escopo: "servicos", label: "Serviços", noun: "avisos de serviço", color: "#1d4ed8", catalog: SERVICE_TYPES, fallback: "outro_servico", pinCls: "radar-pin--servico",
+      activeLabel: "Em andamento",
+      icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.7 6.3a4 4 0 0 0-5.3 5.2l-4.9 4.8a1.6 1.6 0 0 0 2.3 2.3l4.8-4.9a4 4 0 0 0 5.2-5.3l-2.4 2.4-2.1-.4-.4-2.1 2.8-2z"/></svg>`,
+    },
+    {
+      kind: "clima", escopo: "clima", label: "Clima", noun: "alertas", color: "#6d28d9", catalog: CLIMA_TYPES, fallback: "outro_clima", pinCls: "radar-pin--clima",
+      activeLabel: "Alerta vigente",
+      icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 15a4 4 0 0 1-.5-8 5 5 0 0 1 9.7 1.3A3.4 3.4 0 0 1 17 15H7z"/><path d="M9 18l-.8 2M12.5 18l-.8 2M16 18l-.8 2"/></svg>`,
+    },
+  ];
+  const DOMAIN_BY_KIND = Object.fromEntries(DOMAINS.map((d) => [d.kind, d]));
+  // Items in these domains have a start/end period (agenda, scheduled outage, alert validity) and look forward in time
+  const FORWARD_KINDS = new Set(["eventos", "servicos", "clima"]);
+
   const GRAVIDADE_LABELS = { fatal: "Fatal", grave: "Grave", leve: "Leve", sem_vitimas: "Sem vítimas" };
 
   const TIME_WINDOWS = [
@@ -256,7 +342,8 @@
   const state = {
     mobileTab: "mapa", // "mapa" | "bairros" | "relatorios"
     leftTab: "feed", // "feed" | "bairros"
-    activeDomainTab: "crimes", // "crimes" | "transito" | "eventos" — which 2-col grid is displayed
+    // EXCLUSIVE map layer: "crimes" | "transito" | "eventos" | "servicos" | "clima" — map, list and stats show only this one
+    activeDomainTab: DOMAIN_BY_KIND[URL_PARAMS.get("camada")] ? URL_PARAMS.get("camada") : "crimes",
     categoriesCollapsed: false,
     leftPanelCollapsed: false,
 
@@ -271,9 +358,6 @@
     citySearchQuery: "",
     cityHighlightedIndex: 0,
 
-    showCrimes: true,
-    showTraffic: true,
-    showEvents: true,
     showPointsLayer: true,
     showBairrosLayer: false,
 
@@ -291,6 +375,10 @@
     events: [],
     trafficFeed: null,
     traffic: [],
+    servicosFeed: null,
+    servicos: [],
+    climaFeed: null,
+    clima: [],
     overviewCities: [],
     loadedWindowDays: 30,
 
@@ -309,12 +397,9 @@
   let neighborhoodLabelLayer = null;
   let selectedBairroLayer = null;
   let overviewLayer = null;
-  let crimeLayer = null;
-  let eventLayer = null;
-  let trafficLayer = null;
-  const crimeMarkers = new Map();
-  const eventMarkers = new Map();
-  const trafficMarkers = new Map();
+  // Single point layer: only the active domain is ever rendered (no mixing)
+  let pointLayer = null;
+  const pointMarkers = new Map();
   let officialPolygonIndex = [];
 
   const el = {
@@ -367,6 +452,7 @@
     openLeftPanelBtn: document.getElementById("openLeftPanelBtn"),
     openLeftCount: document.getElementById("openLeftCount"),
 
+    mapLegend: document.getElementById("mapLegend"),
     navReportsCount: document.getElementById("navReportsCount"),
     toast: document.getElementById("toast"),
   };
@@ -555,6 +641,30 @@
     if (/\b(familia|infantil|crianca|parque|lazer|piquenique|brinquedo|zoo)\b/.test(text)) return "familia_infantil";
     if (/\b(mutirao|comunidade|vacinacao|adocao|prefeitura|servico|acao social|saude)\b/.test(text)) return "comunidade_acao";
     return "outro_evento";
+  }
+
+  function resolveServiceType(rawTipo) {
+    const norm = normalizeText(rawTipo || "").replace(/[\s/-]+/g, "_");
+    if (SERVICE_TYPES[norm]) return norm;
+    const text = normalizeText(rawTipo || "");
+    if (/\b(energia|luz|eletric|desligamento|apagao|copel|cpfl|energisa|enel|cemig|light|neoenergia|equatorial)\b/.test(text)) return "falta_energia";
+    if (/\b(agua|abastecimento|sanepar|sabesp|copasa|cedae|embasa|aguas guariroba|rodizio|esgoto)\b/.test(text)) return "falta_agua";
+    if (/\b(interdi|bloqueio|desvio|rua fechada|mudanca de mao|fechamento)\b/.test(text)) return "interdicao";
+    if (/\b(obra|asfalto|recape|pavimenta|tapa buraco|reforma|construcao|ciclovia|licitacao)\b/.test(text)) return "obra";
+    if (/\b(coleta|lixo|cata treco|cata-treco|poda|iluminacao|zeladoria|limpeza)\b/.test(text)) return "zeladoria";
+    return "outro_servico";
+  }
+
+  function resolveClimaType(rawTipo) {
+    const norm = normalizeText(rawTipo || "").replace(/[\s/-]+/g, "_");
+    if (CLIMA_TYPES[norm]) return norm;
+    const text = normalizeText(rawTipo || "");
+    if (/\b(granizo)\b/.test(text)) return "granizo";
+    if (/\b(alagamento|alagad|enchente|inundacao|transbord|cheia)\b/.test(text)) return "alagamento";
+    if (/\b(deslizamento|desabamento|barreira|risco geologico|erosao)\b/.test(text)) return "deslizamento";
+    if (/\b(calor|seca|estiagem|umidade|fumaca|queimada)\b/.test(text)) return "calor_seca";
+    if (/\b(temporal|tempestade|chuva|vendaval|ventania|raio|ciclone)\b/.test(text)) return "temporal";
+    return "outro_clima";
   }
 
   function resolveGravidade(rawGrav, resolvedTipo) {
@@ -833,7 +943,7 @@
   }
 
   function isEventActiveNow(item) {
-    if (item.kind !== "eventos") return false;
+    if (!FORWARD_KINDS.has(item.kind)) return false;
     const todayStr = new Date().toISOString().slice(0, 10);
     const start = item.data || "";
     const end = item.dataFim || start;
@@ -965,23 +1075,128 @@
     state.traffic = normalized;
   }
 
+  // Generic ingest for the period-based Entrega C domains (Serviços, Clima)
+  function ingestPeriodDomain(kind, rawData) {
+    const dom = DOMAIN_BY_KIND[kind];
+    const feedKey = `${kind}Feed`;
+    if (!rawData) {
+      state[feedKey] = null;
+      state[kind] = [];
+      return;
+    }
+    const list = Array.isArray(rawData)
+      ? rawData
+      : Array.isArray(rawData.ocorrencias)
+      ? rawData.ocorrencias
+      : Array.isArray(rawData[kind])
+      ? rawData[kind]
+      : [];
+    state[feedKey] = Array.isArray(rawData) ? null : rawData;
+
+    const resolveTipo = kind === "clima" ? resolveClimaType : resolveServiceType;
+    const cityName = state.cityMeta?.nome || "Campo Grande";
+    const seedOffset = kind === "clima" ? 40000 : 30000;
+    const normalized = list
+      .filter((x) => x && typeof x === "object")
+      .map((raw, idx) => {
+        const tipo = resolveTipo(raw.tipo);
+        const coords = resolveCoords(raw, idx + seedOffset, kind);
+        const ts = parseEventTimestamp(raw);
+        const linkRaw = typeof raw.link === "string" ? raw.link.trim() : "";
+        const link = /^https?:\/\//i.test(linkRaw) ? linkRaw : "";
+        const dataFim = typeof raw.data_fim === "string" ? raw.data_fim.trim() : "";
+        const endTs = dataFim ? parseEventTimestamp({ data: dataFim, hora: raw.hora_fim || "23:59" }).ms : ts.ms;
+        const canonB = canonicalizeBairro(raw.bairro, coords.lat, coords.lng);
+        return {
+          kind,
+          id: String(raw.id || `${kind}-${idx + 1}-${hashString(`${raw.titulo || tipo}-${ts.data}-${ts.hora}`)}`),
+          data: ts.data,
+          hora: ts.hora,
+          dataFim,
+          horaFim: String(raw.hora_fim || "").trim(),
+          hasHora: ts.hasHora,
+          timestampMs: ts.ms,
+          endTimestampMs: endTs || ts.ms,
+          tipo,
+          tipoOriginal: String(raw.tipo || ""),
+          titulo: String(raw.titulo || dom.catalog[tipo].label),
+          cidade: String(raw.cidade || cityName),
+          localNome: String(raw.local_nome || "").trim(),
+          bairro: canonB.bairro,
+          bairroNorm: canonB.bairroNorm,
+          bairroOficial: canonB.bairroOficial,
+          endereco: String(raw.endereco || "").trim(),
+          lat: coords.lat,
+          lng: coords.lng,
+          displayLat: coords.lat,
+          displayLng: coords.lng,
+          precisao: coords.precisao,
+          nova: Boolean(raw.nova),
+          origem: String(raw.origem || "midia"),
+          fontesExtras: Number(raw.fontes_extras) || 0,
+          fonte: String(raw.fonte || state[feedKey]?.fonte || ""),
+          link,
+          descricao: String(raw.descricao || raw.resumo || ""),
+        };
+      });
+
+    normalized.sort((a, b) => (b.timestampMs || 0) - (a.timestampMs || 0));
+    applySpiralJitter(normalized, kind === "clima" ? 135 : 180);
+    state[kind] = normalized;
+  }
+
   // ==================== FILTERING (ALTERNATING FOCUS + NEIGHBORHOOD) ====================
+  function getDomain(kind) {
+    return DOMAIN_BY_KIND[kind] || DOMAINS[0];
+  }
+
+  function getActiveDomain() {
+    return getDomain(state.activeDomainTab);
+  }
+
   function getCatalogByKind(kind) {
-    if (kind === "transito") return TRAFFIC_TYPES;
-    if (kind === "eventos") return EVENT_TYPES;
-    return CRIME_TYPES;
+    return getDomain(kind).catalog;
+  }
+
+  function getTypeMeta(kind, tipo) {
+    const dom = getDomain(kind);
+    return dom.catalog[tipo] || dom.catalog[dom.fallback];
   }
 
   function getSourceByKind(kind) {
     if (kind === "transito") return state.traffic;
     if (kind === "eventos") return state.events;
+    if (kind === "servicos") return state.servicos;
+    if (kind === "clima") return state.clima;
     return state.crimes;
   }
 
+  function getFeedMetaByKind(kind) {
+    if (kind === "transito") return state.trafficFeed;
+    if (kind === "eventos") return state.eventsFeed;
+    if (kind === "servicos") return state.servicosFeed;
+    if (kind === "clima") return state.climaFeed;
+    return state.crimesFeed;
+  }
+
+  // Exclusive layer: a domain is visible only when it is the selected one
   function isLayerEnabled(kind) {
-    if (kind === "transito") return state.showTraffic;
-    if (kind === "eventos") return state.showEvents;
-    return state.showCrimes;
+    return kind === state.activeDomainTab;
+  }
+
+  function setActiveDomain(kind) {
+    if (!DOMAIN_BY_KIND[kind]) return;
+    if (state.cityMeta?.national && kind !== "crimes") return;
+    const changed = state.activeDomainTab !== kind;
+    state.activeDomainTab = kind;
+    state.focusedTypes.clear();
+    state.noneSelected = false;
+    state.categoriesCollapsed = false;
+    const nextUrl = new URL(window.location.href);
+    if (kind === "crimes") nextUrl.searchParams.delete("camada");
+    else nextUrl.searchParams.set("camada", kind);
+    window.history.replaceState({}, "", nextUrl);
+    if (changed) refreshRadarViews();
   }
 
   function hasTypeFocus() {
@@ -989,6 +1204,7 @@
   }
 
   function isTypeAllowed(kind, tipo) {
+    if (!isLayerEnabled(kind)) return false;
     if (state.noneSelected) return false;
     if (hasTypeFocus()) {
       return state.focusedTypes.has(`${kind}:${tipo}`);
@@ -1010,7 +1226,7 @@
     if (!win) return true;
     if (!item.timestampMs) return false;
 
-    if (item.kind === "eventos") {
+    if (FORWARD_KINDS.has(item.kind)) {
       if (isEventActiveNow(item)) return true;
       const now = Date.now();
       const horizon = win.hours ? now + win.hours * 3600000 : now + (win.days || 30) * 86400000;
@@ -1030,7 +1246,6 @@
 
   function filterItems(items, { kind, ignoreTypes = false, ignoreBairro = false } = {}) {
     const q = normalizeText(state.query);
-    const catalog = getCatalogByKind(kind);
 
     return items.filter((item) => {
       if (!matchesTimeWindow(item)) return false;
@@ -1038,7 +1253,7 @@
       if (!ignoreBairro && state.selectedBairro && item.bairroNorm !== state.selectedBairro) return false;
       if (state.precisao !== "todas" && item.precisao !== state.precisao) return false;
       if (q) {
-        const meta = catalog[item.tipo] || catalog.outro || catalog.outro_evento;
+        const meta = getTypeMeta(kind, item.tipo);
         const grav = item.gravidade ? GRAVIDADE_LABELS[item.gravidade] || "" : "";
         const freeTxt = item.gratuito === true ? "gratuito gratis free" : "";
         const hay = normalizeText(
@@ -1054,10 +1269,8 @@
     return list.sort((a, b) => {
       if (state.sort === "antigo") return (a.timestampMs || 0) - (b.timestampMs || 0);
       if (state.sort === "tipo") {
-        const catA = getCatalogByKind(a.kind);
-        const catB = getCatalogByKind(b.kind);
-        const la = (catA[a.tipo] || catA.outro || catA.outro_evento).label;
-        const lb = (catB[b.tipo] || catB.outro || catB.outro_evento).label;
+        const la = getTypeMeta(a.kind, a.tipo).label;
+        const lb = getTypeMeta(b.kind, b.tipo).label;
         const cmp = la.localeCompare(lb, "pt-BR");
         return cmp !== 0 ? cmp : (b.timestampMs || 0) - (a.timestampMs || 0);
       }
@@ -1069,25 +1282,14 @@
     });
   }
 
-  function getVisibleCrimes({ ignoreBairro = false } = {}) {
-    return sortEvents(filterItems(state.crimes, { kind: "crimes", ignoreBairro }));
-  }
-
-  function getVisibleEvents({ ignoreBairro = false } = {}) {
-    return sortEvents(filterItems(state.events, { kind: "eventos", ignoreBairro }));
-  }
-
-  function getVisibleTraffic({ ignoreBairro = false } = {}) {
-    return sortEvents(filterItems(state.traffic, { kind: "transito", ignoreBairro }));
-  }
-
+  // Only the active domain ever reaches the map, the list or the stats (never mixed)
   function getReportItems({ ignoreBairro = false } = {}) {
-    const combined = [
-      ...filterItems(state.crimes, { kind: "crimes", ignoreBairro }),
-      ...filterItems(state.traffic, { kind: "transito", ignoreBairro }),
-      ...filterItems(state.events, { kind: "eventos", ignoreBairro }),
-    ];
-    return sortEvents(combined);
+    const kind = state.activeDomainTab;
+    return sortEvents(filterItems(getSourceByKind(kind), { kind, ignoreBairro }));
+  }
+
+  function getAllLoadedItems() {
+    return DOMAINS.flatMap((d) => getSourceByKind(d.kind));
   }
 
   function syncBairroUrlParam() {
@@ -1145,9 +1347,6 @@
     state.query = "";
     state.precisao = "todas";
     state.sort = "recente";
-    state.showCrimes = true;
-    state.showTraffic = true;
-    state.showEvents = true;
     state.focusedTypes.clear();
     state.noneSelected = false;
     state.selectedBairro = "";
@@ -1161,11 +1360,7 @@
 
   // ==================== NEIGHBORHOOD STATISTICS ====================
   function computeNeighborhoodStats() {
-    const pool = [
-      ...filterItems(state.crimes, { kind: "crimes", ignoreBairro: true }),
-      ...filterItems(state.traffic, { kind: "transito", ignoreBairro: true }),
-      ...filterItems(state.events, { kind: "eventos", ignoreBairro: true }),
-    ];
+    const pool = getReportItems({ ignoreBairro: true });
 
     const byBairro = new Map();
     let streetExactCount = 0;
@@ -1180,17 +1375,11 @@
           key,
           label: item.bairroOficial || item.bairro,
           total: 0,
-          crimes: 0,
-          transito: 0,
-          eventos: 0,
           types: new Map(),
         });
       }
       const bucket = byBairro.get(key);
       bucket.total++;
-      if (item.kind === "crimes") bucket.crimes++;
-      else if (item.kind === "transito") bucket.transito++;
-      else if (item.kind === "eventos") bucket.eventos++;
 
       const tKey = `${item.kind}:${item.tipo}`;
       bucket.types.set(tKey, (bucket.types.get(tKey) || 0) + 1);
@@ -1244,9 +1433,7 @@
     selectedBairroLayer = L.layerGroup().addTo(map);
     neighborhoodLabelLayer = L.layerGroup().addTo(map);
     overviewLayer = L.layerGroup().addTo(map);
-    eventLayer = L.layerGroup().addTo(map);
-    trafficLayer = L.layerGroup().addTo(map);
-    crimeLayer = L.layerGroup().addTo(map);
+    pointLayer = L.layerGroup().addTo(map);
 
     map.on("zoomend", () => {
       if (state.cityMeta?.overview) {
@@ -1256,28 +1443,15 @@
   }
 
   // ==================== NATIONAL OVERVIEW (PROGRESSIVE ZOOM: UF -> CITY) ====================
-  function buildDonutRingSvg(crimes, transito, eventos, size = 40) {
-    const total = Math.max(1, crimes + transito + eventos);
+  // Single-domain ring (never mixes layers): ring colour = active domain colour
+  function buildDonutRingSvg(color, size = 40) {
     const r = 16;
-    const c = 2 * Math.PI * r;
-    const segs = [
-      { val: crimes, color: "#991b1b" },
-      { val: transito, color: "#b45309" },
-      { val: eventos, color: "#166534" },
-    ].filter((s) => s.val > 0);
+    return `<svg viewBox="0 0 40 40" width="${size}" height="${size}" aria-hidden="true"><circle cx="20" cy="20" r="14.5" fill="#0f172a"/><circle cx="20" cy="20" r="${r}" fill="none" stroke="${color}" stroke-width="3.6"/></svg>`;
+  }
 
-    let offset = 0;
-    const circles = segs
-      .map((s) => {
-        const len = (s.val / total) * c;
-        const dash = `${len.toFixed(2)} ${(c - len).toFixed(2)}`;
-        const out = `<circle cx="20" cy="20" r="${r}" fill="none" stroke="${s.color}" stroke-width="3.6" stroke-dasharray="${dash}" stroke-dashoffset="${(-offset).toFixed(2)}" transform="rotate(-90 20 20)"/>`;
-        offset += len;
-        return out;
-      })
-      .join("");
-
-    return `<svg viewBox="0 0 40 40" width="${size}" height="${size}" aria-hidden="true"><circle cx="20" cy="20" r="14.5" fill="#0f172a"/><circle cx="20" cy="20" r="${r}" fill="none" stroke="#334155" stroke-width="3.6"/>${circles}</svg>`;
+  // Overview rows carry one count column per domain (crimes, transito, eventos, servicos, clima)
+  function getOverviewCount(row, kind = state.activeDomainTab) {
+    return Number(row?.[kind]) || 0;
   }
 
   function renderNationalOverviewLayer() {
@@ -1288,6 +1462,7 @@
     const zoom = map.getZoom();
     const rows = state.overviewCities || [];
     if (!rows.length) return;
+    const dom = getActiveDomain();
 
     if (zoom <= 5) {
       // State-level aggregation (Brasil -> Estados)
@@ -1303,17 +1478,13 @@
             lat: meta[1],
             lng: meta[2],
             total: 0,
-            crimes: 0,
-            transito: 0,
-            eventos: 0,
             citiesCount: 0,
           });
         }
+        const cnt = getOverviewCount(r);
+        if (cnt <= 0) continue;
         const b = byUf.get(uf);
-        b.total += Number(r.total) || 0;
-        b.crimes += Number(r.crimes) || 0;
-        b.transito += Number(r.transito) || 0;
-        b.eventos += Number(r.eventos) || 0;
+        b.total += cnt;
         b.citiesCount += 1;
       }
 
@@ -1323,9 +1494,9 @@
         const icon = L.divIcon({
           className: "overview-ring-wrap",
           html: `
-            <div class="overview-ring" title="${escapeHtml(ufItem.nome)}: ${ufItem.total} ocorrências em ${ufItem.citiesCount} ${ufItem.citiesCount === 1 ? "cidade" : "cidades"}">
+            <div class="overview-ring" title="${escapeHtml(ufItem.nome)}: ${ufItem.total} ${escapeHtml(dom.noun)} em ${ufItem.citiesCount} ${ufItem.citiesCount === 1 ? "cidade" : "cidades"}">
               <div class="overview-ring__circle" style="width:${size}px;height:${size}px">
-                ${buildDonutRingSvg(ufItem.crimes, ufItem.transito, ufItem.eventos, size)}
+                ${buildDonutRingSvg(dom.color, size)}
                 <span class="overview-ring__num">${ufItem.total}</span>
               </div>
               <span class="overview-ring__label">${escapeHtml(ufItem.nome)}</span>
@@ -1341,7 +1512,7 @@
     } else {
       // Municipality-level bubbles (Estado -> Municípios)
       for (const c of rows) {
-        const total = Number(c.total) || 0;
+        const total = getOverviewCount(c);
         if (total <= 0) continue;
         const size = total >= 100 ? 42 : total >= 20 ? 38 : 34;
         const icon = L.divIcon({
@@ -1349,7 +1520,7 @@
           html: `
             <div class="overview-ring overview-ring--city" title="Abrir ${escapeHtml(c.nome)} — ${escapeHtml(c.uf)} (${total})">
               <div class="overview-ring__circle" style="width:${size}px;height:${size}px">
-                ${buildDonutRingSvg(Number(c.crimes) || 0, Number(c.transito) || 0, Number(c.eventos) || 0, size)}
+                ${buildDonutRingSvg(dom.color, size)}
                 <span class="overview-ring__num">${total}</span>
               </div>
               <span class="overview-ring__label">${escapeHtml(c.nome)}</span>
@@ -1638,7 +1809,7 @@
   }
 
   function formatDateRangeLabel(item) {
-    if (item.kind === "eventos" && item.dataFim && item.dataFim !== item.data) {
+    if (FORWARD_KINDS.has(item.kind) && item.dataFim && item.dataFim !== item.data) {
       const startParts = item.data.split("-");
       const endParts = item.dataFim.split("-");
       if (startParts.length === 3 && endParts.length === 3) {
@@ -1652,17 +1823,20 @@
     if (item.esfera === "federal") return `<span class="pf-pill">PF</span>`;
     if (item.origem === "nota_policial") return `<span class="origin-pill origin-pill--oficial">PC/PM</span>`;
     if (item.origem === "microdado_ssp") return `<span class="origin-pill origin-pill--ssp">SSP</span>`;
-    if (item.origem === "agenda_oficial" && item.kind === "eventos") return `<span class="origin-pill origin-pill--agenda">Oficial</span>`;
+    if (item.origem === "agenda_oficial") return `<span class="origin-pill origin-pill--agenda">Oficial</span>`;
+    if (item.origem === "alerta_inmet") return `<span class="origin-pill origin-pill--alerta">Defesa Civil</span>`;
+    if (item.origem === "concessionaria") return `<span class="origin-pill origin-pill--oficial">Concessionária</span>`;
     return "";
   }
 
   function createEventPopupHtml(item) {
     const isTraffic = item.kind === "transito";
     const isEvento = item.kind === "eventos";
-    const catalog = getCatalogByKind(item.kind);
-    const meta = catalog[item.tipo] || catalog.outro || catalog.outro_evento;
-    const recent = !isEvento && isEventRecent(item);
-    const activeNow = isEvento && isEventActiveNow(item);
+    const isForward = FORWARD_KINDS.has(item.kind);
+    const meta = getTypeMeta(item.kind, item.tipo);
+    const recent = !isForward && isEventRecent(item);
+    const activeNow = isForward && isEventActiveNow(item);
+    const activeLabel = getDomain(item.kind).activeLabel || "Agora";
     const cityTag = state.cityMeta?.national && item.cidade ? `${item.cidade}${item.uf ? `/${item.uf}` : ""}` : "";
     const locParts = [cityTag, item.localNome, item.bairro, item.endereco].filter(Boolean);
     const precPill =
@@ -1694,7 +1868,7 @@
         <div class="event-popup__meta">
           <div class="event-popup__pills">
             ${recent ? `<span class="recent-pill">Recente</span>` : ""}
-            ${activeNow ? `<span class="active-event-pill">Em cartaz</span>` : ""}
+            ${activeNow ? `<span class="active-event-pill">${escapeHtml(activeLabel)}</span>` : ""}
             ${freePill}
             ${originPill}
             ${gravPill}
@@ -1711,12 +1885,8 @@
 
   function clearRadarMapLayers() {
     if (overviewLayer) overviewLayer.clearLayers();
-    if (crimeLayer) crimeLayer.clearLayers();
-    if (eventLayer) eventLayer.clearLayers();
-    if (trafficLayer) trafficLayer.clearLayers();
-    crimeMarkers.clear();
-    eventMarkers.clear();
-    trafficMarkers.clear();
+    if (pointLayer) pointLayer.clearLayers();
+    pointMarkers.clear();
   }
 
   function renderRadarMapLayers() {
@@ -1734,60 +1904,28 @@
     if (!state.showPointsLayer) return;
 
     const hasSelBairro = Boolean(state.selectedBairro);
+    const dom = getActiveDomain();
+    const isForward = FORWARD_KINDS.has(dom.kind);
 
-    // Keep all map points visible for surrounding context while dimming points outside the selected neighborhood
-    for (const c of getVisibleCrimes({ ignoreBairro: true })) {
-      const meta = CRIME_TYPES[c.tipo] || CRIME_TYPES.outro;
-      const approxCls = c.precisao !== "rua" ? "radar-pin--approx" : "";
-      const recentCls = isEventRecent(c) ? "radar-pin--recent" : "";
-      const outsideCls = hasSelBairro && c.bairroNorm !== state.selectedBairro ? "radar-pin--outside" : "";
+    // Only the active layer is drawn. Points outside the selected neighborhood stay visible but dimmed for context.
+    for (const it of getReportItems({ ignoreBairro: true })) {
+      const meta = getTypeMeta(it.kind, it.tipo);
+      const approxCls = it.precisao !== "rua" ? "radar-pin--approx" : "";
+      const liveCls = isForward
+        ? isEventActiveNow(it) ? "radar-pin--active" : ""
+        : isEventRecent(it) ? "radar-pin--recent" : "";
+      const outsideCls = hasSelBairro && it.bairroNorm !== state.selectedBairro ? "radar-pin--outside" : "";
       const icon = L.divIcon({
         className: "radar-pin-wrap",
-        html: `<div class="radar-pin radar-pin--crime ${approxCls} ${recentCls} ${outsideCls}" style="background:${meta.color}" title="${escapeHtml(meta.label)}: ${escapeHtml(c.titulo)}">${meta.icon}</div>`,
+        html: `<div class="radar-pin ${dom.pinCls} ${approxCls} ${liveCls} ${outsideCls}" style="background:${meta.color}" title="${escapeHtml(meta.label)}: ${escapeHtml(it.titulo)}">${meta.icon}</div>`,
         iconSize: [0, 0],
       });
-      const marker = L.marker([c.displayLat, c.displayLng], {
+      const marker = L.marker([it.displayLat, it.displayLng], {
         icon,
-        zIndexOffset: outsideCls ? 140 : recentCls ? 360 : 250,
-      }).addTo(crimeLayer);
-      marker.bindPopup(() => createEventPopupHtml(c));
-      crimeMarkers.set(c.id, { marker, item: c });
-    }
-
-    for (const t of getVisibleTraffic({ ignoreBairro: true })) {
-      const meta = TRAFFIC_TYPES[t.tipo] || TRAFFIC_TYPES.outro;
-      const approxCls = t.precisao !== "rua" ? "radar-pin--approx" : "";
-      const recentCls = isEventRecent(t) ? "radar-pin--recent" : "";
-      const outsideCls = hasSelBairro && t.bairroNorm !== state.selectedBairro ? "radar-pin--outside" : "";
-      const icon = L.divIcon({
-        className: "radar-pin-wrap",
-        html: `<div class="radar-pin radar-pin--traffic ${approxCls} ${recentCls} ${outsideCls}" style="background:${meta.color}" title="${escapeHtml(meta.label)}: ${escapeHtml(t.titulo)}">${meta.icon}</div>`,
-        iconSize: [0, 0],
-      });
-      const marker = L.marker([t.displayLat, t.displayLng], {
-        icon,
-        zIndexOffset: outsideCls ? 130 : recentCls ? 350 : 230,
-      }).addTo(trafficLayer);
-      marker.bindPopup(() => createEventPopupHtml(t));
-      trafficMarkers.set(t.id, { marker, item: t });
-    }
-
-    for (const ev of getVisibleEvents({ ignoreBairro: true })) {
-      const meta = EVENT_TYPES[ev.tipo] || EVENT_TYPES.outro_evento;
-      const approxCls = ev.precisao !== "rua" ? "radar-pin--approx" : "";
-      const activeCls = isEventActiveNow(ev) ? "radar-pin--active" : "";
-      const outsideCls = hasSelBairro && ev.bairroNorm !== state.selectedBairro ? "radar-pin--outside" : "";
-      const icon = L.divIcon({
-        className: "radar-pin-wrap",
-        html: `<div class="radar-pin radar-pin--evento ${approxCls} ${activeCls} ${outsideCls}" style="background:${meta.color}" title="${escapeHtml(meta.label)}: ${escapeHtml(ev.titulo)}">${meta.icon}</div>`,
-        iconSize: [0, 0],
-      });
-      const marker = L.marker([ev.displayLat, ev.displayLng], {
-        icon,
-        zIndexOffset: outsideCls ? 120 : activeCls ? 340 : 210,
-      }).addTo(eventLayer);
-      marker.bindPopup(() => createEventPopupHtml(ev));
-      eventMarkers.set(ev.id, { marker, item: ev });
+        zIndexOffset: outsideCls ? 130 : liveCls ? 350 : 240,
+      }).addTo(pointLayer);
+      marker.bindPopup(() => createEventPopupHtml(it));
+      pointMarkers.set(it.id, { marker, item: it });
     }
   }
 
@@ -1817,16 +1955,13 @@
   }
 
   function focusEventOnMap(kind, id) {
-    const getMap = (k) => (k === "transito" ? trafficMarkers : k === "eventos" ? eventMarkers : crimeMarkers);
-    let target = getMap(kind).get(id);
+    let target = kind === state.activeDomainTab ? pointMarkers.get(id) : null;
     if (!target) {
       state.focusedTypes.clear();
       state.noneSelected = false;
-      if (kind === "transito") state.showTraffic = true;
-      else if (kind === "eventos") state.showEvents = true;
-      else state.showCrimes = true;
-      refreshRadarViews();
-      target = getMap(kind).get(id);
+      if (kind !== state.activeDomainTab) setActiveDomain(kind);
+      else refreshRadarViews();
+      target = pointMarkers.get(id);
     }
     if (!target) return;
     if (!isDesktop()) switchMobileTab("mapa");
@@ -1912,7 +2047,7 @@
 
   // ==================== UNIFIED LEFT SIDEBAR RENDERING ====================
   function updateStatusPills() {
-    const timestamps = [state.crimesFeed?.atualizado_em, state.eventsFeed?.atualizado_em, state.trafficFeed?.atualizado_em];
+    const timestamps = DOMAINS.map((d) => getFeedMetaByKind(d.kind)?.atualizado_em);
     const newestIso = timestamps.filter(Boolean).sort().reverse()[0] || "";
     const statusLabel = formatUpdatedPill(newestIso);
     if (el.feedStatusText) el.feedStatusText.textContent = statusLabel;
@@ -2039,30 +2174,47 @@
     }
   }
 
+  // Exclusive layer switcher: picking a layer shows ONLY that layer on the map, list and stats
+  function buildDomainSwitcherHtml(countFor) {
+    return `
+      <div class="domain-pills" role="radiogroup" aria-label="Camada exibida no mapa">
+        ${DOMAINS.map((d) => {
+          const on = d.kind === state.activeDomainTab;
+          const cnt = countFor(d.kind);
+          return `
+            <button type="button" class="domain-pill ${on ? "is-active" : ""} ${cnt === 0 ? "is-empty" : ""}" data-domain-tab="${d.kind}" role="radio" aria-checked="${on}" style="--dom-color:${d.color}" title="Mostrar só ${escapeHtml(d.label)} no mapa">
+              <span class="domain-pill__ico">${d.icon}</span>
+              <span class="domain-pill__label">${escapeHtml(d.label)}</span>
+              <span class="domain-pill__cnt">${cnt.toLocaleString("pt-BR")}</span>
+            </button>
+          `;
+        }).join("")}
+      </div>
+    `;
+  }
+
+  function bindDomainSwitcher() {
+    el.catPanel.querySelectorAll("[data-domain-tab]").forEach((btn) => {
+      btn.addEventListener("click", () => setActiveDomain(btn.dataset.domainTab));
+    });
+  }
+
   // Compact 2-column category grid with single-click toggle-switch behavior
   function renderCategoryPanel() {
     if (!el.catPanel) return;
     if (state.cityMeta?.overview) {
       el.catPanel.innerHTML = `
+        ${buildDomainSwitcherHtml((k) => (state.overviewCities || []).reduce((s, c) => s + getOverviewCount(c, k), 0))}
         <div class="overview-hint">
           <strong>Visão Nacional · Zoom Progressivo</strong>
           <span>Aproxime o mapa para expandir Estados em Municípios ou clique em qualquer cidade abaixo.</span>
         </div>
       `;
+      bindDomainSwitcher();
       return;
     }
     const isNational = Boolean(state.cityMeta?.national);
     if (isNational) state.activeDomainTab = "crimes";
-
-    const domainDefs = [
-      { kind: "crimes", label: "Crimes", count: filterItems(state.crimes, { kind: "crimes", ignoreTypes: true }).length },
-      ...(isNational
-        ? []
-        : [
-            { kind: "transito", label: "Trânsito", count: filterItems(state.traffic, { kind: "transito", ignoreTypes: true }).length },
-            { kind: "eventos", label: "Eventos", count: filterItems(state.events, { kind: "eventos", ignoreTypes: true }).length },
-          ]),
-    ];
 
     const kind = state.activeDomainTab;
     const catalog = getCatalogByKind(kind);
@@ -2071,35 +2223,17 @@
     const counts = {};
     for (const it of baseList) counts[it.tipo] = (counts[it.tipo] || 0) + 1;
 
-    const focusedInDomain = [...state.focusedTypes].filter((k) => k.startsWith(`${kind}:`)).length;
     const focusActive = hasTypeFocus();
     const statusText = state.noneSelected
       ? "Nenhuma"
       : focusActive
-      ? focusedInDomain > 0
-        ? `${focusedInDomain} de ${allMeta.length}`
-        : `${state.focusedTypes.size} ativa`
+      ? `${state.focusedTypes.size} de ${allMeta.length}`
       : `Todas as ${allMeta.length}`;
 
-    const domainTabsHtml =
-      domainDefs.length > 1
-        ? `
-          <div class="domain-pills" role="tablist" aria-label="Camada de categorias">
-            ${domainDefs
-              .map((d) => {
-                const isTab = d.kind === kind;
-                const layerOn = isLayerEnabled(d.kind);
-                return `
-                  <button type="button" class="domain-pill ${isTab ? "is-active" : ""} ${!layerOn && !focusActive ? "is-off" : ""}" data-domain-tab="${d.kind}">
-                    <span>${d.label}</span>
-                    <span class="domain-pill__cnt">${d.count}</span>
-                  </button>
-                `;
-              })
-              .join("")}
-          </div>
-        `
-        : "";
+    // Domain counts ignore the category focus (so the user sees what each layer holds) but respect time/search/precision
+    const domainTabsHtml = isNational
+      ? ""
+      : buildDomainSwitcherHtml((k) => filterItems(getSourceByKind(k), { kind: k, ignoreTypes: true }).length);
 
     const chevSvg = `<svg class="cat-head__chev ${state.categoriesCollapsed ? "is-collapsed" : ""}" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M4 10l4-4 4 4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 
@@ -2149,20 +2283,11 @@
       ${gridHtml}
     `;
 
-    el.catPanel.querySelectorAll("[data-domain-tab]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        state.activeDomainTab = btn.dataset.domainTab;
-        state.categoriesCollapsed = false;
-        renderCategoryPanel();
-      });
-    });
+    bindDomainSwitcher();
 
     document.getElementById("catAllBtn")?.addEventListener("click", () => {
       state.focusedTypes.clear();
       state.noneSelected = false;
-      state.showCrimes = true;
-      state.showTraffic = true;
-      state.showEvents = true;
       refreshRadarViews();
     });
 
@@ -2207,35 +2332,30 @@
     // In Brasil National Overview mode, show ranked cities list to drill straight into any municipality
     if (state.cityMeta?.overview) {
       const q = normalizeText(state.query);
-      const list = (state.overviewCities || []).filter((c) => {
-        if (!q) return true;
-        return normalizeText(`${c.nome} ${c.uf} ${c.regiao || ""}`).includes(q);
-      });
-      const totalOcc = list.reduce((s, c) => s + (Number(c.total) || 0), 0);
+      const dom = getActiveDomain();
+      const list = (state.overviewCities || [])
+        .filter((c) => getOverviewCount(c) > 0)
+        .filter((c) => !q || normalizeText(`${c.nome} ${c.uf} ${c.regiao || ""}`).includes(q))
+        .sort((a, b) => getOverviewCount(b) - getOverviewCount(a));
+      const totalOcc = list.reduce((s, c) => s + getOverviewCount(c), 0);
       el.feedDivider.innerHTML = `
         <div class="feed-divider__count">
           <strong>${totalOcc.toLocaleString("pt-BR")}</strong>
-          <span>ocorrências · ${list.length} ${list.length === 1 ? "cidade" : "cidades"}</span>
+          <span>${escapeHtml(dom.noun)} · ${list.length} ${list.length === 1 ? "cidade" : "cidades"}</span>
         </div>
       `;
       if (!list.length) {
-        el.reportList.innerHTML = `<div class="empty-box"><h3>Visão Nacional</h3><p>Nenhuma cidade com ocorrências neste filtro.</p></div>`;
+        el.reportList.innerHTML = `<div class="empty-box"><h3>Visão Nacional · ${escapeHtml(dom.label)}</h3><p>Nenhuma cidade com ${escapeHtml(dom.noun)} neste período.</p></div>`;
         return;
       }
       el.reportList.innerHTML = list
         .map((c) => {
           const slug = c.city_slug || c.slug;
-          const total = Number(c.total) || 0;
-          const parts = [
-            Number(c.crimes) ? `${c.crimes} crimes` : "",
-            Number(c.transito) ? `${c.transito} trânsito` : "",
-            Number(c.eventos) ? `${c.eventos} eventos` : "",
-          ]
-            .filter(Boolean)
-            .join(" · ");
+          const total = getOverviewCount(c);
+          const parts = `${total} ${dom.noun}`;
           return `
             <article class="news-row news-row--overview" data-open-city="${escapeHtml(slug)}" role="listitem">
-              <span class="overview-row-badge">${total}</span>
+              <span class="overview-row-badge" style="background:${dom.color}">${total}</span>
               <div class="news-row__body">
                 <div class="news-row__head">
                   <span class="news-row__cat">${escapeHtml(c.nome)} — ${escapeHtml(c.uf)}</span>
@@ -2256,13 +2376,14 @@
       return;
     }
 
+    const dom = getActiveDomain();
     const items = getReportItems();
     const mapTotal = state.selectedBairro ? getReportItems({ ignoreBairro: true }).length : items.length;
     const winMeta = TIME_WINDOWS.find((w) => w.id === state.timeWindow);
     const periodDesc = winMeta ? winMeta.desc : "todo o período";
     const subCountLabel = state.selectedBairro
       ? `de ${mapTotal.toLocaleString("pt-BR")} no mapa`
-      : `${items.length === 1 ? "ocorrência" : "ocorrências"} · ${periodDesc}`;
+      : `${dom.noun} · ${periodDesc}`;
 
     el.feedDivider.innerHTML = `
       <div class="feed-divider__count">
@@ -2282,13 +2403,14 @@
       refreshRadarViews();
     });
 
-    const totalRaw = state.crimes.length + state.events.length + state.traffic.length;
-    if (totalRaw === 0) {
+    const totalRawInLayer = getSourceByKind(dom.kind).length;
+    if (totalRawInLayer === 0) {
       const cityLabel = state.cityMeta?.rotulo || "esta cidade";
       el.reportList.innerHTML = `
         <div class="empty-box">
-          <h3>Radar ativo em ${escapeHtml(cityLabel)}</h3>
-          <p>Sem ocorrências carregadas ainda.</p>
+          <span class="empty-box__ico" style="background:${dom.color}">${dom.icon}</span>
+          <h3>Sem ${escapeHtml(dom.noun)} em ${escapeHtml(cityLabel)}</h3>
+          <p>O radar ainda não registrou ${escapeHtml(dom.noun)} nesta cidade. Experimente outra camada acima.</p>
         </div>
       `;
       return;
@@ -2297,9 +2419,10 @@
     if (items.length === 0) {
       el.reportList.innerHTML = `
         <div class="empty-box">
-          <h3>Nenhuma ocorrência encontrada</h3>
-          <p>Altere a categoria, período ou limpe os filtros.</p>
-          <button type="button" class="btn-primary" id="emptyResetBtn">Mostrar todas</button>
+          <span class="empty-box__ico" style="background:${dom.color}">${dom.icon}</span>
+          <h3>Nada em ${escapeHtml(dom.label)} com esses filtros</h3>
+          <p>Altere a categoria, o período ou limpe os filtros.</p>
+          <button type="button" class="btn-primary" id="emptyResetBtn">Limpar filtros</button>
         </div>
       `;
       document.getElementById("emptyResetBtn")?.addEventListener("click", resetAllFilters);
@@ -2308,8 +2431,7 @@
 
     el.reportList.innerHTML = items
       .map((item) => {
-        const catalog = getCatalogByKind(item.kind);
-        const meta = catalog[item.tipo] || catalog.outro || catalog.outro_evento;
+        const meta = getTypeMeta(item.kind, item.tipo);
         const cityTag = state.cityMeta?.national && item.cidade ? `${item.cidade}/${item.uf}` : "";
         const locParts = [item.endereco, item.bairro, cityTag].filter(Boolean);
         const sourcesBadge =
@@ -2360,8 +2482,7 @@
         focusEventOnMap(kind, id);
       });
       card.addEventListener("mouseenter", () => {
-        const entry =
-          kind === "transito" ? trafficMarkers.get(id) : kind === "eventos" ? eventMarkers.get(id) : crimeMarkers.get(id);
+        const entry = pointMarkers.get(id);
         const pin = entry?.marker.getElement()?.querySelector(".radar-pin");
         if (pin) pin.classList.add("is-highlighted");
       });
@@ -2387,7 +2508,7 @@
       <div class="bairro-kpis">
         <div class="bairro-kpi">
           <strong>${stats.totalItems}</strong>
-          <span>Registros</span>
+          <span>${escapeHtml(getActiveDomain().label)}</span>
         </div>
         <div class="bairro-kpi">
           <strong>${stats.bairros.length}</strong>
@@ -2421,18 +2542,14 @@
         .map((b, idx) => {
           const isSelected = state.selectedBairro === b.key;
           const share = stats.totalItems ? Math.round((b.total / stats.totalItems) * 100) : 0;
-          const wCrimes = (b.crimes / maxCount) * 100;
-          const wTraffic = (b.transito / maxCount) * 100;
-          const wEvents = (b.eventos / maxCount) * 100;
+          const wBar = (b.total / maxCount) * 100;
 
           const topTypes = [...b.types.entries()]
             .sort((a, c) => c[1] - a[1])
             .slice(0, 3)
             .map(([tk, cnt]) => {
               const [kind, tipo] = tk.split(":");
-              const cat = getCatalogByKind(kind);
-              const meta = cat[tipo] || cat.outro || cat.outro_evento;
-              return `${cnt} ${meta.label}`;
+              return `${cnt} ${getTypeMeta(kind, tipo).label}`;
             })
             .join(" · ");
 
@@ -2444,9 +2561,7 @@
                 <span class="bairro-card__cnt">${b.total} <small>(${share}%)</small></span>
               </div>
               <div class="bairro-card__bar" aria-hidden="true">
-                ${wCrimes > 0 ? `<span class="bairro-bar__seg bairro-bar__seg--crime" style="width:${wCrimes.toFixed(1)}%"></span>` : ""}
-                ${wTraffic > 0 ? `<span class="bairro-bar__seg bairro-bar__seg--traffic" style="width:${wTraffic.toFixed(1)}%"></span>` : ""}
-                ${wEvents > 0 ? `<span class="bairro-bar__seg bairro-bar__seg--evento" style="width:${wEvents.toFixed(1)}%"></span>` : ""}
+                ${wBar > 0 ? `<span class="bairro-bar__seg" style="width:${wBar.toFixed(1)}%;background:${getActiveDomain().color}"></span>` : ""}
               </div>
               <div class="bairro-card__sub">${escapeHtml(topTypes)}</div>
             </button>
@@ -2575,7 +2690,20 @@
     el.statusModal.hidden = true;
   }
 
+  // Bottom-left map legend reflects ONLY the active layer
+  function renderMapLegend() {
+    if (!el.mapLegend) return;
+    const dom = getActiveDomain();
+    el.mapLegend.innerHTML = `
+      <span class="map-legend-chip map-legend-chip--domain" style="--dom-color:${dom.color}">
+        <span class="map-legend-dom-ico">${dom.icon}</span>${escapeHtml(dom.label)}
+      </span>
+      <span class="map-legend-chip"><span class="map-legend-shape map-legend-shape--approx"></span>Aprox.</span>
+    `;
+  }
+
   function refreshRadarViews() {
+    renderMapLegend();
     updateStatusPills();
     syncMapToggleButtons();
     renderTimeBar();
@@ -2650,6 +2778,8 @@
       let crimesJson = null;
       let eventsJson = null;
       let trafficJson = null;
+      let servicosJson = null;
+      let climaJson = null;
 
       const reqDays = state.timeWindow === "90d" || state.timeWindow === "0" ? 90 : 30;
       state.loadedWindowDays = reqDays;
@@ -2689,6 +2819,8 @@
                 crimes: crN,
                 transito: trN,
                 eventos: 0,
+                servicos: 0,
+                clima: 0,
               };
             })
           );
@@ -2709,25 +2841,30 @@
         crimesJson = await fetchJsonSafe(`${API_BASE}/api/pf?days=${reqDays}`);
         eventsJson = null;
         trafficJson = null;
-        state.showCrimes = true;
+        state.activeDomainTab = "crimes";
       } else if (state.usingApi) {
-        [cityGeo, crimesJson, eventsJson, trafficJson] = await Promise.all([
+        const feedUrl = (escopo) => `${API_BASE}/api/feed?cidade=${qSlug}&escopo=${escopo}&days=${reqDays}`;
+        [cityGeo, crimesJson, eventsJson, trafficJson, servicosJson, climaJson] = await Promise.all([
           fetchJsonSafe(`${API_BASE}/api/city-geo?cidade=${qSlug}`),
-          fetchJsonSafe(`${API_BASE}/api/feed?cidade=${qSlug}&escopo=crime&days=${reqDays}`),
-          fetchJsonSafe(`${API_BASE}/api/feed?cidade=${qSlug}&escopo=evento&days=${reqDays}`),
-          fetchJsonSafe(`${API_BASE}/api/feed?cidade=${qSlug}&escopo=transito&days=${reqDays}`),
+          fetchJsonSafe(feedUrl("crime")),
+          fetchJsonSafe(feedUrl("evento")),
+          fetchJsonSafe(feedUrl("transito")),
+          fetchJsonSafe(feedUrl("servicos")),
+          fetchJsonSafe(feedUrl("clima")),
         ]);
       }
 
-      if (!cityObj.national && !crimesJson && !eventsJson && !trafficJson) {
+      if (!cityObj.national && !cityObj.overview && !crimesJson && !eventsJson && !trafficJson && !servicosJson && !climaJson) {
         state.usingApi = false;
         let localPolys = null;
-        [cityGeo, localPolys, crimesJson, eventsJson, trafficJson] = await Promise.all([
+        [cityGeo, localPolys, crimesJson, eventsJson, trafficJson, servicosJson, climaJson] = await Promise.all([
           fetchJsonSafe(`${localBase}/cidade.json`),
           fetchJsonSafe(`${localBase}/bairros_geo.json`),
           fetchJsonSafe(`${localBase}/crimes.json`),
           fetchJsonSafe(`${localBase}/eventos.json`),
           fetchJsonSafe(`${localBase}/transito.json`),
+          fetchJsonSafe(`${localBase}/servicos.json`),
+          fetchJsonSafe(`${localBase}/clima.json`),
         ]);
         if (localPolys?.bairros && cityGeo) {
           cityGeo.bairros = { ...(cityGeo.bairros || {}), ...localPolys.bairros };
@@ -2739,9 +2876,11 @@
       ingestCrimes(crimesJson);
       ingestEvents(eventsJson);
       ingestTraffic(trafficJson);
+      ingestPeriodDomain("servicos", servicosJson);
+      ingestPeriodDomain("clima", climaJson);
 
       if (state.selectedBairro && !state.selectedBairroLabel) {
-        const match = [...state.crimes, ...state.traffic, ...state.events].find((x) => x.bairroNorm === state.selectedBairro);
+        const match = getAllLoadedItems().find((x) => x.bairroNorm === state.selectedBairro);
         if (match) state.selectedBairroLabel = match.bairro;
       }
 

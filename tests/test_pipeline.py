@@ -370,6 +370,83 @@ class TestDedupClusteringAndGeocoding(unittest.TestCase):
         self.assertEqual(hit_default["slug"], "campo-grande-ms")
 
 
+class TestEntregaCServicosEClima(unittest.TestCase):
+    """Entrega C: serviços essenciais (energia, água, obras, interdições) e alertas de clima/Defesa Civil."""
+
+    @staticmethod
+    def _item(titulo: str, resumo: str = "") -> dict:
+        return {"titulo": titulo, "resumo": resumo, "data_local": "2026-04-10", "hora_local": "09:00"}
+
+    def test_heuristic_service_categories(self) -> None:
+        cases = [
+            ("Energisa fará desligamento programado no Tiradentes", "Falta de luz das 8h às 12h.", "falta_energia"),
+            ("Moradores ficam sem água após rompimento de adutora", "", "falta_agua"),
+            ("Rua 14 de Julho será interditada a partir de segunda", "Agetran indica desvio pela Afonso Pena.", "interdicao"),
+            ("Prefeitura inicia recape asfáltico na Zona 7", "", "obra"),
+            ("Cata-treco passa pelos bairros da região norte", "", "zeladoria"),
+        ]
+        for titulo, resumo, expected in cases:
+            with self.subTest(titulo=titulo):
+                out = lib.heuristic_classify_item(self._item(titulo, resumo), "servicos", "municipal")
+                self.assertEqual(out["escopo"], "servicos")
+                self.assertEqual(out["tipo"], expected)
+                self.assertTrue(out["relevant"])
+
+    def test_heuristic_service_word_boundaries(self) -> None:
+        # "manobra"/"cobra" não podem virar obra; "painel" não pode virar energia (Enel)
+        self.assertFalse(lib.passes_prefilter("Motorista faz manobra e cobra explicações", "", "servicos"))
+        txt = lib.normalize_text("Novo painel informativo é instalado na praça")
+        self.assertNotEqual(lib.classify_service_tipo(txt), "falta_energia")
+
+    def test_heuristic_clima_categories(self) -> None:
+        cases = [
+            ("Defesa Civil emite alerta de temporal com ventos fortes", "", "temporal"),
+            ("Chuva deixa ruas alagadas no Coronel Antonino", "Córrego transbordou.", "alagamento"),
+            ("Deslizamento de terra interdita encosta", "", "deslizamento"),
+            ("Granizo danifica telhados em Maringá", "", "granizo"),
+            ("Inmet alerta para baixa umidade e onda de calor", "", "calor_seca"),
+        ]
+        for titulo, resumo, expected in cases:
+            with self.subTest(titulo=titulo):
+                out = lib.heuristic_classify_item(self._item(titulo, resumo), "clima", "municipal")
+                self.assertEqual(out["escopo"], "clima")
+                self.assertEqual(out["tipo"], expected)
+                self.assertTrue(out["relevant"])
+
+    def test_generic_weather_forecast_is_noise(self) -> None:
+        self.assertFalse(
+            lib.passes_prefilter("Previsão do tempo: sol entre nuvens no fim de semana", "Sem chuva prevista.", "clima")
+        )
+
+    def test_schema_accepts_new_escopos_and_clamps_foreign_tipo(self) -> None:
+        src = self._item("Energisa fará desligamento programado no bairro Tiradentes", "Manutenção na rede.")
+        ok, violations = lib.validate_llm_item(
+            {"idx": 0, "relevant": True, "escopo": "servicos", "tipo": "falta_energia", "bairro": "Tiradentes"},
+            src, "servicos", "municipal",
+        )
+        assert ok is not None
+        self.assertEqual((ok["escopo"], ok["tipo"], ok["bairro"]), ("servicos", "falta_energia", "Tiradentes"))
+        self.assertEqual(violations, [])
+
+        # Tipo de outro escopo (homicidio em clima) é rebaixado para o fallback do escopo
+        clamped, violations = lib.validate_llm_item(
+            {"idx": 0, "relevant": True, "escopo": "clima", "tipo": "homicidio"}, src, "clima", "municipal",
+        )
+        assert clamped is not None
+        self.assertEqual(clamped["tipo"], "outro_clima")
+        self.assertTrue(any(v.startswith("invalid_tipo") for v in violations))
+
+    def test_source_scope_routing(self) -> None:
+        servicos_src = {"escopo": "energia", "city_slug": "campo-grande-ms", "config_json": {"target_escopo": "servicos"}}
+        clima_src = {"escopo": "defesa_civil", "city_slug": "campo-grande-ms", "config_json": {"target_escopo": "clima"}}
+        crime_src = {"escopo": "local", "city_slug": "campo-grande-ms", "config_json": {"target_escopo": "crime"}}
+        self.assertTrue(ingest_worker.source_matches_scope(servicos_src, "servicos"))
+        self.assertTrue(ingest_worker.source_matches_scope(clima_src, "clima"))
+        self.assertFalse(ingest_worker.source_matches_scope(crime_src, "servicos"))
+        self.assertFalse(ingest_worker.source_matches_scope(servicos_src, "crime"))
+        self.assertFalse(ingest_worker.source_matches_scope(clima_src, "evento"))
+
+
 class TestGoldenDatasetIntegrity(unittest.TestCase):
     def test_golden_dataset_schema_and_coverage(self) -> None:
         path = ROOT_DIR / "evals" / "golden_dataset.json"
@@ -395,10 +472,14 @@ class TestGoldenDatasetIntegrity(unittest.TestCase):
                 self.assertIn(tipo, lib.TRAFFIC_TYPES, msg=f"Tipo inválido em {row['id']}")
             elif escopo == "evento":
                 self.assertIn(tipo, lib.EVENT_TYPES, msg=f"Tipo inválido em {row['id']}")
+            elif escopo == "servicos":
+                self.assertIn(tipo, lib.SERVICE_TYPES, msg=f"Tipo inválido em {row['id']}")
+            elif escopo == "clima":
+                self.assertIn(tipo, lib.CLIMA_TYPES, msg=f"Tipo inválido em {row['id']}")
             else:
                 self.fail(f"Escopo inválido em {row['id']}: {escopo}")
 
-        self.assertEqual(escopos_seen, {"crime", "transito", "evento"})
+        self.assertEqual(escopos_seen, {"crime", "transito", "evento", "servicos", "clima"})
         self.assertGreaterEqual(adv_count, 4)
         self.assertGreaterEqual(irrelevant_count, 8)
 

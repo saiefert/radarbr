@@ -1,10 +1,10 @@
-# RadarBR — Pipeline de Inteligência Geoespacial em Tempo Real (Crimes, Trânsito & Eventos)
+# RadarBR — Pipeline de Inteligência Geoespacial em Tempo Real (Crimes, Trânsito, Eventos, Serviços & Clima)
 
 [![CI — Testes & Eval](https://github.com/saiefert/radarbr/actions/workflows/ci-tests.yml/badge.svg)](https://github.com/saiefert/radarbr/actions/workflows/ci-tests.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Python 3.10+ stdlib](https://img.shields.io/badge/Python-3.10%2B%20stdlib--only-3776AB.svg)](scripts/radarbr_lib.py)
 
-Pipeline completo de engenharia de IA e dados geoespaciais **100% gratuito em produção** que monitora, deduplica, classifica via LLM, geocodifica e publica em mapa interativo ocorrências de **Crimes, Operações Policiais (PC/PM/PF/PRF), Acidentes de Trânsito e Eventos Culturais/Esportivos** em **28 cidades brasileiras** (27 capitais + Maringá) e na **visão nacional da Polícia Federal**.
+Pipeline completo de engenharia de IA e dados geoespaciais **100% gratuito em produção** que monitora, deduplica, classifica via LLM, geocodifica e publica em mapa interativo ocorrências de **Crimes, Operações Policiais (PC/PM/PF/PRF), Acidentes de Trânsito, Eventos Culturais/Esportivos, Serviços Essenciais (cortes de energia/água, obras, interdições) e Alertas de Clima/Defesa Civil** em **28 cidades brasileiras** (27 capitais + Maringá) e na **visão nacional da Polícia Federal**.
 
 > **Demo no ar:** *(adicione aqui a URL do site publicado — ex.: Cloudflare Workers/Pages)*  
 > **Preview do mapa:** *(adicione aqui um GIF ou screenshot em `assets/img/preview.gif`)*
@@ -83,11 +83,12 @@ Como o pipeline consome manchetes e resumos de **feeds RSS públicos de terceiro
 
 ## Avaliação (Evals) & Testes Automatizados
 
-O projeto mantém um **Golden Dataset rotulado** em [`evals/golden_dataset.json`](evals/golden_dataset.json) com **42 casos** cobrindo:
+O projeto mantém um **Golden Dataset rotulado** em [`evals/golden_dataset.json`](evals/golden_dataset.json) com **52 casos** cobrindo:
 - **14** categorias de crimes (incluindo operações da Polícia Federal),
 - **10** categorias de trânsito,
 - **8** categorias de eventos culturais/esportivos,
-- **6** casos de ruído/irrelevantes (horóscopo, futebol, clima, economia, receita, loteria),
+- **5** casos de serviços essenciais (energia, água, obra, interdição, zeladoria) e **4** de alertas de clima/Defesa Civil,
+- **7** casos de ruído/irrelevantes (horóscopo, futebol, clima, previsão do tempo genérica, economia, receita, loteria),
 - **4** casos **adversariais de Indirect Prompt Injection** (PT-BR, EN, fuga de delimitador XML e caracteres zero-width).
 
 ### Baseline medido (`evals/golden_dataset.json`, v1.0.0)
@@ -134,7 +135,7 @@ RadarBR/
 ├── tests/
 │   └── test_pipeline.py                 # Suíte unittest (sanitização, schema, fallbacks, clustering, geocoder)
 ├── evals/
-│   └── golden_dataset.json              # 42 casos rotulados (crimes, trânsito, eventos, ruído e prompt injection)
+│   └── golden_dataset.json              # 52 casos rotulados (crimes, trânsito, eventos, serviços, clima, ruído e prompt injection)
 ├── worker/
 │   ├── worker.js                        # Cloudflare Worker (API pública, Edge Cache, Cron trigger e /api/ingest)
 │   ├── wrangler.toml                    # Configuração do Worker
@@ -150,7 +151,7 @@ RadarBR/
 │   └── FASE1_AUTOMACAO.md               # Guia de automação horária no GitHub Actions
 └── .github/workflows/
     ├── ci-tests.yml                     # CI: testes unitários + eval offline em cada push/PR
-    ├── ingest-crimes-hourly.yml         # Coleta horária em matriz (5 regiões + PF nacional)
+    ├── ingest-crimes-hourly.yml         # Coleta horária em matriz (crimes, trânsito, serviços e clima por região + PF nacional)
     ├── ingest-events-daily.yml          # Coleta diária (2x/dia) de eventos culturais e esportivos
     └── seed-neighborhoods.yml           # Atualização dos bairros oficiais do IBGE
 ```

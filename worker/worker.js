@@ -309,7 +309,7 @@ async function handleCityGeo(request, env, ctx, slug) {
 async function handleFeed(request, env, ctx, url) {
   const slug = (url.searchParams.get("cidade") || "").trim().toLowerCase();
   const escopoRaw = (url.searchParams.get("escopo") || "crime").trim().toLowerCase();
-  const escopo = ["crime", "evento", "transito"].includes(escopoRaw) ? escopoRaw : "crime";
+  const escopo = ["crime", "evento", "transito", "servicos", "clima"].includes(escopoRaw) ? escopoRaw : "crime";
   const daysReq = Number(url.searchParams.get("days") || DEFAULT_PUBLIC_DAYS);
   const days = Number.isFinite(daysReq) ? Math.max(1, Math.min(Math.trunc(daysReq), MAX_PUBLIC_DAYS)) : DEFAULT_PUBLIC_DAYS;
   const limitReq = Number(url.searchParams.get("limit") || 500);
@@ -361,7 +361,7 @@ async function handleOverview(request, env, ctx, url) {
   const daysReq = Number(url.searchParams.get("days") || DEFAULT_PUBLIC_DAYS);
   const days = Number.isFinite(daysReq) ? Math.max(1, Math.min(Math.trunc(daysReq), MAX_PUBLIC_DAYS)) : DEFAULT_PUBLIC_DAYS;
   const escopoRaw = (url.searchParams.get("escopo") || "all").trim().toLowerCase();
-  const escopo = ["all", "crime", "transito", "evento"].includes(escopoRaw) ? escopoRaw : "all";
+  const escopo = ["all", "crime", "transito", "evento", "servicos", "clima"].includes(escopoRaw) ? escopoRaw : "all";
   const uf = (url.searchParams.get("uf") || "").trim().toUpperCase().replace(/[^A-Z]/g, "").slice(0, 2);
 
   return withEdgeCache(request, ctx, 600, async () => {
@@ -400,7 +400,7 @@ async function handleNeighborhoodStats(request, env, ctx, url) {
   const daysReq = Number(url.searchParams.get("days") || MAX_PUBLIC_DAYS);
   const days = Number.isFinite(daysReq) ? Math.max(1, Math.min(Math.trunc(daysReq), MAX_PUBLIC_DAYS)) : MAX_PUBLIC_DAYS;
   const escopoRaw = (url.searchParams.get("escopo") || "all").trim().toLowerCase();
-  const escopo = ["all", "crime", "transito", "evento"].includes(escopoRaw) ? escopoRaw : "all";
+  const escopo = ["all", "crime", "transito", "evento", "servicos", "clima"].includes(escopoRaw) ? escopoRaw : "all";
 
   return withEdgeCache(request, ctx, 600, async () => {
     const rows = await sbFetch(env, "/rest/v1/rpc/get_neighborhood_stats", {
@@ -467,13 +467,13 @@ function sanitizeOccurrenceForDb(raw) {
   const dataLocal = String(raw.data_local || raw.data || "").trim();
   if (!id || !titulo || !/^\d{4}-\d{2}-\d{2}$/.test(dataLocal)) return null;
 
-  const escopo = ["crime", "evento", "transito"].includes(raw.escopo) ? raw.escopo : "crime";
+  const escopo = ["crime", "evento", "transito", "servicos", "clima"].includes(raw.escopo) ? raw.escopo : "crime";
   const esfera = ["municipal", "estadual", "federal"].includes(raw.esfera) ? raw.esfera : "municipal";
   const precisao = ["rua", "bairro", "cidade"].includes(raw.precisao) ? raw.precisao : "bairro";
   const geoFonte = ["cache", "ibge", "osm", "google", "ssp_oficial", "manual"].includes(raw.geo_fonte)
     ? raw.geo_fonte
     : "manual";
-  const origem = ["midia", "nota_policial", "microdado_ssp", "agenda_oficial"].includes(raw.origem)
+  const origem = ["midia", "nota_policial", "microdado_ssp", "agenda_oficial", "alerta_inmet", "concessionaria"].includes(raw.origem)
     ? raw.origem
     : "midia";
 

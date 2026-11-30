@@ -9,6 +9,9 @@ Popula as tabelas `public.cities` e `public.sources` no Supabase privado:
       2. Polícia Civil / Polícia Militar estadual (Google News RSS 48h)
       3. Acidentes de trânsito (Google News RSS 48h)
       4. Cultura, Esportes & Eventos (Google News RSS 7d)
+      5. Energia & Água — cortes e desligamentos (Google News RSS 3d)        [Entrega C]
+      6. Obras & Interdições — ruas fechadas, desvios, recape (Google News RSS 3d) [Entrega C]
+      7. Defesa Civil & Clima — temporal, alagamento, deslizamento (Google News RSS 2d) [Entrega C]
   - Fontes RSS diretas selecionadas (G1 estadual/capital, Campo Grande News, GMC Online)
   - Fontes nacionais (city_slug=NULL): Polícia Federal (PF) e PRF
 
@@ -219,6 +222,41 @@ def build_sources_for_city(c: dict[str, Any]) -> list[dict[str, Any]]:
                 f'{place} (show OR "corrida de rua" OR teatro OR "stand-up" OR festival OR exposição OR "programação cultural") when:7d'
             ),
             "config_json": {"target_escopo": "evento", "esfera": "municipal", "origem": "agenda_oficial"},
+            "ativa": True,
+        },
+        # Entrega C — Serviços essenciais (o que as pessoas consultam antes de sair de casa)
+        {
+            "city_slug": slug,
+            "nome": f"Energia & Água — {nome}/{uf}",
+            "escopo": "energia",
+            "tipo_coleta": "gnews_rss",
+            "url": gnews_rss_url(
+                f'{place} ("falta de energia" OR "falta de luz" OR "desligamento programado" OR "sem energia" OR "falta de água" OR "abastecimento de água" OR "sem água") when:3d'
+            ),
+            "config_json": {"target_escopo": "servicos", "esfera": "municipal", "origem": "midia"},
+            "ativa": True,
+        },
+        {
+            "city_slug": slug,
+            "nome": f"Obras & Interdições — {nome}/{uf}",
+            "escopo": "obras",
+            "tipo_coleta": "gnews_rss",
+            "url": gnews_rss_url(
+                f'{place} (interdição OR "rua interditada" OR "desvio de trânsito" OR "mudança de mão" OR recapeamento OR "tapa-buraco" OR "obras da prefeitura") when:3d'
+            ),
+            "config_json": {"target_escopo": "servicos", "esfera": "municipal", "origem": "midia"},
+            "ativa": True,
+        },
+        # Entrega C — Clima & Defesa Civil
+        {
+            "city_slug": slug,
+            "nome": f"Defesa Civil & Clima — {nome}/{uf}",
+            "escopo": "defesa_civil",
+            "tipo_coleta": "gnews_rss",
+            "url": gnews_rss_url(
+                f'{place} ("Defesa Civil" OR temporal OR alagamento OR "alerta de chuva" OR granizo OR vendaval OR deslizamento OR "onda de calor") when:2d'
+            ),
+            "config_json": {"target_escopo": "clima", "esfera": "municipal", "origem": "midia"},
             "ativa": True,
         },
     ]

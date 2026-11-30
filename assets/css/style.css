@@ -553,39 +553,99 @@ body[data-tab="relatorios"] .left-panel {
   gap: 7px;
 }
 
+/* Exclusive layer switcher (Crimes | Trânsito | Eventos | Serviços | Clima) */
 .domain-pills {
-  display: flex;
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 4px;
 }
 .domain-pill {
-  flex: 1;
-  display: inline-flex;
+  position: relative;
+  display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 5px;
-  height: 26px;
-  padding: 0 6px;
-  border-radius: 6px;
+  gap: 3px;
+  min-height: 50px;
+  padding: 6px 2px 5px;
+  border-radius: 9px;
   border: 1px solid var(--border);
   background: var(--bg);
   color: var(--ink-muted);
-  font-size: 11px;
-  font-weight: 700;
-  transition: all 0.12s;
+  cursor: pointer;
+  transition: background 0.12s, border-color 0.12s, color 0.12s, box-shadow 0.12s;
 }
-.domain-pill:hover { color: var(--ink); border-color: var(--border-strong); }
-.domain-pill.is-active {
-  background: var(--surface);
-  border-color: var(--ink);
+.domain-pill:hover {
   color: var(--ink);
-  box-shadow: var(--shadow-xs);
+  border-color: var(--border-strong);
+  background: var(--surface);
+}
+.domain-pill:focus-visible { outline: 2px solid var(--dom-color, var(--ink)); outline-offset: 1px; }
+.domain-pill__ico {
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  display: grid;
+  place-items: center;
+  color: var(--dom-color, var(--ink-muted));
+  background: color-mix(in srgb, var(--dom-color, #64748b) 11%, transparent);
+  transition: background 0.12s, color 0.12s;
+}
+.domain-pill__ico svg { width: 15px; height: 15px; }
+.domain-pill__label {
+  max-width: 100%;
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 1.1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .domain-pill__cnt {
-  font-size: 10px;
-  font-weight: 700;
+  position: absolute;
+  top: -6px;
+  right: -3px;
+  z-index: 1;
+  min-width: 16px;
+  padding: 0 4px;
+  border-radius: var(--radius-pill);
+  font-size: 9.5px;
+  font-weight: 800;
+  line-height: 15px;
+  text-align: center;
   color: var(--ink-subtle);
+  background: var(--surface);
+  border: 1px solid var(--border);
   font-variant-numeric: tabular-nums;
 }
+.domain-pill.is-empty:not(.is-active) { opacity: 0.6; }
+.domain-pill.is-empty:not(.is-active) .domain-pill__ico { filter: grayscale(0.7); }
+.domain-pill.is-active {
+  background: var(--surface);
+  border-color: var(--dom-color, var(--ink));
+  color: var(--ink);
+  box-shadow: 0 0 0 1px var(--dom-color, var(--ink)), var(--shadow-xs);
+}
+.domain-pill.is-active .domain-pill__ico {
+  background: var(--dom-color, var(--ink));
+  color: #fff;
+}
+.domain-pill.is-active .domain-pill__cnt {
+  color: #fff;
+  background: var(--dom-color, var(--ink));
+  border-color: var(--dom-color, var(--ink));
+}
+
+.empty-box__ico {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  margin: 0 auto 8px;
+  display: grid;
+  place-items: center;
+  color: #fff;
+}
+.empty-box__ico svg { width: 19px; height: 19px; }
 
 .cat-head {
   display: flex;
@@ -1332,6 +1392,7 @@ body[data-tab="relatorios"] .map-stage {
 .origin-pill--oficial { background: #e0e7ff; color: #3730a3; }
 .origin-pill--ssp { background: #e2e8f0; color: #334155; }
 .origin-pill--agenda { background: #d1fae5; color: #065f46; }
+.origin-pill--alerta { background: #fef3c7; color: #92400e; }
 .multi-source-pill { display: inline-flex; padding: 1px 5px; border-radius: 4px; background: var(--surface-soft); color: var(--ink-muted); font-size: 9.5px; font-weight: 700; }
 .grav-pill { display: inline-flex; padding: 1px 6px; border-radius: var(--radius-pill); font-size: 9.5px; font-weight: 800; text-transform: uppercase; }
 .grav-pill--fatal { background: #fee2e2; color: #7f1d1d; }
@@ -1370,6 +1431,8 @@ body[data-tab="relatorios"] .map-stage {
   transition: transform 0.14s ease, box-shadow 0.14s ease;
 }
 .radar-pin--traffic { border-radius: 6px; }
+.radar-pin--servico { border-radius: 7px 7px 7px 2px; }
+.radar-pin--clima { border-radius: 50% 50% 50% 4px; }
 .radar-pin svg { width: 13.5px; height: 13.5px; }
 .radar-pin--approx { outline: 1.5px dashed rgba(15, 23, 42, 0.45); outline-offset: 2px; }
 .radar-pin--recent { box-shadow: 0 0 0 4px rgba(153, 27, 27, 0.28), 0 2px 10px rgba(15, 23, 42, 0.3); }
@@ -1681,9 +1744,17 @@ body[data-tab="relatorios"] .map-stage {
   }
   .map-legend-chip { display: inline-flex; align-items: center; gap: 5px; }
   .map-legend-shape { display: inline-block; width: 9px; height: 9px; }
-  .map-legend-shape--crime { border-radius: 50%; background: var(--crimson); }
-  .map-legend-shape--traffic { border-radius: 2px; background: var(--amber); }
-  .map-legend-shape--evento { border-radius: 50%; background: var(--sage); }
+  .map-legend-chip--domain { color: var(--ink); font-weight: 700; }
+  .map-legend-dom-ico {
+    width: 18px;
+    height: 18px;
+    border-radius: 5px;
+    display: grid;
+    place-items: center;
+    color: #fff;
+    background: var(--dom-color, var(--ink));
+  }
+  .map-legend-dom-ico svg { width: 12px; height: 12px; }
   .map-legend-shape--approx { border-radius: 50%; border: 1.5px dashed #475569; background: #f1f5f9; }
 
   .leaflet-control-zoom {
