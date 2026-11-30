@@ -13,5 +13,8 @@
     "DEFAULT_CITY_SLUG": "campo-grande-ms",
     "FEED_CACHE_TTL": "300",
     "META_CACHE_TTL": "1800"
+  },
+  "triggers": {
+    "crons": ["5 * * * *"]
   }
 }

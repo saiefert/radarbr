@@ -488,6 +488,42 @@ async function handleIngest(request, env) {
   return jsonResponse({ ok: true, upserted: validRows.length, rejected }, { request, env });
 }
 
+async function handleStatus(request, env, ctx) {
+  return withEdgeCache(request, ctx, 60, async () => {
+    const [runs, cities, sources, googleCalls] = await Promise.all([
+      sbFetch(
+        env,
+        "/rest/v1/ingestion_runs?select=run_id,worker_name,regiao,escopo,status,started_at,finished_at,itens_lidos,itens_llm,novos,duplicados,tokens_groq,tokens_gemini,google_geo_calls&order=started_at.desc&limit=15"
+      ),
+      sbFetch(env, "/rest/v1/cities?select=slug,ativa&ativa=eq.true&limit=200"),
+      sbFetch(env, "/rest/v1/sources?select=id,ativa,falhas_consecutivas&limit=1000"),
+      sbFetch(env, "/rest/v1/rpc/get_monthly_google_geo_calls", { method: "POST", body: {} }).catch(() => 0),
+    ]);
+
+    const activeSources = (sources || []).filter((s) => s.ativa).length;
+    const degradedSources = (sources || []).filter((s) => s.ativa && Number(s.falhas_consecutivas || 0) >= 3).length;
+
+    return jsonResponse(
+      {
+        ok: true,
+        atualizado_em: new Date().toISOString(),
+        cidades_ativas: (cities || []).length,
+        fontes_ativas: activeSources,
+        fontes_com_falha: degradedSources,
+        google_geo_mes: Number(googleCalls || 0),
+        google_geo_limite: 8500,
+        cron_github_ativo: Boolean(env.GITHUB_REPO && env.GITHUB_DISPATCH_TOKEN),
+        ultimas_execucoes: Array.isArray(runs) ? runs : [],
+      },
+      {
+        request,
+        env,
+        cacheControl: "public, max-age=30, s-maxage=60",
+      }
+    );
+  });
+}
+
 async function triggerGithubWorkflow(env, workflowFile) {
   if (!env.GITHUB_REPO || !env.GITHUB_DISPATCH_TOKEN || !workflowFile) return;
   await fetch(`https://api.github.com/repos/${env.GITHUB_REPO}/actions/workflows/${workflowFile}/dispatches`, {
@@ -498,7 +534,7 @@ async function triggerGithubWorkflow(env, workflowFile) {
       "User-Agent": "RadarBR-Cloudflare-Worker/1.0",
       "Content-Type": "application/json",
     },
-    body: JSON.stringify({ ref: env.GITHUB_BRANCH || "main" }),
+    body: JSON.stringify({ ref: env.GITHUB_BRANCH || "master" }),
   });
 }
 
@@ -514,6 +550,9 @@ export default {
     try {
       if (request.method === "GET" && (path === "/api/health" || (path === "/" && !env.ASSETS))) {
         return await handleHealth(request, env);
+      }
+      if (request.method === "GET" && path === "/api/status") {
+        return await handleStatus(request, env, ctx);
       }
       if (request.method === "GET" && path === "/api/cities") {
         return await handleCities(request, env, ctx);
@@ -545,9 +584,15 @@ export default {
   },
 
   async scheduled(controller, env, ctx) {
-    // Disparo pontual opcional de workflows no GitHub Actions (Fase 1+)
-    if (env.GITHUB_WORKFLOW_CRIMES) {
-      ctx.waitUntil(triggerGithubWorkflow(env, env.GITHUB_WORKFLOW_CRIMES));
+    // Disparo pontual de workflows no GitHub Actions (no-op seguro se token não configurado)
+    if (!env.GITHUB_REPO || !env.GITHUB_DISPATCH_TOKEN) return;
+    const crimesWf = env.GITHUB_WORKFLOW_CRIMES || "ingest-crimes-hourly.yml";
+    ctx.waitUntil(triggerGithubWorkflow(env, crimesWf));
+
+    const utcHour = new Date(controller.scheduledTime || Date.now()).getUTCHours();
+    if (utcHour === 10 || utcHour === 21) {
+      const eventsWf = env.GITHUB_WORKFLOW_EVENTS || "ingest-events-daily.yml";
+      ctx.waitUntil(triggerGithubWorkflow(env, eventsWf));
     }
   },
 };

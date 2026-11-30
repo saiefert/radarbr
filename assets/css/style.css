@@ -1655,6 +1655,152 @@ body.is-mobile-filters-open .left-filters {
   place-items: center;
 }
 
+/* ============ STATUS MODAL (OBSERVABILIDADE) ============ */
+.feed-pill--btn {
+  cursor: pointer;
+  transition: background 0.14s, border-color 0.14s;
+}
+.feed-pill--btn:hover {
+  background: var(--surface-soft);
+  border-color: var(--border-strong);
+}
+
+.status-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 150;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+}
+.status-modal__backdrop {
+  position: absolute;
+  inset: 0;
+  background: rgba(15, 23, 42, 0.45);
+  backdrop-filter: blur(3px);
+}
+.status-modal__card {
+  position: relative;
+  z-index: 1;
+  width: min(620px, 100%);
+  max-height: min(82vh, 680px);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  box-shadow: var(--shadow-md);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.status-modal__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--border);
+  flex: none;
+}
+.status-modal__head h3 { margin: 0; font-size: 15px; font-weight: 800; }
+.status-modal__head p { margin: 2px 0 0; font-size: 12px; color: var(--ink-subtle); }
+.status-modal__head-actions { display: flex; align-items: center; gap: 8px; }
+.status-modal__refresh {
+  height: 30px;
+  padding: 0 11px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border);
+  background: var(--bg);
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ink-muted);
+}
+.status-modal__refresh:hover { background: var(--surface-soft); color: var(--ink); }
+.status-modal__close {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  font-size: 18px;
+  line-height: 1;
+  color: var(--ink-muted);
+  display: grid;
+  place-items: center;
+}
+.status-modal__close:hover { background: var(--surface-soft); color: var(--ink); }
+.status-modal__body {
+  padding: 14px 16px 18px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.status-modal__loading { margin: 12px 0; font-size: 13px; color: var(--ink-muted); text-align: center; }
+
+.status-kpis {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+@media (min-width: 540px) {
+  .status-kpis { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+.status-kpi {
+  padding: 10px 11px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.status-kpi__label { font-size: 10.5px; font-weight: 700; color: var(--ink-subtle); text-transform: uppercase; letter-spacing: 0.03em; }
+.status-kpi__val { font-size: 16px; font-weight: 800; color: var(--ink); font-variant-numeric: tabular-nums; }
+.status-kpi__sub { font-size: 10.5px; color: var(--ink-muted); }
+
+.status-runs__title {
+  margin: 0 0 8px;
+  font-size: 12px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--ink-subtle);
+}
+.status-runs__list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.status-run {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 11px;
+  border-radius: 11px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  font-size: 12px;
+}
+.status-run__main { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.status-run__name { font-weight: 700; color: var(--ink); display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.status-run__meta { font-size: 11px; color: var(--ink-subtle); }
+.status-run__stats { text-align: right; flex: none; display: flex; flex-direction: column; gap: 2px; font-variant-numeric: tabular-nums; }
+.status-run__novos { font-weight: 800; color: var(--ink); }
+.status-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  font-size: 10px;
+  font-weight: 800;
+  text-transform: uppercase;
+}
+.status-badge--ok { background: #dcfce7; color: #166534; }
+.status-badge--partial { background: #fef3c7; color: #92400e; }
+.status-badge--error { background: #fee2e2; color: #991b1b; }
+.status-badge--running { background: #dbeafe; color: #1e40af; }
+
 /* ============ DESKTOP SPLIT WORKSPACE (>= 840px) ============ */
 @media (min-width: 840px) {
   .app-header {

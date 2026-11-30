@@ -181,35 +181,98 @@ def match_city_from_text(text: str, cities_by_slug: dict[str, dict[str, Any]]) -
     return None
 
 
-def load_recent_dedup_sets(sb: SupabaseClient, city_slugs: list[str], days: int = 35) -> tuple[set[str], set[str]]:
+PT_STOPWORDS = {
+    "para", "pelo", "pela", "pelos", "pelas", "com", "sem", "sob", "sobre", "entre",
+    "apos", "antes", "durante", "contra", "desde", "onde", "como", "mais", "menos",
+    "muito", "esta", "este", "esse", "essa", "isso", "aqui", "hoje", "ontem", "agora",
+    "policia", "civil", "militar", "federal", "homem", "mulher", "jovem", "suspeito",
+    "preso", "presa", "presos", "preso", "bairros", "bairro", "cidade", "regiao",
+    "acidente", "crime", "operacao", "noticia", "noticias", "brasil", "estado",
+}
+
+
+def title_tokens(titulo: str) -> set[str]:
+    words = normalize_text(titulo).split()
+    return {w for w in words if len(w) >= 4 and w not in PT_STOPWORDS}
+
+
+def find_similar_occurrence_id(
+    cluster_index: dict[tuple[str, str, str, str], list[tuple[str, set[str]]]],
+    city_slug: str | None,
+    escopo: str,
+    tipo: str,
+    data_local: str,
+    titulo: str,
+) -> str | None:
+    key = (city_slug or "nacional", escopo, tipo, data_local)
+    candidates = cluster_index.get(key)
+    if not candidates:
+        return None
+    toks = title_tokens(titulo)
+    if len(toks) < 3:
+        return None
+    for occ_id, existing_toks in candidates:
+        if len(existing_toks) < 3:
+            continue
+        inter = len(toks & existing_toks)
+        union = len(toks | existing_toks)
+        if union > 0 and (inter / union) >= 0.50:
+            return occ_id
+    return None
+
+
+def load_recent_dedup_state(
+    sb: SupabaseClient, city_slugs: list[str], days: int = 35
+) -> tuple[set[str], dict[str, str], dict[tuple[str, str, str, str], list[tuple[str, set[str]]]]]:
     since_iso = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
     links: set[str] = set()
-    fps: set[str] = set()
+    fp_to_id: dict[str, str] = {}
+    cluster_index: dict[tuple[str, str, str, str], list[tuple[str, set[str]]]] = {}
+
+    def ingest_rows(rows: list[dict[str, Any]]) -> None:
+        for r in rows:
+            occ_id = str(r.get("id") or "").strip()
+            if r.get("link_principal"):
+                links.add(r["link_principal"].strip())
+            if occ_id and r.get("dedup_fingerprint"):
+                fp_to_id[r["dedup_fingerprint"].strip()] = occ_id
+            if occ_id and r.get("titulo") and r.get("data_local"):
+                key = (
+                    r.get("city_slug") or "nacional",
+                    str(r.get("escopo") or "crime"),
+                    str(r.get("tipo") or "outro"),
+                    str(r.get("data_local")),
+                )
+                cluster_index.setdefault(key, []).append((occ_id, title_tokens(r["titulo"])))
 
     if city_slugs:
         for i in range(0, len(city_slugs), 10):
             chunk = ",".join(city_slugs[i : i + 10])
             rows = sb.get(
-                f"/rest/v1/occurrences?select=link_principal,dedup_fingerprint"
+                f"/rest/v1/occurrences?select=id,city_slug,escopo,tipo,data_local,titulo,link_principal,dedup_fingerprint"
                 f"&city_slug=in.({urllib.parse.quote(chunk, safe=',')})"
                 f"&data_hora_utc=gte.{urllib.parse.quote(since_iso)}&limit=5000"
             ) or []
-            for r in rows:
-                if r.get("link_principal"):
-                    links.add(r["link_principal"].strip())
-                if r.get("dedup_fingerprint"):
-                    fps.add(r["dedup_fingerprint"].strip())
+            ingest_rows(rows)
     else:
         rows = sb.get(
-            f"/rest/v1/occurrences?select=link_principal,dedup_fingerprint"
+            f"/rest/v1/occurrences?select=id,city_slug,escopo,tipo,data_local,titulo,link_principal,dedup_fingerprint"
             f"&esfera=eq.federal&data_hora_utc=gte.{urllib.parse.quote(since_iso)}&limit=1000"
         ) or []
-        for r in rows:
-            if r.get("link_principal"):
-                links.add(r["link_principal"].strip())
-            if r.get("dedup_fingerprint"):
-                fps.add(r["dedup_fingerprint"].strip())
-    return links, fps
+        ingest_rows(rows)
+
+    # Também evita reprocessar links já anexados em occurrence_sources
+    try:
+        src_rows = sb.get(
+            f"/rest/v1/occurrence_sources?select=link&created_at=gte.{urllib.parse.quote(since_iso)}&limit=5000"
+        ) or []
+        for sr in src_rows:
+            if sr.get("link"):
+                links.add(sr["link"].strip())
+    except Exception:
+        pass
+
+    return links, fp_to_id, cluster_index
 
 
 def main() -> int:
@@ -295,7 +358,7 @@ def main() -> int:
         if isinstance(created, list) and created:
             run_id = created[0].get("run_id")
 
-    seen_links, seen_fps = load_recent_dedup_sets(sb, target_slugs)
+    seen_links, fp_to_id, cluster_index = load_recent_dedup_state(sb, target_slugs)
     classifier = LLMClassifier(groq_key=groq_key, gemini_key=gemini_key)
     geocoder = LayeredGeocoder(
         sb=sb,
@@ -310,6 +373,7 @@ def main() -> int:
         "itens_llm": 0,
         "novos": 0,
         "duplicados": 0,
+        "fontes_agrupadas": 0,
         "descartados": 0,
         "erros": [],
     }
@@ -437,8 +501,25 @@ def main() -> int:
                     cls.get("bairro", ""),
                     cls["titulo"],
                 )
-                if fp in seen_fps:
+                matched_occ_id = fp_to_id.get(fp) or find_similar_occurrence_id(
+                    cluster_index,
+                    resolved_slug,
+                    occ_escopo,
+                    cls["tipo"],
+                    cls["data_local"],
+                    cls["titulo"],
+                )
+                if matched_occ_id:
                     stats["duplicados"] += 1
+                    stats["fontes_agrupadas"] += 1
+                    new_occ_sources.append({
+                        "occurrence_id": matched_occ_id,
+                        "fonte": raw_it["fonte"][:140],
+                        "link": raw_it["link"][:600],
+                        "origem": default_origem,
+                        "publicado_em": raw_it["data_hora_utc"],
+                    })
+                    seen_links.add(raw_it["link"])
                     continue
 
                 occ_id = build_occurrence_id(
@@ -485,15 +566,10 @@ def main() -> int:
                 }
 
                 new_occurrences[occ_id] = row
-                new_occ_sources.append({
-                    "occurrence_id": occ_id,
-                    "fonte": raw_it["fonte"][:140],
-                    "link": raw_it["link"][:600],
-                    "origem": default_origem,
-                    "publicado_em": raw_it["data_hora_utc"],
-                })
                 seen_links.add(raw_it["link"])
-                seen_fps.add(fp)
+                fp_to_id[fp] = occ_id
+                ck = (resolved_slug or "nacional", occ_escopo, cls["tipo"], cls["data_local"])
+                cluster_index.setdefault(ck, []).append((occ_id, title_tokens(cls["titulo"])))
 
     occ_rows = list(new_occurrences.values())
     stats["novos"] = len(occ_rows)
@@ -501,8 +577,8 @@ def main() -> int:
     if args.dry_run:
         print(
             f"[DRY-RUN] lidos={stats['itens_lidos']} | llm={stats['itens_llm']} | "
-            f"novos={stats['novos']} | duplicados={stats['duplicados']} | "
-            f"descartados={stats['descartados']} | erros={len(stats['erros'])}"
+            f"novos={stats['novos']} | agrupados={stats['fontes_agrupadas']} | "
+            f"duplicados={stats['duplicados']} | descartados={stats['descartados']} | erros={len(stats['erros'])}"
         )
         for sample in occ_rows[:8]:
             print(
@@ -518,6 +594,7 @@ def main() -> int:
     try:
         if occ_rows:
             sb.upsert("occurrences", "id", occ_rows)
+        if new_occ_sources:
             sb.upsert("occurrence_sources", "occurrence_id,link", new_occ_sources, ignore_duplicates=True)
         if stats["erros"]:
             final_status = "partial"

@@ -249,8 +249,15 @@
   const el = {
     citySelect: document.getElementById("citySelect"),
     refreshFeedBtn: document.getElementById("refreshFeedBtn"),
+    feedStatus: document.getElementById("feedStatus"),
     feedStatusText: document.getElementById("feedStatusText"),
+    mobileStatusStrip: document.getElementById("mobileStatusStrip"),
     mobileStatusText: document.getElementById("mobileStatusText"),
+    statusModal: document.getElementById("statusModal"),
+    statusModalBackdrop: document.getElementById("statusModalBackdrop"),
+    statusModalClose: document.getElementById("statusModalClose"),
+    statusModalRefresh: document.getElementById("statusModalRefresh"),
+    statusModalBody: document.getElementById("statusModalBody"),
     cycleBasemapBtn: document.getElementById("cycleBasemapBtn"),
     cycleBasemapLabel: document.getElementById("cycleBasemapLabel"),
     fitBoundsBtn: document.getElementById("fitBoundsBtn"),
@@ -947,7 +954,10 @@
         : "";
     const freePill = isEvento && item.gratuito === true ? `<span class="free-pill">Gratuito</span>` : "";
     const originPill = buildOriginBadgeHtml(item, false);
-    const extraSources = item.fontesExtras > 0 ? ` <span class="multi-source-pill">+${item.fontesExtras}</span>` : "";
+    const extraSources =
+      item.fontesExtras > 0
+        ? ` <span class="multi-source-pill">+${item.fontesExtras} ${item.fontesExtras === 1 ? "fonte" : "fontes"}</span>`
+        : "";
 
     return `
       <div class="event-popup">
@@ -1344,7 +1354,10 @@
             : "";
         const freePill = isEvento && item.gratuito === true ? `<span class="free-pill">Gratuito</span>` : "";
         const originPill = buildOriginBadgeHtml(item, true);
-        const extraSources = item.fontesExtras > 0 ? ` <span class="multi-source-pill">+${item.fontesExtras}</span>` : "";
+        const extraSources =
+      item.fontesExtras > 0
+        ? ` <span class="multi-source-pill">+${item.fontesExtras} ${item.fontesExtras === 1 ? "fonte" : "fontes"}</span>`
+        : "";
         const mapBtnCls = isTraffic
           ? "event-btn--map-traffic"
           : isEvento
@@ -1619,6 +1632,102 @@
     el.leftFiltersBody.scrollTop = prevScroll;
   }
 
+  // ==================== STATUS MODAL (OBSERVABILIDADE) ====================
+  function formatRelativeIso(iso) {
+    if (!iso) return "—";
+    const ms = Date.parse(iso);
+    if (!Number.isFinite(ms)) return "—";
+    const diffMin = Math.max(0, Math.round((Date.now() - ms) / 60000));
+    if (diffMin < 1) return "agora";
+    if (diffMin < 60) return `há ${diffMin} min`;
+    const diffH = Math.round(diffMin / 60);
+    if (diffH < 48) return `há ${diffH}h`;
+    return new Date(ms).toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" });
+  }
+
+  async function loadRadarStatus(nocache = false) {
+    if (!el.statusModalBody) return;
+    if (!state.usingApi) {
+      el.statusModalBody.innerHTML = `<p class="status-modal__loading">Modo offline/local ativo (arquivos estáticos em <code>./data/</code>). Conecte ao Worker Cloudflare para ver a telemetria em tempo real.</p>`;
+      return;
+    }
+    el.statusModalBody.innerHTML = `<p class="status-modal__loading">Carregando telemetria dos robôs…</p>`;
+    const data = await fetchJsonSafe(`${API_BASE}/api/status${nocache ? "?nocache=1" : ""}`);
+    if (!data || !data.ok) {
+      el.statusModalBody.innerHTML = `<p class="status-modal__loading">Não foi possível carregar <code>/api/status</code> agora.</p>`;
+      return;
+    }
+
+    const runs = Array.isArray(data.ultimas_execucoes) ? data.ultimas_execucoes : [];
+    const statusLabels = { ok: "OK", partial: "Parcial", error: "Erro", running: "Rodando" };
+
+    const runsHtml = runs.length
+      ? runs
+          .map((r) => {
+            const st = String(r.status || "ok").toLowerCase();
+            const tokensTotal = (Number(r.tokens_groq) || 0) + (Number(r.tokens_gemini) || 0);
+            return `
+              <div class="status-run">
+                <div class="status-run__main">
+                  <div class="status-run__name">
+                    <span>${escapeHtml(r.worker_name || "worker")}</span>
+                    <span class="status-badge status-badge--${escapeHtml(st)}">${escapeHtml(statusLabels[st] || st)}</span>
+                  </div>
+                  <div class="status-run__meta">
+                    ${escapeHtml(r.regiao || "geral")} · ${escapeHtml(r.escopo || "mixed")} · ${formatRelativeIso(r.finished_at || r.started_at)}
+                  </div>
+                </div>
+                <div class="status-run__stats">
+                  <span class="status-run__novos">+${Number(r.novos) || 0} novos</span>
+                  <span class="status-run__meta">${Number(r.itens_lidos) || 0} lidos${tokensTotal ? ` · ${tokensTotal} tok` : ""}</span>
+                </div>
+              </div>
+            `;
+          })
+          .join("")
+      : `<p class="status-modal__loading">Nenhuma execução registrada em <code>ingestion_runs</code> ainda.</p>`;
+
+    el.statusModalBody.innerHTML = `
+      <div class="status-kpis">
+        <div class="status-kpi">
+          <span class="status-kpi__label">Cidades</span>
+          <span class="status-kpi__val">${Number(data.cidades_ativas) || 0}</span>
+          <span class="status-kpi__sub">ativas no radar</span>
+        </div>
+        <div class="status-kpi">
+          <span class="status-kpi__label">Fontes</span>
+          <span class="status-kpi__val">${Number(data.fontes_ativas) || 0}</span>
+          <span class="status-kpi__sub">${Number(data.fontes_com_falha) || 0} em alerta</span>
+        </div>
+        <div class="status-kpi">
+          <span class="status-kpi__label">Google Geo</span>
+          <span class="status-kpi__val">${Number(data.google_geo_mes) || 0}</span>
+          <span class="status-kpi__sub">de ${Number(data.google_geo_limite) || 8500}/mês</span>
+        </div>
+        <div class="status-kpi">
+          <span class="status-kpi__label">Cron Pontual</span>
+          <span class="status-kpi__val">${data.cron_github_ativo ? "Ativo" : "GHA"}</span>
+          <span class="status-kpi__sub">${data.cron_github_ativo ? "Cloudflare → GHA" : "Schedule nativo"}</span>
+        </div>
+      </div>
+      <div>
+        <h4 class="status-runs__title">Últimas execuções dos robôs</h4>
+        <div class="status-runs__list">${runsHtml}</div>
+      </div>
+    `;
+  }
+
+  function openStatusModal() {
+    if (!el.statusModal) return;
+    el.statusModal.hidden = false;
+    loadRadarStatus(false);
+  }
+
+  function closeStatusModal() {
+    if (!el.statusModal) return;
+    el.statusModal.hidden = true;
+  }
+
   function refreshRadarViews() {
     updateStatusPills();
     renderLeftFilters();
@@ -1781,10 +1890,22 @@
       });
     }
 
+    if (el.feedStatus) el.feedStatus.addEventListener("click", openStatusModal);
+    if (el.mobileStatusStrip) el.mobileStatusStrip.addEventListener("click", openStatusModal);
+    if (el.statusModalClose) el.statusModalClose.addEventListener("click", closeStatusModal);
+    if (el.statusModalBackdrop) el.statusModalBackdrop.addEventListener("click", closeStatusModal);
+    if (el.statusModalRefresh) el.statusModalRefresh.addEventListener("click", () => loadRadarStatus(true));
+
     window.addEventListener("keydown", (e) => {
-      if (e.key === "Escape" && state.mobileFiltersOpen) {
-        state.mobileFiltersOpen = false;
-        applyLeftFiltersState();
+      if (e.key === "Escape") {
+        if (el.statusModal && !el.statusModal.hidden) {
+          closeStatusModal();
+          return;
+        }
+        if (state.mobileFiltersOpen) {
+          state.mobileFiltersOpen = false;
+          applyLeftFiltersState();
+        }
       }
     });
 

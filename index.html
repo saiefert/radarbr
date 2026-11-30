@@ -62,10 +62,10 @@
     </div>
 
     <div class="header-desktop-actions">
-      <span id="feedStatus" class="feed-pill" title="Última atualização dos dados da cidade">
+      <button type="button" id="feedStatus" class="feed-pill feed-pill--btn" title="Ver status dos robôs e últimas execuções">
         <span class="feed-pill__dot"></span>
         <span id="feedStatusText">Carregando…</span>
-      </span>
+      </button>
     </div>
   </header>
 
@@ -110,10 +110,10 @@
       </aside>
 
       <!-- Mobile floating update pill -->
-      <div class="mobile-status-strip" id="mobileStatusStrip">
+      <button type="button" class="mobile-status-strip" id="mobileStatusStrip" title="Ver status dos robôs">
         <span class="feed-pill__dot"></span>
         <span id="mobileStatusText">Carregando…</span>
-      </div>
+      </button>
 
       <!-- Mobile right-side FABs -->
       <div class="map-fabs">
@@ -183,6 +183,26 @@
       <span class="bottom-nav__pill" id="navReportsCount" hidden>0</span>
     </button>
   </nav>
+
+  <!-- Status Modal (Observabilidade dos robôs) -->
+  <div class="status-modal" id="statusModal" role="dialog" aria-modal="true" aria-labelledby="statusModalTitle" hidden>
+    <div class="status-modal__backdrop" id="statusModalBackdrop"></div>
+    <div class="status-modal__card">
+      <div class="status-modal__head">
+        <div>
+          <h3 id="statusModalTitle">Status do RadarBR</h3>
+          <p id="statusModalSub">Monitoramento dos robôs de coleta e fontes</p>
+        </div>
+        <div class="status-modal__head-actions">
+          <button type="button" class="status-modal__refresh" id="statusModalRefresh" title="Atualizar status">Atualizar</button>
+          <button type="button" class="status-modal__close" id="statusModalClose" aria-label="Fechar">×</button>
+        </div>
+      </div>
+      <div class="status-modal__body" id="statusModalBody">
+        <p class="status-modal__loading">Carregando telemetria…</p>
+      </div>
+    </div>
+  </div>
 
   <!-- Toast notification -->
   <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
