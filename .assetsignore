@@ -15,3 +15,9 @@ scripts/
 docs/
 README.md
 GROKBOT.md
+.claude/
+CLAUDE.md
+CLAUDE.local.md
+tests/
+evals/
+__pycache__/
