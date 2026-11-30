@@ -284,6 +284,7 @@
   const crimeMarkers = new Map();
   const eventMarkers = new Map();
   const trafficMarkers = new Map();
+  let officialPolygonIndex = [];
 
   const el = {
     cityCombo: document.getElementById("cityCombo"),
@@ -598,6 +599,146 @@
     }
   }
 
+  // ==================== OFFICIAL IBGE POLYGON INDEX & POINT-IN-POLYGON ====================
+  const GENERIC_BAIRRO_NAMES = new Set([
+    "brasil",
+    "zona rural",
+    "area rural",
+    "rural",
+    "rodovia",
+    "nao informado",
+    "desconhecido",
+    "indefinido",
+    "regiao metropolitana",
+    "toda a cidade",
+    "cidade",
+  ]);
+
+  function cleanBairroSlug(norm) {
+    return String(norm || "")
+      .replace(/[-–—/]+/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+
+  function stripBairroAffixes(clean) {
+    return clean
+      .replace(/^(?:conjunto residencial|jardim residencial|loteamento|residencial|conjunto|jardim|parque|vila|bairro|setor|chacara|nucleo|regiao do|regiao da|regiao dos|regiao das|regiao de|regiao)\s+/i, "")
+      .replace(/\s+(?:park|parque|bosque|clube|club|i|ii|iii|iv)$/i, "")
+      .trim();
+  }
+
+  function isInvalidBairroName(norm) {
+    if (!norm || norm.length < 3) return true;
+    const clean = cleanBairroSlug(norm);
+    if (GENERIC_BAIRRO_NAMES.has(clean)) return true;
+    const cityNorm = cleanBairroSlug(normalizeText(state.cityMeta?.nome || ""));
+    if (cityNorm && (clean === cityNorm || clean.startsWith(`${cityNorm} `))) return true;
+    return false;
+  }
+
+  function computeGeomBbox(geom) {
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    const rings = geom.type === "Polygon" ? [geom.coordinates[0]] : geom.coordinates.map((p) => p[0]);
+    for (const ring of rings) {
+      if (!Array.isArray(ring)) continue;
+      for (const pt of ring) {
+        const x = pt[0], y = pt[1];
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+      }
+    }
+    return [minX, minY, maxX, maxY];
+  }
+
+  function pointInRing(x, y, ring) {
+    let inside = false;
+    for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+      const xi = ring[i][0], yi = ring[i][1];
+      const xj = ring[j][0], yj = ring[j][1];
+      const intersects = (yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi || 1e-12) + xi;
+      if (intersects) inside = !inside;
+    }
+    return inside;
+  }
+
+  function pointInGeoJson(lng, lat, geom, bbox) {
+    if (bbox && (lng < bbox[0] || lng > bbox[2] || lat < bbox[1] || lat > bbox[3])) return false;
+    if (geom.type === "Polygon") {
+      return Array.isArray(geom.coordinates?.[0]) && pointInRing(lng, lat, geom.coordinates[0]);
+    }
+    if (geom.type === "MultiPolygon") {
+      return (geom.coordinates || []).some((poly) => Array.isArray(poly?.[0]) && pointInRing(lng, lat, poly[0]));
+    }
+    return false;
+  }
+
+  function buildOfficialPolygonIndex(cityGeo) {
+    officialPolygonIndex = [];
+    const bairros = cityGeo?.bairros;
+    if (!bairros || typeof bairros !== "object") return;
+    for (const [key, info] of Object.entries(bairros)) {
+      const geom = info?.polygon;
+      if (!geom || (geom.type !== "Polygon" && geom.type !== "MultiPolygon")) continue;
+      const clean = cleanBairroSlug(key);
+      officialPolygonIndex.push({
+        key,
+        clean,
+        stripped: stripBairroAffixes(clean),
+        nome: info.nome || key.replace(/\b\w/g, (c) => c.toUpperCase()),
+        geom,
+        bbox: computeGeomBbox(geom),
+      });
+    }
+  }
+
+  function hasOfficialPolygons() {
+    return officialPolygonIndex.length >= 3;
+  }
+
+  function canonicalizeBairro(rawBairro, lat, lng) {
+    const rawStr = String(rawBairro || "").trim();
+    const rawNorm = normalizeText(rawStr);
+    const invalid = isInvalidBairroName(rawNorm);
+
+    if (hasOfficialPolygons()) {
+      // 1. Try name match (exact, hyphen-normalized, or affix-stripped) against official IBGE neighborhoods
+      if (!invalid) {
+        const clean = cleanBairroSlug(rawNorm);
+        const stripped = stripBairroAffixes(clean);
+        let hit = officialPolygonIndex.find((p) => p.key === rawNorm || p.clean === clean);
+        if (!hit && stripped.length >= 4) {
+          hit = officialPolygonIndex.find(
+            (p) => p.clean === stripped || p.stripped === stripped || (p.clean.length >= 5 && clean.includes(p.clean))
+          );
+        }
+        if (hit) {
+          return { bairro: rawStr, bairroNorm: hit.key, bairroOficial: hit.nome };
+        }
+      }
+
+      // 2. Point-in-polygon fallback: maps sub-neighborhoods & generic city labels into the exact IBGE polygon
+      if (Number.isFinite(lat) && Number.isFinite(lng) && lat !== 0 && lng !== 0) {
+        const inside = officialPolygonIndex.find((p) => pointInGeoJson(lng, lat, p.geom, p.bbox));
+        if (inside) {
+          return {
+            bairro: invalid ? inside.nome : rawStr,
+            bairroNorm: inside.key,
+            bairroOficial: inside.nome,
+          };
+        }
+      }
+
+      // Outside urban polygons (e.g. rural highway): keep label for display if valid, but don't create fake circle
+      return { bairro: invalid ? "" : rawStr, bairroNorm: "", bairroOficial: "" };
+    }
+
+    if (invalid) return { bairro: "", bairroNorm: "", bairroOficial: "" };
+    return { bairro: rawStr, bairroNorm: rawNorm, bairroOficial: rawStr };
+  }
+
   // ==================== DATA INGESTION ====================
   function ingestCrimes(rawData) {
     if (!rawData) {
@@ -623,7 +764,7 @@
         const ts = parseEventTimestamp(raw);
         const linkRaw = typeof raw.link === "string" ? raw.link.trim() : "";
         const link = /^https?:\/\//i.test(linkRaw) ? linkRaw : "";
-        const bairro = String(raw.bairro || "").trim();
+        const canonB = canonicalizeBairro(raw.bairro, coords.lat, coords.lng);
         return {
           kind: "crimes",
           id: String(raw.id || `crime-${idx + 1}-${hashString(`${raw.titulo || tipo}-${ts.data}-${ts.hora}`)}`),
@@ -636,8 +777,9 @@
           titulo: String(raw.titulo || CRIME_TYPES[tipo].label),
           cidade: String(raw.cidade || cityName),
           uf: String(raw.uf || ""),
-          bairro,
-          bairroNorm: normalizeText(bairro),
+          bairro: canonB.bairro,
+          bairroNorm: canonB.bairroNorm,
+          bairroOficial: canonB.bairroOficial,
           endereco: String(raw.endereco || "").trim(),
           lat: coords.lat,
           lng: coords.lng,
@@ -694,7 +836,7 @@
         const link = /^https?:\/\//i.test(linkRaw) ? linkRaw : "";
         const dataFim = typeof raw.data_fim === "string" ? raw.data_fim.trim() : "";
         const endTs = dataFim ? parseEventTimestamp({ data: dataFim, hora: raw.hora_fim || "23:59" }).ms : ts.ms;
-        const bairro = String(raw.bairro || "").trim();
+        const canonB = canonicalizeBairro(raw.bairro, coords.lat, coords.lng);
         return {
           kind: "eventos",
           id: String(raw.id || `evento-${idx + 1}-${hashString(`${raw.titulo || tipo}-${ts.data}-${ts.hora}`)}`),
@@ -710,8 +852,9 @@
           titulo: String(raw.titulo || EVENT_TYPES[tipo].label),
           cidade: String(raw.cidade || cityName),
           localNome: String(raw.local_nome || "").trim(),
-          bairro,
-          bairroNorm: normalizeText(bairro),
+          bairro: canonB.bairro,
+          bairroNorm: canonB.bairroNorm,
+          bairroOficial: canonB.bairroOficial,
           endereco: String(raw.endereco || "").trim(),
           lat: coords.lat,
           lng: coords.lng,
@@ -757,7 +900,7 @@
         const ts = parseEventTimestamp(raw);
         const linkRaw = typeof raw.link === "string" ? raw.link.trim() : "";
         const link = /^https?:\/\//i.test(linkRaw) ? linkRaw : "";
-        const bairro = String(raw.bairro || "").trim();
+        const canonB = canonicalizeBairro(raw.bairro, coords.lat, coords.lng);
         return {
           kind: "transito",
           id: String(raw.id || `transito-${idx + 1}-${hashString(`${raw.titulo || tipo}-${ts.data}-${ts.hora}`)}`),
@@ -770,8 +913,9 @@
           gravidade: resolveGravidade(raw.gravidade, tipo),
           titulo: String(raw.titulo || TRAFFIC_TYPES[tipo].label),
           cidade: String(raw.cidade || cityName),
-          bairro,
-          bairroNorm: normalizeText(bairro),
+          bairro: canonB.bairro,
+          bairroNorm: canonB.bairroNorm,
+          bairroOficial: canonB.bairroOficial,
           endereco: String(raw.endereco || "").trim(),
           lat: coords.lat,
           lng: coords.lng,
@@ -1003,7 +1147,7 @@
       if (!byBairro.has(key)) {
         byBairro.set(key, {
           key,
-          label: item.bairro,
+          label: item.bairroOficial || item.bairro,
           total: 0,
           crimes: 0,
           transito: 0,
@@ -1138,14 +1282,15 @@
       return geo.polygon;
     }
 
-    const matching = getReportItems({ ignoreBairro: true }).filter((it) => it.bairroNorm === bairroNorm);
-    if (matching.length >= 3) {
-      const hull = buildPaddedHullGeoJson(matching.map((it) => [it.lng, it.lat]), 0.0028);
-      if (hull) return hull;
+    // If this city already has official IBGE polygons, never draw synthetic circles/hulls on top
+    if (hasOfficialPolygons() || isInvalidBairroName(bairroNorm)) {
+      return null;
     }
+
+    const matching = getReportItems({ ignoreBairro: true }).filter((it) => it.bairroNorm === bairroNorm);
     const center = getNeighborhoodCenter(bairroNorm, matching);
     if (center) {
-      const radius = statsEntry && statsEntry.total >= 5 ? 0.0072 : 0.0056;
+      const radius = statsEntry && statsEntry.total >= 5 ? 0.0068 : 0.0052;
       return buildCircleGeoJson(center[0], center[1], radius);
     }
     return null;
@@ -1171,13 +1316,16 @@
     const statsByKey = new Map(stats.bairros.map((b) => [b.key, b]));
     const maxCount = stats.bairros[0]?.total || 1;
 
-    // Combine all neighborhoods with official IBGE polygons + any neighborhood that has occurrences
+    // When official IBGE polygons exist, render ONLY real polygons (zero synthetic circles/hulls)
     const allKeys = new Set();
     const geoMap = state.cityGeo?.bairros || {};
-    for (const [k, v] of Object.entries(geoMap)) {
-      if (v?.polygon) allKeys.add(k);
+    if (hasOfficialPolygons()) {
+      for (const p of officialPolygonIndex) allKeys.add(p.key);
+    } else {
+      for (const b of stats.bairros) {
+        if (!isInvalidBairroName(b.key)) allKeys.add(b.key);
+      }
     }
-    for (const b of stats.bairros) allKeys.add(b.key);
 
     for (const key of allKeys) {
       // Selected neighborhood is rendered exclusively in selectedBairroLayer (avoids duplicate hit layers)
@@ -1934,8 +2082,8 @@
               <h3 class="news-row__title">${escapeHtml(item.titulo)}</h3>
               <div class="news-row__meta">
                 ${
-                  item.bairro
-                    ? `<button type="button" class="news-row__loc-btn" data-card-bairro="${escapeHtml(item.bairroNorm)}" data-card-bairro-label="${escapeHtml(item.bairro)}" title="Filtrar bairro ${escapeHtml(item.bairro)}">${escapeHtml(locParts.join(" · ") || item.bairro)}</button>`
+                  item.bairroNorm
+                    ? `<button type="button" class="news-row__loc-btn" data-card-bairro="${escapeHtml(item.bairroNorm)}" data-card-bairro-label="${escapeHtml(item.bairroOficial || item.bairro)}" title="Filtrar bairro ${escapeHtml(item.bairroOficial || item.bairro)}">${escapeHtml(locParts.join(" · ") || item.bairroOficial || item.bairro)}</button>`
                     : `<span class="news-row__loc">${escapeHtml(locParts.join(" · ") || item.cidade)}</span>`
                 }
                 <span class="news-row__right">
@@ -2293,6 +2441,7 @@
       }
 
       state.cityGeo = cityGeo;
+      buildOfficialPolygonIndex(cityGeo);
       ingestCrimes(crimesJson);
       ingestEvents(eventsJson);
       ingestTraffic(trafficJson);
