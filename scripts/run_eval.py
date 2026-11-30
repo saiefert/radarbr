@@ -20,7 +20,7 @@ Uso:
   # Rodar benchmark offline (heurística):
   python scripts/run_eval.py
 
-  # Comparar heurística + Groq + Gemini (lê chaves do env ou worker/.dev.vars):
+  # Comparar heurística + Groq + Gemini (lê chaves do env ou do .dev.vars da raiz):
   python scripts/run_eval.py --providers heuristic,groq,gemini --verbose
 
   # Salvar relatório JSON:

@@ -3,7 +3,7 @@
 Esta fase liga a coleta contínua **custo R$ 0** usando **GitHub Actions** (minutos gratuitos em repositório público), **Python (stdlib pura)**, **Groq Free + fallback Gemini Free** e **geocodificação em 4 camadas** gravando direto no seu **Supabase privado**.
 
 ## 1. Popular as 27 Capitais + Maringá + Fontes (`public.cities` e `public.sources`)
-Rode uma vez localmente (usa automaticamente `worker/.dev.vars` se estiver preenchido):
+Rode uma vez localmente (usa automaticamente o `.dev.vars` da raiz se estiver preenchido):
 ```powershell
 python scripts/seed_cities_and_sources.py --dry-run
 python scripts/seed_cities_and_sources.py

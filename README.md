@@ -118,7 +118,7 @@ python -m unittest discover -s tests -v
 python scripts/run_eval.py --providers heuristic --verbose
 
 # 3. Benchmark comparativo completo (Groq vs Gemini vs Heurística)
-#    Usa GROQ_API_KEY e GEMINI_API_KEY do ambiente ou de worker/.dev.vars
+#    Usa GROQ_API_KEY e GEMINI_API_KEY do ambiente ou do .dev.vars da raiz
 python scripts/run_eval.py --providers heuristic,groq,gemini --verbose --json-out evals/last_report.json
 ```
 
@@ -148,11 +148,13 @@ RadarBR/
 ├── tests/
 │   └── test_pipeline.py                 # Suíte unittest (sanitização, schema, fallbacks, clustering, geocoder)
 ├── evals/
-│   └── golden_dataset.json              # 52 casos rotulados (crimes, trânsito, eventos, serviços, clima, ruído e prompt injection)
+│   ├── golden_dataset.json              # 52 casos rotulados (crimes, trânsito, eventos, serviços, clima, ruído e prompt injection)
+│   └── incident_clusters.json           # Blocos reais rotulados para o agrupamento de casos (pares "mesmo caso")
 ├── worker/
 │   ├── worker.js                        # Cloudflare Worker (API pública, Edge Cache, Cron trigger e /api/ingest)
-│   ├── wrangler.toml                    # Configuração do Worker
-│   └── .dev.vars.example                # Modelo de variáveis locais (sem segredos)
+│   └── wrangler.toml                    # Configuração do Worker (só a API)
+├── wrangler.jsonc                       # Worker + site no mesmo endereço (usado pelo `npx wrangler dev` na raiz)
+├── .dev.vars.example                    # Modelo de variáveis locais (sem segredos) -> copie para .dev.vars
 ├── supabase/
 │   └── schema.sql                       # Schema PostgreSQL + PostGIS + RLS privado + RPC de cota Google
 ├── data/
@@ -185,7 +187,7 @@ Abra `http://localhost:8000` (ou `http://localhost:8000/?cidade=campo-grande-ms`
 
 ### 2. Testar o Worker de Ingestão em `--dry-run`
 
-Copie `worker/.dev.vars.example` para `worker/.dev.vars` (já ignorado no `.gitignore`) e preencha suas chaves do Supabase:
+Copie `.dev.vars.example` para `.dev.vars` **na raiz** (já ignorado no `.gitignore`) e preencha suas chaves. É o mesmo arquivo usado pelo `npx wrangler dev` e pelos scripts Python:
 
 ```bash
 # Simulação segura sem gravar no banco e sem gastar cota de LLM/OSM:

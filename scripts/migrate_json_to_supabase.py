@@ -250,7 +250,7 @@ def sb_upsert(base_url: str, service_key: str, table: str, on_conflict: str, row
 
 def load_local_dev_vars() -> dict[str, str]:
     values: dict[str, str] = {}
-    for candidate in (ROOT_DIR / "worker" / ".dev.vars", ROOT_DIR / ".dev.vars", ROOT_DIR / ".env"):
+    for candidate in (ROOT_DIR / ".dev.vars", ROOT_DIR / ".env", ROOT_DIR / "worker" / ".dev.vars"):
         if not candidate.exists():
             continue
         for line in candidate.read_text(encoding="utf-8").splitlines():

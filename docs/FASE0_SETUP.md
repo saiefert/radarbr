@@ -24,10 +24,10 @@ python scripts/migrate_json_to_supabase.py
 ```
 
 ## 3. Subir o Cloudflare Worker (`worker/worker.js`)
-1. Copie `worker/.dev.vars.example` para `worker/.dev.vars` (já ignorado pelo `.gitignore`) e preencha `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` e `INGEST_SECRET`.
+1. Copie `.dev.vars.example` para `.dev.vars` **na raiz do projeto** (já ignorado pelo `.gitignore`) e preencha `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` e `INGEST_SECRET`. Os scripts Python leem o mesmo arquivo.
 2. Teste localmente com Wrangler:
    ```powershell
-   cd worker
+   # na raiz do projeto (usa wrangler.jsonc: API + site no mesmo endereço)
    npx wrangler dev
    ```
    Verifique `http://127.0.0.1:8787/api/health` e `http://127.0.0.1:8787/api/cities`.

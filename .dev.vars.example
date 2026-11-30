@@ -1,4 +1,5 @@
-# Copie este arquivo para `worker/.dev.vars` (NUNCA faça commit do `.dev.vars`)
+# Copie este arquivo para `.dev.vars` na RAIZ do projeto (NUNCA faça commit do `.dev.vars`).
+# É lido pelo `npx wrangler dev` (wrangler.jsonc da raiz) e pelos scripts Python em scripts/.
 # Em produção, cadastre estes segredos no painel Cloudflare (Settings -> Variables and Secrets)
 # ou via `wrangler secret put <NOME>`.
 

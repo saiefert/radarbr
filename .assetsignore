@@ -2,7 +2,7 @@
 .github/
 .gitignore
 .assetsignore
-.dev.vars
+.dev.vars*
 .env
 .env.*
 .wrangler
