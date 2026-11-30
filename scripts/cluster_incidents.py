@@ -48,7 +48,28 @@ def load_window(sb: SupabaseClient, days: int, cidade: str) -> list[dict[str, An
             break
         offset += 1000
     # Alertas oficiais do INMET já são estruturados (um por aviso e cidade): não entram no agrupamento
-    return [r for r in rows if r.get("origem") != "alerta_inmet"]
+    rows = [r for r in rows if r.get("origem") != "alerta_inmet"]
+    attach_alternative_titles(sb, rows)
+    return rows
+
+
+def attach_alternative_titles(sb: SupabaseClient, rows: list[dict[str, Any]]) -> None:
+    """Casos já agrupados levam as manchetes das outras fontes (até 3) como pista para a LLM."""
+    ids = [r["id"] for r in rows]
+    titles: dict[str, list[str]] = {}
+    for i in range(0, len(ids), 80):
+        chunk = ",".join(_q(x) for x in ids[i : i + 80])
+        try:
+            srcs = sb.get(f"/rest/v1/occurrence_sources?select=occurrence_id,titulo&occurrence_id=in.({chunk})&titulo=not.is.null&limit=2000") or []
+        except Exception:
+            srcs = []
+        for s in srcs:
+            if s.get("titulo"):
+                titles.setdefault(s["occurrence_id"], []).append(s["titulo"])
+    for r in rows:
+        own = (r.get("titulo") or "").strip().lower()
+        alts = [t for t in dict.fromkeys(titles.get(r["id"], [])) if t.strip().lower() != own]
+        r["titulos_alternativos"] = alts[:3]
 
 
 def build_blocks(rows: list[dict[str, Any]], new_since: str | None) -> list[tuple[str, str, list[dict[str, Any]]]]:
@@ -62,7 +83,7 @@ def build_blocks(rows: list[dict[str, Any]], new_since: str | None) -> list[tupl
         if new_since and not any(str(r.get("created_at") or "") >= new_since for r in items):
             continue  # nada novo neste bloco desde a última rodada: não gasta LLM
         # Blocos grandes (capitais) em fatias por tempo, com sobreposição para não cortar um caso ao meio
-        step = MAX_BLOCK_ITEMS - 20
+        step = MAX_BLOCK_ITEMS - 15
         for start in range(0, len(items), step):
             part = items[start : start + MAX_BLOCK_ITEMS]
             if len(part) >= 2:
@@ -200,6 +221,8 @@ def main() -> int:
     tokens = (classifier.tokens_groq + classifier.tokens_gemini) if classifier else 0
     print(f"Concluído | ocorrências fundidas: {merged_total} | blocos LLM: {clusterer.llm_blocks} | "
           f"heurística: {clusterer.heuristic_blocks} | violações: {clusterer.violations} | tokens: {tokens}")
+    if classifier and classifier.errors:
+        print("  Falhas de IA:", ", ".join(sorted(set(classifier.errors))[:12]))
     if not args.dry_run:
         try:
             sb.post("/rest/v1/ingestion_runs", {

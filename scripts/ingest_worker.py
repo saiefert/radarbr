@@ -890,7 +890,8 @@ def main() -> int:
                         "tokens_groq": classifier.tokens_groq,
                         "tokens_gemini": classifier.tokens_gemini,
                         "google_geo_calls": geocoder.google_calls_used,
-                        "erros_json": stats["erros"][:30],
+                        # Falhas de IA (modelo aposentado, cota, JSON inválido) ficam visíveis no painel de status
+                        "erros_json": (stats["erros"][:20] + [f"llm {e}" for e in classifier.errors[:10]])[:30],
                     },
                 )
             except Exception:
@@ -902,6 +903,9 @@ def main() -> int:
         f"tokens_groq={classifier.tokens_groq} | tokens_gemini={classifier.tokens_gemini} | "
         f"schema_violations={classifier.schema_violations} | injection_signals={classifier.injection_signals} | "
         f"google_geo={geocoder.google_calls_used} | erros={len(stats['erros'])}"
+    )
+    if classifier.errors:
+        print("  Falhas de IA:", ", ".join(sorted(set(classifier.errors))[:12])
     )
     return 0
 

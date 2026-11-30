@@ -744,6 +744,25 @@ class TestIncidentClustering(unittest.TestCase):
         self.assertEqual(method, "heuristica")
         self.assertEqual(sorted(i for g in groups for i in g), [0, 1, 2, 3])
 
+    def test_pair_verification_accepts_only_strict_confident_yes(self) -> None:
+        raw = {"decisoes": [
+            {"par": 0, "mesmo_caso": True, "confianca": 0.9},
+            {"par": 1, "mesmo_caso": "true", "confianca": 0.99},   # string não vale
+            {"par": 2, "mesmo_caso": True, "confianca": 0.5},      # confiança baixa
+            {"par": 9, "mesmo_caso": True, "confianca": 0.95},     # par inexistente
+            {"par": True, "mesmo_caso": True, "confianca": 0.95},  # bool não é índice
+        ]}
+        self.assertEqual(self.ic.accepted_pairs(raw, 3), [0])
+
+    def test_candidate_pairs_link_same_specific_type_within_window(self) -> None:
+        groups = [[0], [1], [2], [3]]
+        items = [dict(it) for it in self.items]
+        items[1]["tipo"] = "homicidio"  # garagem x revenda: dois homicídios no mesmo dia, sem palavras em comum
+        pairs = self.ic.candidate_pairs(items, groups, "crime", "Maringá")
+        self.assertIn((0, 1), pairs)
+        # 0 (homicídio 27/11) x 3 (homicídio 09/12) está fora da janela; nenhum par usa o item 3
+        self.assertFalse(any(3 in p for p in pairs))
+
     def test_labeled_dataset_integrity_and_heuristic_precision_floor(self) -> None:
         data = json.loads((ROOT_DIR / "evals" / "incident_clusters.json").read_text(encoding="utf-8"))
         for block in data["blocks"]:

@@ -127,7 +127,8 @@ DEFAULT_USER_AGENT = "RadarBR-IngestBot/1.0 (+https://github.com/saiefert/radarb
 # ---------------------------------------------------------------------------
 
 def load_local_dev_vars() -> dict[str, str]:
-    """Lê variáveis locais de worker/.dev.vars, .dev.vars ou .env como fallback local."""
+    """Lê variáveis locais de worker/.dev.vars, .dev.vars ou .env como fallback local.
+    Vale o primeiro valor NÃO VAZIO: uma chave em branco num arquivo não esconde a preenchida em outro."""
     values: dict[str, str] = {}
     for candidate in (ROOT_DIR / "worker" / ".dev.vars", ROOT_DIR / ".dev.vars", ROOT_DIR / ".env"):
         if not candidate.exists():
@@ -139,7 +140,7 @@ def load_local_dev_vars() -> dict[str, str]:
             k, v = line.split("=", 1)
             k = k.strip()
             v = v.strip().strip('"').strip("'")
-            if k and k not in values:
+            if k and v and not values.get(k):
                 values[k] = v
     return values
 
@@ -1013,10 +1014,63 @@ def _extract_json_block(text: str) -> dict[str, Any] | None:
     return None
 
 
+# Mesmo padrão do RadarImob: modelo configurável por ambiente (GROQ_MODEL / GEMINI_MODEL) + lista padrão.
+# Provedores aposentam modelos sem aviso (llama-3.1-8b-instant, gemini-2.5-flash-lite): os aliases "-latest"
+# do Gemini acompanham a versão atual, e cada falha fica registrada em `errors` para não passar em silêncio.
+# Ordem definida pelo eval (scripts/run_cluster_eval.py --groq-models ... --repeat 3): gpt-oss-20b teve o melhor F1 e 0 fusões erradas
+DEFAULT_GROQ_MODELS = ("openai/gpt-oss-20b", "openai/gpt-oss-120b", "qwen/qwen3.8-27b")
+DEFAULT_GEMINI_MODELS = ("gemini-flash-lite-latest", "gemini-3.5-flash-lite", "gemini-flash-latest")
+
+
+def _model_list(override: str, defaults: tuple[str, ...]) -> list[str]:
+    models = [m.strip() for m in (override or "").split(",") if m.strip()] + list(defaults)
+    return list(dict.fromkeys(models))
+
+
+def _parse_duration_seconds(raw: str) -> float:
+    """Converte durações do Groq ("690ms", "8.52s", "1m2.3s") em segundos."""
+    raw = (raw or "").strip()
+    if not raw:
+        return 0.0
+    total = 0.0
+    for num, unit in re.findall(r"([\d.]+)(ms|s|m|h)", raw):
+        val = float(num)
+        total += val / 1000 if unit == "ms" else val * {"s": 1, "m": 60, "h": 3600}[unit]
+    return total
+
+
+def _retry_after_seconds(exc: urllib.error.HTTPError, default: float, cap: float) -> float:
+    """Segundos indicados pelo provedor (Retry-After) para tentar de novo, limitado a `cap`."""
+    try:
+        raw = (exc.headers or {}).get("retry-after") or ""
+        return max(1.0, min(float(raw), cap))
+    except (TypeError, ValueError):
+        return min(default, cap)
+
+
 class LLMClassifier:
-    def __init__(self, groq_key: str = "", gemini_key: str = "") -> None:
+    def __init__(
+        self,
+        groq_key: str = "",
+        gemini_key: str = "",
+        groq_models: list[str] | None = None,
+        gemini_models: list[str] | None = None,
+    ) -> None:
         self.groq_key = groq_key.strip()
         self.gemini_key = gemini_key.strip()
+        dev_vars = load_local_dev_vars()
+        self.groq_models = groq_models or _model_list(get_env("GROQ_MODEL", dev_vars), DEFAULT_GROQ_MODELS)
+        self.gemini_models = gemini_models or _model_list(get_env("GEMINI_MODEL", dev_vars), DEFAULT_GEMINI_MODELS)
+        self.errors: list[str] = []  # ex.: "groq:openai/gpt-oss-20b:429" — exibido no resumo e na telemetria
+        self.provider_used = ""
+        self.rate_limit_retries = 3
+        self.rate_limit_max_wait = 30.0
+        # Teto de espera por chamada (todas as tentativas e modelos): nunca travar o job do GitHub Actions
+        self.max_wait_per_call = 90.0
+        self._call_started = 0.0
+        # Cota por minuto informada pelo Groq (x-ratelimit-*): usada para esperar ANTES de estourar
+        self._groq_remaining: dict[str, int] = {}
+        self._groq_reset_at: dict[str, float] = {}
         self.tokens_groq = 0
         self.tokens_gemini = 0
         self.groq_exhausted = False
@@ -1025,6 +1079,29 @@ class LLMClassifier:
         self.injection_signals = 0
         self.fallback_items = 0
 
+    def _remember_groq_budget(self, model: str, headers: Any) -> None:
+        try:
+            remaining = headers.get("x-ratelimit-remaining-tokens")
+            reset = headers.get("x-ratelimit-reset-tokens")
+        except Exception:
+            return
+        if remaining is not None and str(remaining).strip().lstrip("-").isdigit():
+            self._groq_remaining[model] = int(remaining)
+            self._groq_reset_at[model] = time.time() + _parse_duration_seconds(str(reset or ""))
+
+    def _wait_for_groq_budget(self, model: str, needed: int) -> None:
+        """Se o bloco não cabe no que sobrou da cota deste minuto, espera o reset (no máximo 60 s)."""
+        remaining = self._groq_remaining.get(model)
+        reset_at = self._groq_reset_at.get(model, 0.0)
+        if remaining is not None and remaining < needed and reset_at > time.time():
+            wait = min(reset_at - time.time() + 0.5, self.rate_limit_max_wait)
+            if time.time() - self._call_started + wait <= self.max_wait_per_call:
+                time.sleep(wait)
+
+    def _log_error(self, entry: str) -> None:
+        if len(self.errors) < 60:
+            self.errors.append(entry)
+
     @property
     def enabled(self) -> bool:
         return bool((self.groq_key and not self.groq_exhausted) or (self.gemini_key and not self.gemini_exhausted))
@@ -1032,8 +1109,9 @@ class LLMClassifier:
     def _call_groq(self, user_payload: str, system_prompt: str = "", required_key: str = "items") -> dict[str, Any] | None:
         if not self.groq_key or self.groq_exhausted:
             return None
-        for model in ("llama-3.1-8b-instant", "llama-3.3-70b-versatile"):
-            body = {
+        self._call_started = time.time()
+        for model in self.groq_models:
+            body: dict[str, Any] = {
                 "model": model,
                 "temperature": 0.1,
                 "response_format": {"type": "json_object"},
@@ -1042,39 +1120,64 @@ class LLMClassifier:
                     {"role": "user", "content": user_payload},
                 ],
             }
-            req = urllib.request.Request(
-                "https://api.groq.com/openai/v1/chat/completions",
-                data=json.dumps(body).encode("utf-8"),
-                method="POST",
-                headers={
-                    "Authorization": f"Bearer {self.groq_key}",
-                    "Content-Type": "application/json",
-                    "User-Agent": DEFAULT_USER_AGENT,
-                },
-            )
-            try:
-                with urllib.request.urlopen(req, timeout=35) as resp:
-                    data = json.loads(resp.read().decode("utf-8"))
-                usage = data.get("usage") or {}
-                self.tokens_groq += int(usage.get("total_tokens") or 0)
-                content = data["choices"][0]["message"]["content"]
-                parsed = _extract_json_block(content)
-                if parsed and isinstance(parsed.get(required_key), list):
-                    return parsed
-            except urllib.error.HTTPError as exc:
-                if exc.code == 429:
-                    continue
-                if exc.code in (401, 403):
-                    self.groq_exhausted = True
-                    return None
-            except Exception:
-                continue
+            if model.startswith("openai/gpt-oss"):
+                # Modelo de raciocínio: o raciocínio também consome tokens de saída (como no RadarImob).
+                # Reserva moderada: o limitador do plano gratuito conta a reserva no limite por minuto.
+                body["reasoning_effort"] = "low"
+                body["max_completion_tokens"] = 2500
+            # O limitador do Groq reserva prompt + máximo de saída pedido: a espera precisa considerar os dois
+            needed = int((len(system_prompt or LLM_SYSTEM_PROMPT) + len(user_payload)) / 3.2) + int(body.get("max_completion_tokens") or 1500)
+            needed = min(needed, 7500)  # nunca esperar por mais do que a cota inteira de um minuto
+            for attempt in range(self.rate_limit_retries + 1):
+                self._wait_for_groq_budget(model, needed)
+                req = urllib.request.Request(
+                    "https://api.groq.com/openai/v1/chat/completions",
+                    data=json.dumps(body).encode("utf-8"),
+                    method="POST",
+                    headers={
+                        "Authorization": f"Bearer {self.groq_key}",
+                        "Content-Type": "application/json",
+                        "User-Agent": DEFAULT_USER_AGENT,
+                    },
+                )
+                try:
+                    with urllib.request.urlopen(req, timeout=60) as resp:
+                        self._remember_groq_budget(model, resp.headers)
+                        data = json.loads(resp.read().decode("utf-8"))
+                    usage = data.get("usage") or {}
+                    self.tokens_groq += int(usage.get("total_tokens") or 0)
+                    content = data["choices"][0]["message"]["content"] or ""
+                    parsed = _extract_json_block(content)
+                    if parsed and isinstance(parsed.get(required_key), list):
+                        self.provider_used = f"groq:{model}"
+                        return parsed
+                    self._log_error(f"groq:{model}:json_invalido")
+                    break
+                except urllib.error.HTTPError as exc:
+                    self._log_error(f"groq:{model}:{exc.code}")
+                    self._remember_groq_budget(model, exc.headers)
+                    if exc.code in (401, 403):
+                        self.groq_exhausted = True
+                        return None
+                    if exc.code == 429 and attempt < self.rate_limit_retries:
+                        # Plano gratuito: limite de tokens por MINUTO. Esperar e insistir no mesmo modelo evita
+                        # que cada bloco seja respondido por um modelo diferente (resultado instável).
+                        wait = _retry_after_seconds(exc, default=12.0, cap=self.rate_limit_max_wait)
+                        if time.time() - self._call_started + wait > self.max_wait_per_call:
+                            self._log_error("groq:orcamento_de_espera_esgotado")
+                            return None
+                        time.sleep(wait)
+                        continue
+                    break  # 404 (modelo aposentado), 429 persistente, 5xx: próximo modelo
+                except Exception as exc:
+                    self._log_error(f"groq:{model}:{type(exc).__name__}")
+                    break
         return None
 
     def _call_gemini(self, user_payload: str, system_prompt: str = "", required_key: str = "items") -> dict[str, Any] | None:
         if not self.gemini_key or self.gemini_exhausted:
             return None
-        for model in ("gemini-2.5-flash-lite", "gemini-2.0-flash-lite", "gemini-2.0-flash"):
+        for model in self.gemini_models:
             url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={urllib.parse.quote(self.gemini_key)}"
             body = {
                 "systemInstruction": {"parts": [{"text": system_prompt or LLM_SYSTEM_PROMPT}]},
@@ -1097,18 +1200,23 @@ class LLMClassifier:
                 self.tokens_gemini += int(meta.get("totalTokenCount") or 0)
                 candidates = data.get("candidates") or []
                 if not candidates:
+                    self._log_error(f"gemini:{model}:sem_resposta")
                     continue
                 parts = candidates[0].get("content", {}).get("parts") or []
                 text = "".join(p.get("text", "") for p in parts)
                 parsed = _extract_json_block(text)
                 if parsed and isinstance(parsed.get(required_key), list):
+                    self.provider_used = f"gemini:{model}"
                     return parsed
+                self._log_error(f"gemini:{model}:json_invalido")
             except urllib.error.HTTPError as exc:
+                self._log_error(f"gemini:{model}:{exc.code}")
                 if exc.code in (401, 403):
                     self.gemini_exhausted = True
                     return None
                 continue
-            except Exception:
+            except Exception as exc:
+                self._log_error(f"gemini:{model}:{type(exc).__name__}")
                 continue
         return None
 

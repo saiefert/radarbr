@@ -1,5 +1,5 @@
 {
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Blocos reais (mesma cidade, mesma camada, janela de dias) com rótulos de 'mesmo caso' para avaliar o agrupamento de matérias. Métrica: precisão/recall/F1 por pares; pares 'ambiguous' não contam.",
   "blocks": [
     {
@@ -7,7 +7,7 @@
       "city_label": "Maringá - PR",
       "city_nome": "Maringá",
       "escopo": "crime",
-      "notes": "Homicídio de empresário/dono de revenda de veículos (27/11) coberto por 8 portais ao longo de 4 dias: crime, prisões, motivação, queimaduras de um suspeito.",
+      "notes": "Homicídio de empresário/dono de revenda de veículos (27/11) coberto por 8 portais ao longo de 4 dias: crime, prisões, motivação, queimaduras de um suspeito. Item 9 ('Após 27 anos na prisão...') é de João Pessoa (PB): caso diferente, apesar de citado junto.",
       "items": [
         {
           "titulo": "Paraná pode ter chuvas expressivas de até 50 mm nesta sexta-feira, 27",
@@ -538,7 +538,6 @@
           4,
           5,
           7,
-          9,
           10,
           12,
           16,
