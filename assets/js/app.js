@@ -778,19 +778,40 @@
   }
 
   function stripBairroAffixes(clean) {
+    // "Jardins Colina Verde (I e II)" e "Jardim Colina Verde" -> "colina verde"
     return clean
-      .replace(/^(?:conjunto residencial|jardim residencial|loteamento|residencial|conjunto|jardim|parque|vila|bairro|setor|chacara|nucleo|regiao do|regiao da|regiao dos|regiao das|regiao de|regiao)\s+/i, "")
-      .replace(/\s+(?:park|parque|bosque|clube|club|i|ii|iii|iv)$/i, "")
+      .replace(/[()]/g, " ")
+      .replace(/^(?:conjunto residencial|conjunto habitacional|nucleo habitacional|parque residencial|jardim residencial|condominios|condominio|loteamento|residencial|conjunto|jardins|jardim|parque|vila|bairro|setor|chacara|nucleo|regiao do|regiao da|regiao dos|regiao das|regiao de|regiao)\s+/i, "")
+      .replace(/(?:\s+(?:i{1,3}|iv|v|vi|e))+\s*$/i, "")
+      .replace(/\s+(?:park|parque|bosque|clube|club)$/i, "")
+      .replace(/\s+/g, " ")
       .trim();
   }
+
+  // Rodovias/vias expressas não são bairros (ex.: "PR-317", "BR 376", "Contorno Sul")
+  const ROAD_LIKE_RE = /^(?:(?:br|pr|sp|ms|mg|rj|sc|rs|go|mt|ba|pe|ce|pa|am|es|df|to|ro|ac|ap|rr|al|se|pb|rn|pi|ma)\s?\d{2,3}\b|rodovia\b|contorno\b|anel viario\b|marginal\b)/;
 
   function isInvalidBairroName(norm) {
     if (!norm || norm.length < 3) return true;
     const clean = cleanBairroSlug(norm);
     if (GENERIC_BAIRRO_NAMES.has(clean)) return true;
+    if (ROAD_LIKE_RE.test(clean)) return true;
     const cityNorm = cleanBairroSlug(normalizeText(state.cityMeta?.nome || ""));
     if (cityNorm && (clean === cityNorm || clean.startsWith(`${cityNorm} `))) return true;
+    // "Paiçandu (RM Maringá)", "Centro (Sarandi)": o parêntese indica OUTRA cidade da região
+    const paren = String(norm).match(/\(([^)]*)\)/);
+    if (paren) {
+      const inner = cleanBairroSlug(paren[1]);
+      if (/^rm\b|regiao metropolitana/.test(inner) || (cityNorm && inner && inner !== cityNorm)) return true;
+    }
     return false;
+  }
+
+  // Chave estável para bairro SEM polígono oficial: "Zona 01" e "Zona 1" viram a mesma chave
+  function textBairroKey(norm) {
+    return cleanBairroSlug(String(norm || "").replace(/\([^)]*\)/g, " "))
+      .replace(/\b0+(\d)/g, "$1")
+      .trim();
   }
 
   function computeGeomBbox(geom) {
@@ -854,7 +875,7 @@
     return officialPolygonIndex.length >= 3;
   }
 
-  function canonicalizeBairro(rawBairro, lat, lng) {
+  function canonicalizeBairro(rawBairro, lat, lng, precisao = "bairro") {
     const rawStr = String(rawBairro || "").trim();
     const rawNorm = normalizeText(rawStr);
     const invalid = isInvalidBairroName(rawNorm);
@@ -875,8 +896,14 @@
         }
       }
 
-      // 2. Point-in-polygon fallback: maps sub-neighborhoods & generic city labels into the exact IBGE polygon
-      if (Number.isFinite(lat) && Number.isFinite(lng) && lat !== 0 && lng !== 0) {
+      // 2. Nome válido + coordenada aproximada: o nome citado na notícia é mais confiável que o ponto
+      if (!invalid && precisao !== "rua") {
+        return { bairro: rawStr, bairroNorm: textBairroKey(rawNorm), bairroOficial: rawStr };
+      }
+
+      // 3. Point-in-polygon: endereço exato (ou rótulo genérico com ponto real) dentro do polígono IBGE.
+      //    Coordenada de nível "cidade" (centro do município, alertas INMET) nunca define bairro.
+      if (precisao !== "cidade" && Number.isFinite(lat) && Number.isFinite(lng) && lat !== 0 && lng !== 0) {
         const inside = officialPolygonIndex.find((p) => pointInGeoJson(lng, lat, p.geom, p.bbox));
         if (inside) {
           return {
@@ -887,12 +914,15 @@
         }
       }
 
-      // Outside urban polygons (e.g. rural highway): keep label for display if valid, but don't create fake circle
-      return { bairro: invalid ? "" : rawStr, bairroNorm: "", bairroOficial: "" };
+      // 4. A malha do IBGE costuma ser INCOMPLETA (em Maringá faltam Zona 01–09, Centro, Vila Operária...).
+      //    Bairro citado com nome válido continua contando na lista/ranking pelo nome — só não ganha polígono
+      //    (nada de círculo falso no mapa).
+      if (invalid) return { bairro: "", bairroNorm: "", bairroOficial: "" };
+      return { bairro: rawStr, bairroNorm: textBairroKey(rawNorm), bairroOficial: rawStr };
     }
 
     if (invalid) return { bairro: "", bairroNorm: "", bairroOficial: "" };
-    return { bairro: rawStr, bairroNorm: rawNorm, bairroOficial: rawStr };
+    return { bairro: rawStr, bairroNorm: textBairroKey(rawNorm), bairroOficial: rawStr };
   }
 
   // ==================== DATA INGESTION ====================
@@ -920,7 +950,7 @@
         const ts = parseEventTimestamp(raw);
         const linkRaw = typeof raw.link === "string" ? raw.link.trim() : "";
         const link = /^https?:\/\//i.test(linkRaw) ? linkRaw : "";
-        const canonB = canonicalizeBairro(raw.bairro, coords.lat, coords.lng);
+        const canonB = canonicalizeBairro(raw.bairro, coords.lat, coords.lng, coords.precisao);
         return {
           kind: "crimes",
           id: String(raw.id || `crime-${idx + 1}-${hashString(`${raw.titulo || tipo}-${ts.data}-${ts.hora}`)}`),
@@ -992,7 +1022,7 @@
         const link = /^https?:\/\//i.test(linkRaw) ? linkRaw : "";
         const dataFim = typeof raw.data_fim === "string" ? raw.data_fim.trim() : "";
         const endTs = dataFim ? parseEventTimestamp({ data: dataFim, hora: raw.hora_fim || "23:59" }).ms : ts.ms;
-        const canonB = canonicalizeBairro(raw.bairro, coords.lat, coords.lng);
+        const canonB = canonicalizeBairro(raw.bairro, coords.lat, coords.lng, coords.precisao);
         return {
           kind: "eventos",
           id: String(raw.id || `evento-${idx + 1}-${hashString(`${raw.titulo || tipo}-${ts.data}-${ts.hora}`)}`),
@@ -1056,7 +1086,7 @@
         const ts = parseEventTimestamp(raw);
         const linkRaw = typeof raw.link === "string" ? raw.link.trim() : "";
         const link = /^https?:\/\//i.test(linkRaw) ? linkRaw : "";
-        const canonB = canonicalizeBairro(raw.bairro, coords.lat, coords.lng);
+        const canonB = canonicalizeBairro(raw.bairro, coords.lat, coords.lng, coords.precisao);
         return {
           kind: "transito",
           id: String(raw.id || `transito-${idx + 1}-${hashString(`${raw.titulo || tipo}-${ts.data}-${ts.hora}`)}`),
@@ -1121,7 +1151,7 @@
         const link = /^https?:\/\//i.test(linkRaw) ? linkRaw : "";
         const dataFim = typeof raw.data_fim === "string" ? raw.data_fim.trim() : "";
         const endTs = dataFim ? parseEventTimestamp({ data: dataFim, hora: raw.hora_fim || "23:59" }).ms : ts.ms;
-        const canonB = canonicalizeBairro(raw.bairro, coords.lat, coords.lng);
+        const canonB = canonicalizeBairro(raw.bairro, coords.lat, coords.lng, coords.precisao);
         return {
           kind,
           id: String(raw.id || `${kind}-${idx + 1}-${hashString(`${raw.titulo || tipo}-${ts.data}-${ts.hora}`)}`),
