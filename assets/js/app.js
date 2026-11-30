@@ -246,6 +246,8 @@
     showCrimes: true,
     showTraffic: true,
     showEvents: true,
+    showPointsLayer: true,
+    showBairrosLayer: false,
 
     // Single-click alternates exclusively to clicked type (Ctrl/Shift+Click adds/removes)
     focusedTypes: new Set(),
@@ -273,6 +275,9 @@
   let map = null;
   let baseLayers = {};
   let currentBaseLayer = null;
+  let neighborhoodLayer = null;
+  let neighborhoodLabelLayer = null;
+  let selectedBairroLayer = null;
   let crimeLayer = null;
   let eventLayer = null;
   let trafficLayer = null;
@@ -304,6 +309,9 @@
     cycleBasemapLabel: document.getElementById("cycleBasemapLabel"),
     fitBoundsBtn: document.getElementById("fitBoundsBtn"),
     fitBoundsMobileBtn: document.getElementById("fitBoundsMobileBtn"),
+    togglePointsBtn: document.getElementById("togglePointsBtn"),
+    toggleBairrosBtn: document.getElementById("toggleBairrosBtn"),
+    mapBairroBanner: document.getElementById("mapBairroBanner"),
 
     leftPanel: document.getElementById("leftPanel"),
     leftPanelTotal: document.getElementById("leftPanelTotal"),
@@ -886,23 +894,23 @@
     });
   }
 
-  function getVisibleCrimes() {
-    return sortEvents(filterItems(state.crimes, { kind: "crimes" }));
+  function getVisibleCrimes({ ignoreBairro = false } = {}) {
+    return sortEvents(filterItems(state.crimes, { kind: "crimes", ignoreBairro }));
   }
 
-  function getVisibleEvents() {
-    return sortEvents(filterItems(state.events, { kind: "eventos" }));
+  function getVisibleEvents({ ignoreBairro = false } = {}) {
+    return sortEvents(filterItems(state.events, { kind: "eventos", ignoreBairro }));
   }
 
-  function getVisibleTraffic() {
-    return sortEvents(filterItems(state.traffic, { kind: "transito" }));
+  function getVisibleTraffic({ ignoreBairro = false } = {}) {
+    return sortEvents(filterItems(state.traffic, { kind: "transito", ignoreBairro }));
   }
 
-  function getReportItems() {
+  function getReportItems({ ignoreBairro = false } = {}) {
     const combined = [
-      ...filterItems(state.crimes, { kind: "crimes" }),
-      ...filterItems(state.traffic, { kind: "transito" }),
-      ...filterItems(state.events, { kind: "eventos" }),
+      ...filterItems(state.crimes, { kind: "crimes", ignoreBairro }),
+      ...filterItems(state.traffic, { kind: "transito", ignoreBairro }),
+      ...filterItems(state.events, { kind: "eventos", ignoreBairro }),
     ];
     return sortEvents(combined);
   }
@@ -930,14 +938,22 @@
     refreshRadarViews();
 
     if (fly && map) {
+      const stats = computeNeighborhoodStats();
+      const bEntry = stats.bairros.find((b) => b.key === bairroNorm) || null;
+      const geom = getNeighborhoodGeoJson(bairroNorm, bEntry);
+      if (geom) {
+        const tmpLayer = L.geoJSON(geom);
+        const bounds = tmpLayer.getBounds();
+        if (bounds.isValid()) {
+          map.fitBounds(bounds, { padding: [64, 64], maxZoom: 15, animate: true });
+          if (!isDesktop()) switchMobileTab("mapa");
+          return;
+        }
+      }
       const geoEntry = state.cityGeo?.bairros?.[bairroNorm];
       const matchingPts = getReportItems().map((it) => [it.displayLat, it.displayLng]);
       if (matchingPts.length >= 2) {
-        map.fitBounds(L.latLngBounds(matchingPts), {
-          padding: [48, 48],
-          maxZoom: 15,
-          animate: true,
-        });
+        map.fitBounds(L.latLngBounds(matchingPts), { padding: [56, 56], maxZoom: 15, animate: true });
       } else if (matchingPts.length === 1) {
         map.flyTo(matchingPts[0], 15, { duration: 0.45 });
       } else if (geoEntry) {
@@ -1049,9 +1065,222 @@
     };
 
     currentBaseLayer = baseLayers.clean.addTo(map);
+    neighborhoodLayer = L.layerGroup().addTo(map);
+    selectedBairroLayer = L.layerGroup().addTo(map);
+    neighborhoodLabelLayer = L.layerGroup().addTo(map);
     eventLayer = L.layerGroup().addTo(map);
     trafficLayer = L.layerGroup().addTo(map);
     crimeLayer = L.layerGroup().addTo(map);
+  }
+
+  // ==================== NEIGHBORHOOD POLYGONS (IBGE GEOJSON + SMART FALLBACK) ====================
+  function buildCircleGeoJson(lat, lng, radiusDeg = 0.0062, steps = 28) {
+    const cosLat = Math.max(0.2, Math.cos((lat * Math.PI) / 180));
+    const ring = [];
+    for (let i = 0; i <= steps; i++) {
+      const a = (i / steps) * 2 * Math.PI;
+      ring.push([
+        Number((lng + (Math.cos(a) * radiusDeg) / cosLat).toFixed(4)),
+        Number((lat + Math.sin(a) * radiusDeg).toFixed(4)),
+      ]);
+    }
+    return { type: "Polygon", coordinates: [ring] };
+  }
+
+  function buildPaddedHullGeoJson(pts, padDeg = 0.0024) {
+    // Monotone Chain 2D convex hull on [lng, lat]
+    const uniq = [...pts].sort((a, b) => (a[0] !== b[0] ? a[0] - b[0] : a[1] - b[1]));
+    const cross = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+    const lower = [];
+    for (const p of uniq) {
+      while (lower.length >= 2 && cross(lower[lower.length - 2], lower[lower.length - 1], p) <= 0) lower.pop();
+      lower.push(p);
+    }
+    const upper = [];
+    for (let i = uniq.length - 1; i >= 0; i--) {
+      const p = uniq[i];
+      while (upper.length >= 2 && cross(upper[upper.length - 2], upper[upper.length - 1], p) <= 0) upper.pop();
+      upper.push(p);
+    }
+    lower.pop();
+    upper.pop();
+    const hull = lower.concat(upper);
+    if (hull.length < 3) return null;
+
+    const cx = hull.reduce((s, p) => s + p[0], 0) / hull.length;
+    const cy = hull.reduce((s, p) => s + p[1], 0) / hull.length;
+    const ring = hull.map(([x, y]) => {
+      const dx = x - cx;
+      const dy = y - cy;
+      const len = Math.hypot(dx, dy) || 1;
+      return [Number((x + (dx / len) * padDeg).toFixed(4)), Number((y + (dy / len) * padDeg).toFixed(4))];
+    });
+    ring.push(ring[0]);
+    return { type: "Polygon", coordinates: [ring] };
+  }
+
+  function getNeighborhoodCenter(bairroNorm, itemsInBairro = []) {
+    const geo = state.cityGeo?.bairros?.[bairroNorm];
+    if (geo && Number.isFinite(Number(geo.lat)) && Number.isFinite(Number(geo.lng))) {
+      return [Number(geo.lat), Number(geo.lng)];
+    }
+    if (itemsInBairro.length) {
+      const lat = itemsInBairro.reduce((s, it) => s + it.lat, 0) / itemsInBairro.length;
+      const lng = itemsInBairro.reduce((s, it) => s + it.lng, 0) / itemsInBairro.length;
+      return [lat, lng];
+    }
+    return null;
+  }
+
+  function getNeighborhoodGeoJson(bairroNorm, statsEntry = null) {
+    const geo = state.cityGeo?.bairros?.[bairroNorm];
+    if (geo?.polygon && (geo.polygon.type === "Polygon" || geo.polygon.type === "MultiPolygon")) {
+      return geo.polygon;
+    }
+
+    const matching = getReportItems({ ignoreBairro: true }).filter((it) => it.bairroNorm === bairroNorm);
+    if (matching.length >= 3) {
+      const hull = buildPaddedHullGeoJson(matching.map((it) => [it.lng, it.lat]), 0.0028);
+      if (hull) return hull;
+    }
+    const center = getNeighborhoodCenter(bairroNorm, matching);
+    if (center) {
+      const radius = statsEntry && statsEntry.total >= 5 ? 0.0072 : 0.0056;
+      return buildCircleGeoJson(center[0], center[1], radius);
+    }
+    return null;
+  }
+
+  function getChoroplethFill(count, maxCount) {
+    if (count <= 0) return { fillColor: "#94a3b8", fillOpacity: 0.06, color: "#94a3b8", weight: 1, opacity: 0.35 };
+    const ratio = maxCount > 0 ? count / maxCount : 0;
+    if (ratio >= 0.65) return { fillColor: "#991b1b", fillOpacity: 0.24, color: "#991b1b", weight: 1.3, opacity: 0.55 };
+    if (ratio >= 0.3) return { fillColor: "#b45309", fillOpacity: 0.19, color: "#b45309", weight: 1.2, opacity: 0.48 };
+    return { fillColor: "#475569", fillOpacity: 0.14, color: "#475569", weight: 1.1, opacity: 0.42 };
+  }
+
+  function renderNeighborhoodMapLayers() {
+    if (!map || !neighborhoodLayer || !selectedBairroLayer || !neighborhoodLabelLayer) return;
+    neighborhoodLayer.clearLayers();
+    selectedBairroLayer.clearLayers();
+    neighborhoodLabelLayer.clearLayers();
+
+    if (state.cityMeta?.national) return;
+
+    const stats = computeNeighborhoodStats();
+    const statsByKey = new Map(stats.bairros.map((b) => [b.key, b]));
+    const maxCount = stats.bairros[0]?.total || 1;
+
+    if (state.showBairrosLayer) {
+      // Combine neighborhoods with official IBGE polygons + any neighborhood that has occurrences
+      const allKeys = new Set();
+      const geoMap = state.cityGeo?.bairros || {};
+      for (const [k, v] of Object.entries(geoMap)) {
+        if (v?.polygon) allKeys.add(k);
+      }
+      for (const b of stats.bairros) allKeys.add(b.key);
+
+      for (const key of allKeys) {
+        const entry = statsByKey.get(key) || null;
+        const geoInfo = geoMap[key] || null;
+        const label = entry?.label || geoInfo?.nome || key.replace(/\b\w/g, (c) => c.toUpperCase());
+        const count = entry?.total || 0;
+        const geom = getNeighborhoodGeoJson(key, entry);
+        if (!geom) continue;
+
+        const baseStyle = getChoroplethFill(count, maxCount);
+        const layer = L.geoJSON(geom, {
+          style: () => baseStyle,
+          onEachFeature: (_feat, lyr) => {
+            const sub =
+              count === 0
+                ? "Sem ocorrências no período"
+                : `${count} ${count === 1 ? "ocorrência" : "ocorrências"} · Clique para filtrar`;
+            lyr.bindTooltip(
+              `<div class="bairro-tip"><strong>${escapeHtml(label)}</strong><span>${escapeHtml(sub)}</span></div>`,
+              { sticky: true, direction: "top", opacity: 0.96, className: "bairro-tooltip-wrap" }
+            );
+            lyr.on("mouseover", () => {
+              lyr.setStyle({ weight: 2, fillOpacity: Math.min(baseStyle.fillOpacity + 0.12, 0.38) });
+            });
+            lyr.on("mouseout", () => {
+              lyr.setStyle(baseStyle);
+            });
+            lyr.on("click", (ev) => {
+              L.DomEvent.stopPropagation(ev);
+              selectBairro(key, label, { fly: true });
+            });
+          },
+        }).addTo(neighborhoodLayer);
+
+        // Compact neighborhood badge (e.g., "Centro 2") for neighborhoods with occurrences
+        if (count > 0) {
+          const center = getNeighborhoodCenter(key) || [layer.getBounds().getCenter().lat, layer.getBounds().getCenter().lng];
+          const isSel = state.selectedBairro === key;
+          const badgeIcon = L.divIcon({
+            className: "bairro-badge-wrap",
+            html: `<button type="button" class="bairro-map-badge ${isSel ? "is-selected" : ""}"><span>${escapeHtml(label)}</span><strong>${count}</strong></button>`,
+            iconSize: [0, 0],
+          });
+          const badgeMarker = L.marker(center, { icon: badgeIcon, zIndexOffset: isSel ? 290 : 120 }).addTo(neighborhoodLabelLayer);
+          badgeMarker.on("click", () => selectBairro(key, label, { fly: true }));
+        }
+      }
+    }
+
+    // Always highlight the selected neighborhood with a crisp dashed outline (even if Bairros layer is OFF!)
+    if (state.selectedBairro) {
+      const selEntry = statsByKey.get(state.selectedBairro) || null;
+      const selLabel = state.selectedBairroLabel || selEntry?.label || state.selectedBairro;
+      const selCount = selEntry?.total || 0;
+      const selGeom = getNeighborhoodGeoJson(state.selectedBairro, selEntry);
+
+      if (selGeom) {
+        // Subtle halo underneath + crisp dashed contour on top for legibility across Clean, Streets, and Satellite
+        L.geoJSON(selGeom, {
+          interactive: false,
+          style: {
+            color: "#ffffff",
+            weight: 5,
+            opacity: 0.72,
+            fillColor: "#0f172a",
+            fillOpacity: state.showBairrosLayer ? 0.1 : 0.08,
+          },
+        }).addTo(selectedBairroLayer);
+
+        const topOutline = L.geoJSON(selGeom, {
+          style: {
+            color: "#0f172a",
+            weight: 2.4,
+            opacity: 0.95,
+            dashArray: "7 5",
+            fillOpacity: 0,
+          },
+          onEachFeature: (_feat, lyr) => {
+            lyr.bindTooltip(
+              `<div class="bairro-tip"><strong>${escapeHtml(selLabel)}</strong><span>${selCount} ${selCount === 1 ? "ocorrência" : "ocorrências"} · Clique de novo para mostrar tudo</span></div>`,
+              { sticky: true, direction: "top", opacity: 0.96, className: "bairro-tooltip-wrap" }
+            );
+            lyr.on("click", (ev) => {
+              L.DomEvent.stopPropagation(ev);
+              selectBairro("", "", { fly: true });
+            });
+          },
+        }).addTo(selectedBairroLayer);
+
+        if (!state.showBairrosLayer) {
+          const bCenter = topOutline.getBounds().getCenter();
+          const badgeIcon = L.divIcon({
+            className: "bairro-badge-wrap",
+            html: `<button type="button" class="bairro-map-badge is-selected"><span>${escapeHtml(selLabel)}</span><strong>${selCount}</strong></button>`,
+            iconSize: [0, 0],
+          });
+          L.marker([bCenter.lat, bCenter.lng], { icon: badgeIcon, zIndexOffset: 290 })
+            .on("click", () => selectBairro("", "", { fly: true }))
+            .addTo(neighborhoodLabelLayer);
+        }
+      }
+    }
   }
 
   function setBasemap(name) {
@@ -1151,45 +1380,63 @@
   function renderRadarMapLayers() {
     if (!map) return;
     clearRadarMapLayers();
+    renderNeighborhoodMapLayers();
 
-    for (const c of getVisibleCrimes()) {
+    if (!state.showPointsLayer) return;
+
+    const hasSelBairro = Boolean(state.selectedBairro);
+
+    // Keep all map points visible for surrounding context while dimming points outside the selected neighborhood
+    for (const c of getVisibleCrimes({ ignoreBairro: true })) {
       const meta = CRIME_TYPES[c.tipo] || CRIME_TYPES.outro;
       const approxCls = c.precisao !== "rua" ? "radar-pin--approx" : "";
       const recentCls = isEventRecent(c) ? "radar-pin--recent" : "";
+      const outsideCls = hasSelBairro && c.bairroNorm !== state.selectedBairro ? "radar-pin--outside" : "";
       const icon = L.divIcon({
         className: "radar-pin-wrap",
-        html: `<div class="radar-pin radar-pin--crime ${approxCls} ${recentCls}" style="background:${meta.color}" title="${escapeHtml(meta.label)}: ${escapeHtml(c.titulo)}">${meta.icon}</div>`,
+        html: `<div class="radar-pin radar-pin--crime ${approxCls} ${recentCls} ${outsideCls}" style="background:${meta.color}" title="${escapeHtml(meta.label)}: ${escapeHtml(c.titulo)}">${meta.icon}</div>`,
         iconSize: [0, 0],
       });
-      const marker = L.marker([c.displayLat, c.displayLng], { icon, zIndexOffset: recentCls ? 340 : 220 }).addTo(crimeLayer);
+      const marker = L.marker([c.displayLat, c.displayLng], {
+        icon,
+        zIndexOffset: outsideCls ? 140 : recentCls ? 360 : 250,
+      }).addTo(crimeLayer);
       marker.bindPopup(() => createEventPopupHtml(c));
       crimeMarkers.set(c.id, { marker, item: c });
     }
 
-    for (const t of getVisibleTraffic()) {
+    for (const t of getVisibleTraffic({ ignoreBairro: true })) {
       const meta = TRAFFIC_TYPES[t.tipo] || TRAFFIC_TYPES.outro;
       const approxCls = t.precisao !== "rua" ? "radar-pin--approx" : "";
       const recentCls = isEventRecent(t) ? "radar-pin--recent" : "";
+      const outsideCls = hasSelBairro && t.bairroNorm !== state.selectedBairro ? "radar-pin--outside" : "";
       const icon = L.divIcon({
         className: "radar-pin-wrap",
-        html: `<div class="radar-pin radar-pin--traffic ${approxCls} ${recentCls}" style="background:${meta.color}" title="${escapeHtml(meta.label)}: ${escapeHtml(t.titulo)}">${meta.icon}</div>`,
+        html: `<div class="radar-pin radar-pin--traffic ${approxCls} ${recentCls} ${outsideCls}" style="background:${meta.color}" title="${escapeHtml(meta.label)}: ${escapeHtml(t.titulo)}">${meta.icon}</div>`,
         iconSize: [0, 0],
       });
-      const marker = L.marker([t.displayLat, t.displayLng], { icon, zIndexOffset: recentCls ? 330 : 200 }).addTo(trafficLayer);
+      const marker = L.marker([t.displayLat, t.displayLng], {
+        icon,
+        zIndexOffset: outsideCls ? 130 : recentCls ? 350 : 230,
+      }).addTo(trafficLayer);
       marker.bindPopup(() => createEventPopupHtml(t));
       trafficMarkers.set(t.id, { marker, item: t });
     }
 
-    for (const ev of getVisibleEvents()) {
+    for (const ev of getVisibleEvents({ ignoreBairro: true })) {
       const meta = EVENT_TYPES[ev.tipo] || EVENT_TYPES.outro_evento;
       const approxCls = ev.precisao !== "rua" ? "radar-pin--approx" : "";
       const activeCls = isEventActiveNow(ev) ? "radar-pin--active" : "";
+      const outsideCls = hasSelBairro && ev.bairroNorm !== state.selectedBairro ? "radar-pin--outside" : "";
       const icon = L.divIcon({
         className: "radar-pin-wrap",
-        html: `<div class="radar-pin radar-pin--evento ${approxCls} ${activeCls}" style="background:${meta.color}" title="${escapeHtml(meta.label)}: ${escapeHtml(ev.titulo)}">${meta.icon}</div>`,
+        html: `<div class="radar-pin radar-pin--evento ${approxCls} ${activeCls} ${outsideCls}" style="background:${meta.color}" title="${escapeHtml(meta.label)}: ${escapeHtml(ev.titulo)}">${meta.icon}</div>`,
         iconSize: [0, 0],
       });
-      const marker = L.marker([ev.displayLat, ev.displayLng], { icon, zIndexOffset: activeCls ? 320 : 180 }).addTo(eventLayer);
+      const marker = L.marker([ev.displayLat, ev.displayLng], {
+        icon,
+        zIndexOffset: outsideCls ? 120 : activeCls ? 340 : 210,
+      }).addTo(eventLayer);
       marker.bindPopup(() => createEventPopupHtml(ev));
       eventMarkers.set(ev.id, { marker, item: ev });
     }
@@ -1373,21 +1620,64 @@
     if (!state.selectedBairro) {
       el.leftActiveBar.hidden = true;
       el.leftActiveBar.innerHTML = "";
+      renderMapBairroBanner();
       return;
     }
 
+    const label = state.selectedBairroLabel || state.selectedBairro;
     el.leftActiveBar.hidden = false;
     el.leftActiveBar.innerHTML = `
-      <span class="active-chip active-chip--bairro">
-        <span>Bairro: ${escapeHtml(state.selectedBairroLabel || state.selectedBairro)}</span>
-        <button type="button" id="clearBairroChipBtn" aria-label="Remover filtro de bairro">×</button>
-      </span>
-      <button type="button" class="link-btn" id="clearBairroTextBtn">Mostrar cidade toda</button>
+      <div class="bairro-active-box">
+        <span class="bairro-active-box__pin" aria-hidden="true">
+          <svg viewBox="0 0 20 20" fill="none"><path d="M10 17s5-4.3 5-8.5a5 5 0 1 0-10 0C5 12.7 10 17 10 17z" stroke="currentColor" stroke-width="1.7"/><circle cx="10" cy="8.5" r="1.8" stroke="currentColor" stroke-width="1.5"/></svg>
+        </span>
+        <div class="bairro-active-box__txt">
+          <strong>Só ${escapeHtml(label)}</strong>
+          <span>O mapa mostra tudo</span>
+        </div>
+        <button type="button" class="bairro-active-box__btn" id="clearBairroTextBtn">Mostrar tudo</button>
+      </div>
     `;
 
-    const clearHandler = () => selectBairro("", "", { fly: true });
-    document.getElementById("clearBairroChipBtn")?.addEventListener("click", clearHandler);
-    document.getElementById("clearBairroTextBtn")?.addEventListener("click", clearHandler);
+    document.getElementById("clearBairroTextBtn")?.addEventListener("click", () => selectBairro("", "", { fly: true }));
+    renderMapBairroBanner();
+  }
+
+  function renderMapBairroBanner() {
+    if (!el.mapBairroBanner) return;
+    if (!state.selectedBairro) {
+      el.mapBairroBanner.hidden = true;
+      el.mapBairroBanner.innerHTML = "";
+      return;
+    }
+
+    const label = state.selectedBairroLabel || state.selectedBairro;
+    const count = getReportItems().length;
+    el.mapBairroBanner.hidden = false;
+    el.mapBairroBanner.innerHTML = `
+      <span class="map-bairro-banner__pin" aria-hidden="true">
+        <svg viewBox="0 0 20 20" fill="none"><path d="M10 17s5-4.3 5-8.5a5 5 0 1 0-10 0C5 12.7 10 17 10 17z" stroke="currentColor" stroke-width="1.7"/><circle cx="10" cy="8.5" r="1.8" stroke="currentColor" stroke-width="1.5"/></svg>
+      </span>
+      <div class="map-bairro-banner__txt">
+        <strong>A lista mostra só ${escapeHtml(label)} · ${count} ${count === 1 ? "ocorrência" : "ocorrências"}</strong>
+        <span>O mapa continua mostrando tudo</span>
+      </div>
+      <button type="button" class="map-bairro-banner__btn" id="mapBannerResetBtn">Mostrar tudo</button>
+    `;
+
+    document.getElementById("mapBannerResetBtn")?.addEventListener("click", () => selectBairro("", "", { fly: true }));
+  }
+
+  function syncMapToggleButtons() {
+    if (el.togglePointsBtn) {
+      el.togglePointsBtn.classList.toggle("is-on", state.showPointsLayer);
+      el.togglePointsBtn.setAttribute("aria-checked", String(state.showPointsLayer));
+    }
+    if (el.toggleBairrosBtn) {
+      el.toggleBairrosBtn.classList.toggle("is-on", state.showBairrosLayer);
+      el.toggleBairrosBtn.setAttribute("aria-checked", String(state.showBairrosLayer));
+      el.toggleBairrosBtn.hidden = Boolean(state.cityMeta?.national);
+    }
   }
 
   // Compact 2-column category grid with single-click toggle-switch behavior
@@ -1546,13 +1836,17 @@
   function renderNewsFeed() {
     if (!el.feedDivider || !el.reportList) return;
     const items = getReportItems();
+    const mapTotal = state.selectedBairro ? getReportItems({ ignoreBairro: true }).length : items.length;
     const winMeta = TIME_WINDOWS.find((w) => w.id === state.timeWindow);
     const periodDesc = winMeta ? winMeta.desc : "todo o período";
+    const subCountLabel = state.selectedBairro
+      ? `de ${mapTotal.toLocaleString("pt-BR")} no mapa`
+      : `${items.length === 1 ? "ocorrência" : "ocorrências"} · ${periodDesc}`;
 
     el.feedDivider.innerHTML = `
       <div class="feed-divider__count">
         <strong>${items.length.toLocaleString("pt-BR")}</strong>
-        <span>${items.length === 1 ? "ocorrência" : "ocorrências"} · ${escapeHtml(periodDesc)}</span>
+        <span>${escapeHtml(subCountLabel)}</span>
       </div>
       <select id="reportSortSelect" class="feed-divider__sort" aria-label="Ordenar ocorrências">
         <option value="recente" ${state.sort === "recente" ? "selected" : ""}>Recentes</option>
@@ -1862,6 +2156,7 @@
 
   function refreshRadarViews() {
     updateStatusPills();
+    syncMapToggleButtons();
     renderTimeBar();
     renderLeftActiveBar();
     renderCategoryPanel();
@@ -1959,12 +2254,17 @@
 
       if (!cityObj.national && !crimesJson && !eventsJson && !trafficJson) {
         state.usingApi = false;
-        [cityGeo, crimesJson, eventsJson, trafficJson] = await Promise.all([
+        let localPolys = null;
+        [cityGeo, localPolys, crimesJson, eventsJson, trafficJson] = await Promise.all([
           fetchJsonSafe(`${localBase}/cidade.json`),
+          fetchJsonSafe(`${localBase}/bairros_geo.json`),
           fetchJsonSafe(`${localBase}/crimes.json`),
           fetchJsonSafe(`${localBase}/eventos.json`),
           fetchJsonSafe(`${localBase}/transito.json`),
         ]);
+        if (localPolys?.bairros && cityGeo) {
+          cityGeo.bairros = { ...(cityGeo.bairros || {}), ...localPolys.bairros };
+        }
       }
 
       state.cityGeo = cityGeo;
@@ -2096,6 +2396,23 @@
     el.fitBoundsBtn.addEventListener("click", () => fitMapToCity(true));
     el.fitBoundsMobileBtn.addEventListener("click", () => fitMapToCity(true));
 
+    // Map layer toggles (Pontos | Bairros)
+    if (el.togglePointsBtn) {
+      el.togglePointsBtn.addEventListener("click", () => {
+        state.showPointsLayer = !state.showPointsLayer;
+        syncMapToggleButtons();
+        renderRadarMapLayers();
+      });
+    }
+    if (el.toggleBairrosBtn) {
+      el.toggleBairrosBtn.addEventListener("click", () => {
+        state.showBairrosLayer = !state.showBairrosLayer;
+        try { localStorage.setItem("radarbr_bairros_layer", state.showBairrosLayer ? "1" : "0"); } catch {}
+        syncMapToggleButtons();
+        renderNeighborhoodMapLayers();
+      });
+    }
+
     // Status modal
     if (el.feedStatus) el.feedStatus.addEventListener("click", openStatusModal);
     if (el.mobileStatusStrip) el.mobileStatusStrip.addEventListener("click", openStatusModal);
@@ -2123,8 +2440,10 @@
   async function init() {
     try {
       state.leftPanelCollapsed = localStorage.getItem("radarbr_left_collapsed") === "1";
+      state.showBairrosLayer = localStorage.getItem("radarbr_bairros_layer") === "1";
     } catch {
       state.leftPanelCollapsed = false;
+      state.showBairrosLayer = false;
     }
 
     const requestedBairro = normalizeText(URL_PARAMS.get("bairro") || "");

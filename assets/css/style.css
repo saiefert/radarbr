@@ -473,34 +473,60 @@ body[data-tab="relatorios"] .left-panel {
 
 .left-panel__active-bar {
   flex: none;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 6px 12px;
-  background: var(--surface-soft);
+  padding: 8px 12px;
+  background: var(--bg);
   border-bottom: 1px solid var(--border);
 }
-.active-chip {
-  display: inline-flex;
+.bairro-active-box {
+  display: flex;
   align-items: center;
-  gap: 5px;
-  padding: 2px 7px;
-  border-radius: var(--radius-pill);
-  background: var(--ink);
-  color: #fff;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--shadow-xs);
+}
+.bairro-active-box__pin {
+  width: 18px;
+  height: 18px;
+  color: var(--ink-muted);
+  flex: none;
+  display: grid;
+  place-items: center;
+}
+.bairro-active-box__pin svg { width: 17px; height: 17px; }
+.bairro-active-box__txt {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  line-height: 1.25;
+}
+.bairro-active-box__txt strong {
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.bairro-active-box__txt span {
+  font-size: 10.5px;
+  color: var(--ink-subtle);
+}
+.bairro-active-box__btn {
+  flex: none;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 7px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--ink);
   font-size: 11px;
   font-weight: 700;
 }
-.active-chip button {
-  border: 0;
-  background: transparent;
-  padding: 0 1px;
-  font-size: 13px;
-  line-height: 1;
-  color: #cbd5e1;
-}
-.active-chip button:hover { color: #fff; }
+.bairro-active-box__btn:hover { background: var(--surface-soft); }
 
 .left-panel__view {
   flex: 1;
@@ -938,7 +964,7 @@ body[data-tab="relatorios"] .map-stage {
   position: absolute;
   top: 14px;
   left: 14px;
-  z-index: 20;
+  z-index: 22;
   align-items: center;
   gap: 7px;
   height: 36px;
@@ -964,6 +990,184 @@ body[data-tab="relatorios"] .map-stage {
   display: inline-grid;
   place-items: center;
   font-variant-numeric: tabular-nums;
+}
+
+/* Map Top-Left Layer Toggles (Pontos | Bairros) */
+.map-toggles {
+  position: absolute;
+  top: calc(60px + var(--safe-top));
+  left: 12px;
+  z-index: 20;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+  border-radius: 11px;
+  background: rgba(255, 255, 255, 0.95);
+  backdrop-filter: blur(10px);
+  border: 1px solid rgba(15, 23, 42, 0.11);
+  box-shadow: var(--shadow-sm);
+}
+.map-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 28px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink-muted);
+  font-size: 11.5px;
+  font-weight: 700;
+  transition: color 0.13s, background 0.13s;
+}
+.map-toggle:hover { background: var(--surface-soft); color: var(--ink); }
+.map-toggle.is-on { color: var(--ink); }
+.map-toggle__track {
+  position: relative;
+  width: 26px;
+  height: 15px;
+  border-radius: var(--radius-pill);
+  background: #cbd5e1;
+  flex: none;
+  transition: background 0.15s ease;
+}
+.map-toggle__track::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.28);
+  transition: transform 0.15s ease;
+}
+.map-toggle.is-on .map-toggle__track { background: var(--ink); }
+.map-toggle.is-on .map-toggle__track::after { transform: translateX(11px); }
+
+/* Map Top-Center Selected Neighborhood Banner */
+.map-bairro-banner {
+  position: absolute;
+  top: calc(104px + var(--safe-top));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 21;
+  max-width: calc(100% - 24px);
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px 8px 12px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.97);
+  backdrop-filter: blur(12px);
+  border: 1px solid rgba(15, 23, 42, 0.13);
+  box-shadow: var(--shadow-md);
+}
+.map-bairro-banner__pin {
+  width: 18px;
+  height: 18px;
+  color: var(--ink-muted);
+  flex: none;
+  display: grid;
+  place-items: center;
+}
+.map-bairro-banner__pin svg { width: 17px; height: 17px; }
+.map-bairro-banner__txt {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.25;
+  min-width: 0;
+}
+.map-bairro-banner__txt strong {
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.map-bairro-banner__txt span {
+  font-size: 11px;
+  color: var(--ink-subtle);
+}
+.map-bairro-banner__btn {
+  flex: none;
+  height: 29px;
+  padding: 0 11px;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 11.5px;
+  font-weight: 700;
+}
+.map-bairro-banner__btn:hover { background: var(--surface-soft); }
+
+/* Neighborhood Map Badges & Tooltips */
+.bairro-badge-wrap { background: transparent; border: 0; }
+.bairro-map-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 6px 2px 7px;
+  border-radius: 6px;
+  border: 1px solid rgba(15, 23, 42, 0.16);
+  background: rgba(255, 255, 255, 0.92);
+  backdrop-filter: blur(6px);
+  color: var(--ink);
+  font-size: 10.5px;
+  font-weight: 700;
+  white-space: nowrap;
+  box-shadow: var(--shadow-xs);
+  transform: translate(-50%, -50%);
+  transition: transform 0.13s, background 0.13s;
+}
+.bairro-map-badge:hover { transform: translate(-50%, -50%) scale(1.06); background: #fff; }
+.bairro-map-badge strong {
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: var(--ink);
+  color: #fff;
+  font-size: 10px;
+  font-weight: 800;
+  display: inline-grid;
+  place-items: center;
+  font-variant-numeric: tabular-nums;
+}
+.bairro-map-badge.is-selected {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: #fff;
+}
+.bairro-map-badge.is-selected strong {
+  background: #fff;
+  color: var(--ink);
+}
+
+.bairro-tooltip-wrap {
+  background: rgba(15, 23, 42, 0.92) !important;
+  border: 1px solid rgba(255, 255, 255, 0.14) !important;
+  border-radius: 9px !important;
+  box-shadow: var(--shadow-md) !important;
+  color: #fff !important;
+  padding: 6px 10px !important;
+}
+.bairro-tooltip-wrap::before { display: none !important; }
+.bairro-tip { display: flex; flex-direction: column; gap: 1px; line-height: 1.3; }
+.bairro-tip strong { font-size: 12px; font-weight: 800; color: #fff; }
+.bairro-tip span { font-size: 10.5px; color: #cbd5e1; }
+
+.radar-pin--outside {
+  opacity: 0.48;
+  transform: translate(-50%, -50%) scale(0.88);
+}
+.radar-pin--outside:hover {
+  opacity: 1;
 }
 
 .mobile-status-strip {
@@ -1342,6 +1546,9 @@ body[data-tab="relatorios"] .map-stage {
   }
 
   body.is-left-collapsed .map-reopen-btn { display: inline-flex; }
+  .map-toggles { top: 14px; left: 14px; }
+  body.is-left-collapsed .map-toggles { left: 136px; }
+  .map-bairro-banner { top: 14px; }
 
   .map-fabs, .mobile-status-strip, .bottom-nav { display: none !important; }
 

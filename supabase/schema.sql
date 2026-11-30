@@ -47,10 +47,13 @@ CREATE TABLE IF NOT EXISTS public.neighborhoods (
   lat               DOUBLE PRECISION NOT NULL,
   lng               DOUBLE PRECISION NOT NULL,
   aliases           TEXT[] NOT NULL DEFAULT '{}',
+  polygon_json      JSONB, -- GeoJSON simplificado (Polygon/MultiPolygon) do IBGE Censo 2022
   fonte             TEXT NOT NULL DEFAULT 'cidade_json',
   created_at        TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   UNIQUE (city_slug, nome_normalizado)
 );
+
+ALTER TABLE public.neighborhoods ADD COLUMN IF NOT EXISTS polygon_json JSONB;
 
 CREATE INDEX IF NOT EXISTS idx_neighborhoods_city ON public.neighborhoods (city_slug);
 

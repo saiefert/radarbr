@@ -154,6 +154,21 @@
         <span class="map-reopen-btn__cnt" id="openLeftCount">0</span>
       </button>
 
+      <!-- Map top-left layer toggles (Pontos | Bairros) -->
+      <div class="map-toggles" id="mapLayerToggles" role="group" aria-label="Camadas do mapa">
+        <button type="button" class="map-toggle is-on" id="togglePointsBtn" role="switch" aria-checked="true">
+          <span class="map-toggle__track" aria-hidden="true"></span>
+          <span>Pontos</span>
+        </button>
+        <button type="button" class="map-toggle" id="toggleBairrosBtn" role="switch" aria-checked="false">
+          <span class="map-toggle__track" aria-hidden="true"></span>
+          <span>Bairros</span>
+        </button>
+      </div>
+
+      <!-- Map top-center banner when a neighborhood is focused -->
+      <div class="map-bairro-banner" id="mapBairroBanner" hidden></div>
+
       <!-- Mobile floating update pill -->
       <button type="button" class="mobile-status-strip" id="mobileStatusStrip" title="Ver status dos robôs">
         <span class="feed-pill__dot"></span>

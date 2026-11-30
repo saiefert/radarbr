@@ -20,6 +20,8 @@ Uso:
 from __future__ import annotations
 
 import argparse
+import json
+import math
 import os
 import sqlite3
 import struct
@@ -155,6 +157,150 @@ def _wkb_geom_bbox(buf: bytes, offset: int) -> tuple[float, float, float, float,
     return None
 
 
+def _point_segment_dist_sq(p: tuple[float, float], a: tuple[float, float], b: tuple[float, float]) -> float:
+    ax, ay = a
+    bx, by = b
+    px, py = p
+    dx = bx - ax
+    dy = by - ay
+    if dx == 0.0 and dy == 0.0:
+        return (px - ax) ** 2 + (py - ay) ** 2
+    t = ((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy)
+    t = 0.0 if t < 0.0 else (1.0 if t > 1.0 else t)
+    cx = ax + t * dx
+    cy = ay + t * dy
+    return (px - cx) ** 2 + (py - cy) ** 2
+
+
+def simplify_ring(pts: list[tuple[float, float]], tolerance: float = 0.00022) -> list[list[float]]:
+    """Simplifica um anel fechado (Douglas-Peucker iterativo) para GeoJSON compacto em 4 casas decimais."""
+    if len(pts) < 4:
+        return []
+    closed = pts[0] == pts[-1]
+    work = pts[:-1] if closed else list(pts)
+    if len(work) < 3:
+        return []
+
+    tol_sq = tolerance * tolerance
+    keep = [False] * len(work)
+    keep[0] = True
+    keep[-1] = True
+    stack: list[tuple[int, int]] = [(0, len(work) - 1)]
+
+    while stack:
+        i0, i1 = stack.pop()
+        if i1 <= i0 + 1:
+            continue
+        max_d = -1.0
+        max_idx = -1
+        a, b = work[i0], work[i1]
+        for idx in range(i0 + 1, i1):
+            d = _point_segment_dist_sq(work[idx], a, b)
+            if d > max_d:
+                max_d = d
+                max_idx = idx
+        if max_d > tol_sq and max_idx != -1:
+            keep[max_idx] = True
+            stack.append((i0, max_idx))
+            stack.append((max_idx, i1))
+
+    simplified: list[list[float]] = []
+    for idx, flag in enumerate(keep):
+        if flag:
+            rx = round(work[idx][0], 4)
+            ry = round(work[idx][1], 4)
+            if not simplified or simplified[-1][0] != rx or simplified[-1][1] != ry:
+                simplified.append([rx, ry])
+
+    if len(simplified) < 3:
+        return []
+    if simplified[0] != simplified[-1]:
+        simplified.append(simplified[0])
+    return simplified
+
+
+def _wkb_coord_stride(gtype_raw: int) -> int:
+    """Retorna o tamanho em bytes de cada vértice WKB (suporta 2D, Z, M, ZM ISO e EWKB)."""
+    has_z = bool(gtype_raw & 0x80000000) or (1000 <= (gtype_raw % 4000) < 2000) or (3000 <= (gtype_raw % 4000) < 4000)
+    has_m = bool(gtype_raw & 0x40000000) or (2000 <= (gtype_raw % 4000) < 4000)
+    dims = 2 + (1 if has_z else 0) + (1 if has_m else 0)
+    return dims * 8
+
+
+def _wkb_read_ring(buf: bytes, offset: int, endian: str, stride: int) -> tuple[list[tuple[float, float]], int]:
+    (num_pts,) = struct.unpack_from(f"{endian}I", buf, offset)
+    offset += 4
+    pts: list[tuple[float, float]] = []
+    for _ in range(num_pts):
+        x, y = struct.unpack_from(f"{endian}dd", buf, offset)
+        offset += stride
+        pts.append((x, y))
+    return pts, offset
+
+
+def _wkb_extract_outer_rings(buf: bytes, offset: int) -> tuple[list[list[tuple[float, float]]], int]:
+    if offset + 5 > len(buf):
+        return [], offset
+    byte_order = buf[offset]
+    endian = "<" if byte_order == 1 else ">"
+    (gtype_raw,) = struct.unpack_from(f"{endian}I", buf, offset + 1)
+    has_srid = bool(gtype_raw & 0x20000000)
+    base_type = (gtype_raw & 0x0FFFFFFF) % 1000
+    stride = _wkb_coord_stride(gtype_raw)
+    offset += 5 + (4 if has_srid else 0)
+
+    if base_type == 3:  # Polygon
+        (num_rings,) = struct.unpack_from(f"{endian}I", buf, offset)
+        offset += 4
+        rings: list[list[tuple[float, float]]] = []
+        for r_idx in range(num_rings):
+            pts, offset = _wkb_read_ring(buf, offset, endian, stride)
+            if r_idx == 0 and len(pts) >= 4:
+                rings.append(pts)
+        return rings, offset
+
+    if base_type in (6, 7):  # MultiPolygon / GeometryCollection
+        (num_geoms,) = struct.unpack_from(f"{endian}I", buf, offset)
+        offset += 4
+        all_rings: list[list[tuple[float, float]]] = []
+        for _ in range(num_geoms):
+            sub_rings, offset = _wkb_extract_outer_rings(buf, offset)
+            all_rings.extend(sub_rings)
+        return all_rings, offset
+
+    return [], offset
+
+
+def gpkg_geom_polygon(blob: bytes | None, tolerance: float = 0.00022) -> dict[str, Any] | None:
+    """Extrai GeoJSON simplificado (Polygon ou MultiPolygon) do blob binário GeoPackage."""
+    if not blob or len(blob) < 16 or blob[:2] != b"GP":
+        return None
+    flags = blob[3]
+    env_type = (flags >> 1) & 0x07
+    env_sizes = {0: 0, 1: 32, 2: 48, 3: 48, 4: 64}
+    env_size = env_sizes.get(env_type, 0)
+    wkb_offset = 8 + env_size
+
+    try:
+        raw_rings, _ = _wkb_extract_outer_rings(blob, wkb_offset)
+    except Exception:
+        return None
+
+    simplified_rings = [simplify_ring(r, tolerance=tolerance) for r in raw_rings]
+    simplified_rings = [r for r in simplified_rings if len(r) >= 4]
+    if not simplified_rings:
+        return None
+
+    # Limita a no máximo 4 polígonos principais (evita micro-ilhas desnecessárias)
+    if len(simplified_rings) > 4:
+        simplified_rings.sort(key=len, reverse=True)
+        simplified_rings = simplified_rings[:4]
+
+    if len(simplified_rings) == 1:
+        return {"type": "Polygon", "coordinates": [simplified_rings[0]]}
+    return {"type": "MultiPolygon", "coordinates": [[r] for r in simplified_rings]}
+
+
 def gpkg_geom_centroid(blob: bytes | None) -> tuple[float, float] | None:
     """Extrai (lat, lng) do cabeçalho binário GeoPackage (envelope ou fallback WKB)."""
     if not blob or len(blob) < 16 or blob[:2] != b"GP":
@@ -185,6 +331,7 @@ def read_ibge_gpkg(
     gpkg_path: Path,
     cd_mun_to_slug: dict[str, str],
     fonte_label: str,
+    include_polygons: bool = True,
 ) -> dict[str, list[dict[str, Any]]]:
     conn = sqlite3.connect(str(gpkg_path))
     try:
@@ -224,9 +371,10 @@ def read_ibge_gpkg(
             if not centroid:
                 continue
             lat, lng = centroid
+            poly = gpkg_geom_polygon(blob) if include_polygons else None
             bucket = results.setdefault(slug, {})
             if norm not in bucket:
-                bucket[norm] = {
+                entry: dict[str, Any] = {
                     "city_slug": slug,
                     "nome_normalizado": norm,
                     "nome_exibicao": name[:120],
@@ -235,6 +383,9 @@ def read_ibge_gpkg(
                     "aliases": [],
                     "fonte": fonte_label,
                 }
+                if poly is not None:
+                    entry["polygon_json"] = poly
+                bucket[norm] = entry
         return {slug: list(items.values()) for slug, items in results.items()}
     finally:
         conn.close()
@@ -310,6 +461,8 @@ def main() -> int:
     parser.add_argument("--only-city", default="", help="Slug específico de uma cidade.")
     parser.add_argument("--min-existing", type=int, default=30, help="Pula cidades que já possuem >= N bairros.")
     parser.add_argument("--force", action="store_true", help="Insere/mescla mesmo para cidades já populadas.")
+    parser.add_argument("--update-polygons", action="store_true", help="Atualiza polygon_json em bairros já existentes no Supabase.")
+    parser.add_argument("--export-local", action="store_true", help="Exporta polígonos simplificados para data/<slug>/bairros_geo.json.")
     parser.add_argument("--regeocode-recent", action="store_true", help="Promove pins 'cidade' para 'bairro' após o seed.")
     parser.add_argument("--dry-run", action="store_true", help="Não grava no Supabase.")
     args = parser.parse_args()
@@ -341,7 +494,7 @@ def main() -> int:
     for c in cities:
         slug = c["slug"]
         cur_cnt = existing_counts.get(slug, 0)
-        if not args.force and cur_cnt >= args.min_existing:
+        if not args.force and not args.update_polygons and cur_cnt >= args.min_existing:
             print(f"[SKIP] {slug:20s} | já possui {cur_cnt:3d} bairros")
             continue
         if slug in CITY_IBGE_CODES:
@@ -376,13 +529,34 @@ def main() -> int:
             print(f"[WARN] Subdistritos {uf} indisponível para {slug}: {exc}")
 
     total_sent = 0
+    root_dir = Path(__file__).resolve().parent.parent
     for c in target_cities:
         slug = c["slug"]
         rows = by_slug.get(slug, [])
+        if args.export_local and rows:
+            city_dir = root_dir / "data" / slug
+            if city_dir.exists():
+                bairros_map = {
+                    r["nome_normalizado"]: {
+                        "nome": r["nome_exibicao"],
+                        "lat": r["lat"],
+                        "lng": r["lng"],
+                        **({"polygon": r["polygon_json"]} if r.get("polygon_json") else {}),
+                    }
+                    for r in rows
+                }
+                out_path = city_dir / "bairros_geo.json"
+                out_path.write_text(json.dumps({"bairros": bairros_map}, ensure_ascii=False), encoding="utf-8")
         if not args.dry_run and rows:
-            sb.upsert("neighborhoods", "city_slug,nome_normalizado", rows, ignore_duplicates=True)
+            sb.upsert(
+                "neighborhoods",
+                "city_slug,nome_normalizado",
+                rows,
+                ignore_duplicates=not args.update_polygons,
+            )
         total_sent += len(rows)
-        print(f"[OK]   {slug:20s} | IBGE={len(rows):3d} bairros (tinha {existing_counts.get(slug, 0)})")
+        poly_cnt = sum(1 for r in rows if r.get("polygon_json"))
+        print(f"[OK]   {slug:20s} | IBGE={len(rows):3d} bairros ({poly_cnt:3d} polígonos) | tinha {existing_counts.get(slug, 0)}")
 
     print(f"\nTotal de bairros oficiais IBGE enviados: {total_sent}{' (dry-run)' if args.dry_run else ''}.")
 

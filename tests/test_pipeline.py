@@ -21,6 +21,8 @@ if str(SCRIPTS_DIR) not in sys.path:
 
 import ingest_worker  # noqa: E402
 import radarbr_lib as lib  # noqa: E402
+import seed_neighborhoods_ibge as nb_seed  # noqa: E402
+import struct  # noqa: E402
 
 
 class TestAISecurityAndSanitization(unittest.TestCase):
@@ -313,6 +315,29 @@ class TestDedupClusteringAndGeocoding(unittest.TestCase):
         }
         self.assertEqual(lib.heuristic_classify_item(moto_item, "transito", "municipal")["tipo"], "moto")
         self.assertEqual(lib.heuristic_classify_item(capot_item, "transito", "municipal")["tipo"], "capotamento")
+
+
+    def test_gpkg_polygon_extraction_and_simplification(self) -> None:
+        # Constroi um blob binario GeoPackage valido (sem envelope, WKB Polygon 2D)
+        ring = [
+            (-54.6200, -20.4600),
+            (-54.6150, -20.4600),  # ponto colinear intermediario (deve ser simplificado)
+            (-54.6100, -20.4600),
+            (-54.6100, -20.4700),
+            (-54.6200, -20.4700),
+            (-54.6200, -20.4600),
+        ]
+        gp_header = b"GP\x00\x01" + struct.pack("<I", 4674)  # little-endian, envelope=0
+        wkb = struct.pack("<BII", 1, 3, 1) + struct.pack("<I", len(ring))
+        for x, y in ring:
+            wkb += struct.pack("<dd", x, y)
+        poly = nb_seed.gpkg_geom_polygon(gp_header + wkb, tolerance=0.00022)
+        self.assertIsNotNone(poly)
+        assert poly is not None
+        self.assertEqual(poly["type"], "Polygon")
+        coords = poly["coordinates"][0]
+        self.assertEqual(coords[0], coords[-1])
+        self.assertEqual(len(coords), 5)  # 4 vertices + fechamento (ponto colinear removido)
 
 
 class TestGoldenDatasetIntegrity(unittest.TestCase):
