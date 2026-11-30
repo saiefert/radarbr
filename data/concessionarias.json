@@ -1,0 +1,39 @@
+{
+  "_comentario": "Concessionárias de energia e água/saneamento por UF (Entrega C). Usado por scripts/seed_cities_and_sources.py para montar buscas Google News de desligamentos programados, falta de luz e falta d'água. 'por_cidade' sobrescreve/complementa a UF quando a capital tem operadora própria. Revise periodicamente: concessões mudam (privatizações, novos contratos).",
+  "uf": {
+    "AC": { "energia": ["Energisa Acre", "Energisa"], "agua": ["Saneacre", "Depasa"] },
+    "AL": { "energia": ["Equatorial Alagoas", "Equatorial"], "agua": ["Casal", "BRK"] },
+    "AM": { "energia": ["Amazonas Energia"], "agua": ["Águas de Manaus"] },
+    "AP": { "energia": ["CEA Equatorial", "Equatorial"], "agua": ["Caesa", "CSA Amapá"] },
+    "BA": { "energia": ["Coelba", "Neoenergia"], "agua": ["Embasa"] },
+    "CE": { "energia": ["Enel Ceará", "Enel"], "agua": ["Cagece"] },
+    "DF": { "energia": ["Neoenergia Brasília", "Neoenergia"], "agua": ["Caesb"] },
+    "ES": { "energia": ["EDP Espírito Santo", "EDP"], "agua": ["Cesan"] },
+    "GO": { "energia": ["Equatorial Goiás", "Equatorial"], "agua": ["Saneago"] },
+    "MA": { "energia": ["Equatorial Maranhão", "Equatorial"], "agua": ["Caema"] },
+    "MG": { "energia": ["Cemig"], "agua": ["Copasa"] },
+    "MS": { "energia": ["Energisa MS", "Energisa"], "agua": ["Sanesul"] },
+    "MT": { "energia": ["Energisa Mato Grosso", "Energisa"], "agua": ["Águas Cuiabá"] },
+    "PA": { "energia": ["Equatorial Pará", "Equatorial"], "agua": ["Cosanpa", "Águas do Pará"] },
+    "PB": { "energia": ["Energisa Paraíba", "Energisa"], "agua": ["Cagepa"] },
+    "PE": { "energia": ["Neoenergia Pernambuco", "Celpe", "Neoenergia"], "agua": ["Compesa"] },
+    "PI": { "energia": ["Equatorial Piauí", "Equatorial"], "agua": ["Águas de Teresina", "Agespisa"] },
+    "PR": { "energia": ["Copel"], "agua": ["Sanepar"] },
+    "RJ": { "energia": ["Light", "Enel Rio", "Enel"], "agua": ["Cedae", "Águas do Rio"] },
+    "RN": { "energia": ["Cosern", "Neoenergia"], "agua": ["Caern"] },
+    "RO": { "energia": ["Energisa Rondônia", "Energisa"], "agua": ["Caerd"] },
+    "RR": { "energia": ["Roraima Energia"], "agua": ["Caer"] },
+    "RS": { "energia": ["CEEE Equatorial", "RGE", "Equatorial"], "agua": ["Corsan", "Dmae"] },
+    "SC": { "energia": ["Celesc"], "agua": ["Casan"] },
+    "SE": { "energia": ["Energisa Sergipe", "Energisa"], "agua": ["Deso", "Iguá"] },
+    "SP": { "energia": ["Enel São Paulo", "Enel", "CPFL", "EDP"], "agua": ["Sabesp"] },
+    "TO": { "energia": ["Energisa Tocantins", "Energisa"], "agua": ["BRK"] }
+  },
+  "por_cidade": {
+    "campo-grande-ms": { "agua": ["Águas Guariroba"] },
+    "maringa-pr": { "agua": ["Sanepar"] },
+    "porto-alegre-rs": { "agua": ["Dmae"] },
+    "sao-paulo-sp": { "energia": ["Enel São Paulo", "Enel"] },
+    "rio-de-janeiro-rj": { "energia": ["Light"] }
+  }
+}

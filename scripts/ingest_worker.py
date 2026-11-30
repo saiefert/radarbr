@@ -171,11 +171,37 @@ def source_matches_scope(src: dict[str, Any], wanted_escopo: str) -> bool:
         return target in ("transito", "mixed")
     if wanted_escopo == "crime":
         return target in ("crime", "mixed") or src_escopo in ("pc", "pm", "ssp")
+    # Feeds RSS diretos "mixed" (ex.: O Diário de Maringá, CBN, G1 estadual) também noticiam desligamentos,
+    # falta d'água e temporais. Buscas Google News "mixed" não entram: suas queries são de crime/trânsito.
+    is_direct_mixed = target == "mixed" and str(src.get("tipo_coleta") or "").lower() == "rss"
     if wanted_escopo == "servicos":
-        return target == "servicos" or src_escopo in ("energia", "agua", "obras")
+        return target == "servicos" or src_escopo in ("energia", "agua", "obras") or is_direct_mixed
     if wanted_escopo == "clima":
-        return target == "clima" or src_escopo == "defesa_civil"
+        return target == "clima" or src_escopo == "defesa_civil" or is_direct_mixed
     return True
+
+
+SPECIFIC_ESCOPOS = ("crime", "transito", "evento", "servicos", "clima")
+
+
+def effective_escopo_for_source(target_escopo: str, run_escopo: str) -> str:
+    """Fonte "mixed" numa execução de escopo específico usa as palavras-chave DAQUELE escopo no pré-filtro
+    (só manda à LLM o que pode ser aproveitado nesta execução)."""
+    if target_escopo == "mixed" and run_escopo in SPECIFIC_ESCOPOS:
+        return run_escopo
+    return target_escopo
+
+
+def shares_feed_cache(target_escopo: str, run_escopo: str) -> bool:
+    """Fontes "mixed" são lidas por várias execuções na mesma hora (crime, trânsito, serviços, clima).
+    Se a primeira salvasse o ETag, as seguintes receberiam HTTP 304 e pulariam o feed inteiro."""
+    return target_escopo == "mixed" and run_escopo != "all"
+
+
+def default_max_age_days(run_escopo: str) -> int:
+    """Buscas com site: no Google News ignoram when:Nd e devolvem matérias antigas; avisos de serviço e clima
+    só interessam enquanto recentes."""
+    return 7 if run_escopo in ("servicos", "clima") else 0
 
 
 def sort_cities_by_priority(cities: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -297,7 +323,7 @@ def load_recent_dedup_state(
     else:
         rows = sb.get(
             f"/rest/v1/occurrences?select=id,city_slug,escopo,tipo,data_local,titulo,link_principal,dedup_fingerprint"
-            f"&esfera=eq.federal&data_hora_utc=gte.{urllib.parse.quote(since_iso)}&limit=1000"
+            f"&esfera=eq.federal&escopo=eq.crime&data_hora_utc=gte.{urllib.parse.quote(since_iso)}&limit=1000"
         ) or []
         ingest_rows(rows)
 
@@ -327,6 +353,7 @@ def main() -> int:
     parser.add_argument("--no-llm", action="store_true", help="Usa apenas classificador heurístico local.")
     parser.add_argument("--no-osm", action="store_true", help="Desliga consultas ao Nominatim/OSM.")
     parser.add_argument("--ignore-etag", action="store_true", help="Ignora etag/last_modified salvos nas fontes.")
+    parser.add_argument("--max-age-days", type=int, default=None, help="Descarta itens publicados há mais de N dias (padrão: 7 para servicos/clima, sem limite nos demais).")
     parser.add_argument("--dry-run", action="store_true", help="Executa coleta/classificação sem gravar no Supabase.")
     args = parser.parse_args()
 
@@ -440,6 +467,13 @@ def main() -> int:
         f"llm={'ativo' if classifier.enabled else 'heuristica'} | dry_run={args.dry_run}"
     )
 
+    max_age_days = args.max_age_days if args.max_age_days is not None else default_max_age_days(args.escopo)
+    max_age_cutoff = (
+        (datetime.now(timezone.utc) - timedelta(days=max_age_days)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        if max_age_days > 0
+        else ""
+    )
+
     for src in sources:
         src_id = src["id"]
         src_url = src["url"]
@@ -448,7 +482,9 @@ def main() -> int:
         city = cities_by_slug.get(city_slug) if city_slug else None
         tz_name = city["timezone"] if city else "America/Sao_Paulo"
         cfg = src.get("config_json") or {}
-        target_escopo = str(cfg.get("target_escopo") or ("crime" if args.escopo == "pf" else "crime"))
+        source_target = str(cfg.get("target_escopo") or "crime")
+        target_escopo = effective_escopo_for_source(source_target, args.escopo)
+        use_cache_headers = not args.ignore_etag and not shares_feed_cache(source_target, args.escopo)
         default_esfera = str(cfg.get("esfera") or ("federal" if city is None else "municipal"))
         default_origem = str(cfg.get("origem") or "midia")
         filter_city = str(cfg.get("filter_city") or "").strip()
@@ -456,16 +492,16 @@ def main() -> int:
         try:
             status_code, xml_bytes, new_etag, new_lm = fetch_feed(
                 src_url,
-                etag=None if args.ignore_etag else src.get("etag"),
-                last_modified=None if args.ignore_etag else src.get("last_modified"),
+                etag=src.get("etag") if use_cache_headers else None,
+                last_modified=src.get("last_modified") if use_cache_headers else None,
             )
             now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
             if not args.dry_run:
+                cache_fields = {"etag": new_etag, "last_modified": new_lm} if use_cache_headers else {}
                 sb.patch(
                     f"/rest/v1/sources?id=eq.{src_id}",
                     {
-                        "etag": new_etag,
-                        "last_modified": new_lm,
+                        **cache_fields,
                         "ultimo_sucesso_em": now_iso,
                         "ultimo_erro": None,
                         "falhas_consecutivas": 0,
@@ -500,6 +536,9 @@ def main() -> int:
         for it in items:
             if it["link"] in seen_links:
                 stats["duplicados"] += 1
+                continue
+            if max_age_cutoff and str(it.get("data_hora_utc") or "") < max_age_cutoff:
+                stats["descartados"] += 1
                 continue
             if filter_city:
                 txt_norm = normalize_text(f"{it['titulo']} {it['resumo']}")

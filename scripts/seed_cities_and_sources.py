@@ -12,6 +12,8 @@ Popula as tabelas `public.cities` e `public.sources` no Supabase privado:
       5. Energia & Água — cortes e desligamentos (Google News RSS 3d)        [Entrega C]
       6. Obras & Interdições — ruas fechadas, desvios, recape (Google News RSS 3d) [Entrega C]
       7. Defesa Civil & Clima — temporal, alagamento, deslizamento (Google News RSS 2d) [Entrega C]
+      8. Concessionárias por UF (data/concessionarias.json: Copel, Sanepar, Sabesp, Enel, CPFL, Light...) [Entrega C]
+      9. Portais locais curados + jornais de bairro também consultados para Serviços e Clima       [Entrega C]
   - Fontes RSS diretas selecionadas (G1 estadual/capital, Campo Grande News, GMC Online)
   - Fontes nacionais (city_slug=NULL): Polícia Federal (PF) e PRF
 
@@ -46,6 +48,60 @@ def chunk_list(items: list[str], size: int) -> list[list[str]]:
     return [items[i : i + size] for i in range(0, len(items), size)]
 
 
+UTILITIES_FILE = ROOT_DIR / "data" / "concessionarias.json"
+
+
+def load_utilities() -> dict[str, Any]:
+    if not UTILITIES_FILE.exists():
+        return {}
+    return json.loads(UTILITIES_FILE.read_text(encoding="utf-8"))
+
+
+def utilities_for_city(slug: str, uf: str, utilities: dict[str, Any]) -> list[str]:
+    """Concessionárias de energia + água da cidade. `por_cidade` SUBSTITUI a lista da UF naquela categoria
+    (ex.: Campo Grande é atendida pela Águas Guariroba, não pela Sanesul)."""
+    base = (utilities.get("uf") or {}).get(uf.upper()) or {}
+    override = (utilities.get("por_cidade") or {}).get(slug) or {}
+    names: list[str] = []
+    for cat in ("energia", "agua"):
+        for n in override.get(cat) or base.get(cat) or []:
+            if n and n not in names:
+                names.append(n)
+    return names
+
+
+def _or_terms(names: list[str]) -> str:
+    return " OR ".join(f'"{n}"' if " " in n else n for n in names)
+
+
+SERVICOS_TERMS = (
+    'desligamento OR "falta de energia" OR "sem energia" OR "falta de luz" OR "falta de água" OR "sem água" '
+    'OR interdição OR "rua interditada" OR desvio OR recapeamento OR "tapa-buraco" OR "coleta de lixo"'
+)
+CLIMA_TERMS = '"Defesa Civil" OR temporal OR alagamento OR granizo OR vendaval OR deslizamento OR "alerta de chuva" OR "onda de calor"'
+
+
+def build_utility_source(c: dict[str, Any], utilities: dict[str, Any]) -> dict[str, Any] | None:
+    """Desligamentos programados e falta d'água noticiados pelos portais citando a concessionária (Copel, Sabesp...)."""
+    names = utilities_for_city(c["slug"], c["uf"], utilities)
+    if not names:
+        return None
+    q = (
+        f'"{c["nome"]}" ({_or_terms(names)}) '
+        '(desligamento OR "desligamento programado" OR "falta de energia" OR "sem energia" OR "falta de água" '
+        'OR "sem água" OR manutenção OR interrupção OR abastecimento) when:3d'
+    )
+    return {
+        "city_slug": c["slug"],
+        "nome": f"Concessionárias (Energia & Água) — {c['nome']}/{c['uf']}",
+        "escopo": "energia",
+        "tipo_coleta": "gnews_rss",
+        "url": gnews_rss_url(q),
+        "config_json": {"target_escopo": "servicos", "esfera": "municipal", "origem": "midia", "concessionarias": names},
+        "ativa": True,
+    }
+
+
 def build_curated_sources_for_city(c: dict[str, Any], curated: dict[str, Any]) -> list[dict[str, Any]]:
     slug = c["slug"]
     nome = c["nome"]
@@ -77,6 +133,31 @@ def build_curated_sources_for_city(c: dict[str, Any], curated: dict[str, Any]) -
             "tipo_coleta": "gnews_rss",
             "url": gnews_rss_url(q),
             "config_json": {"target_escopo": "mixed", "esfera": "municipal", "origem": "midia", "domains": group},
+            "ativa": True,
+        })
+
+    # Entrega C — os mesmos portais locais (ex.: GMC Maringá, Campo Grande News) e jornais de bairro
+    # noticiam desligamentos, falta d'água, obras e alertas da Defesa Civil.
+    for idx, group in enumerate(chunk_list(gerais + pol_bairros, 5), start=1):
+        site_expr = " OR ".join(f"site:{d}" for d in group)
+        out.append({
+            "city_slug": slug,
+            "nome": f"Portais Locais Serviços #{idx} — {nome}/{uf}",
+            "escopo": "obras",
+            "tipo_coleta": "gnews_rss",
+            "url": gnews_rss_url(f"({site_expr}) ({SERVICOS_TERMS}) when:3d"),
+            "config_json": {"target_escopo": "servicos", "esfera": "municipal", "origem": "midia", "domains": group},
+            "ativa": True,
+        })
+    for idx, group in enumerate(chunk_list(gerais, 5), start=1):
+        site_expr = " OR ".join(f"site:{d}" for d in group)
+        out.append({
+            "city_slug": slug,
+            "nome": f"Portais Locais Clima #{idx} — {nome}/{uf}",
+            "escopo": "defesa_civil",
+            "tipo_coleta": "gnews_rss",
+            "url": gnews_rss_url(f"({site_expr}) ({CLIMA_TERMS}) when:2d"),
+            "config_json": {"target_escopo": "clima", "esfera": "municipal", "origem": "midia", "domains": group},
             "ativa": True,
         })
 
@@ -340,6 +421,7 @@ def main() -> int:
 
     only_active = {s.strip().lower() for s in args.only_activate.split(",") if s.strip()}
     curated_map = load_curated_sources()
+    utilities = load_utilities()
 
     city_rows: list[dict[str, Any]] = []
     source_rows: list[dict[str, Any]] = []
@@ -362,6 +444,9 @@ def main() -> int:
             "ativa": is_active,
         })
         city_sources = build_sources_for_city(c)
+        utility_src = build_utility_source(c, utilities)
+        if utility_src:
+            city_sources.append(utility_src)
         if c["slug"] in curated_map:
             city_sources.extend(build_curated_sources_for_city(c, curated_map[c["slug"]]))
         for src in city_sources:

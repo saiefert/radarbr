@@ -1820,11 +1820,11 @@
   }
 
   function buildOriginBadgeHtml(item) {
-    if (item.esfera === "federal") return `<span class="pf-pill">PF</span>`;
+    if (item.esfera === "federal" && item.kind === "crimes") return `<span class="pf-pill">PF</span>`;
     if (item.origem === "nota_policial") return `<span class="origin-pill origin-pill--oficial">PC/PM</span>`;
     if (item.origem === "microdado_ssp") return `<span class="origin-pill origin-pill--ssp">SSP</span>`;
     if (item.origem === "agenda_oficial") return `<span class="origin-pill origin-pill--agenda">Oficial</span>`;
-    if (item.origem === "alerta_inmet") return `<span class="origin-pill origin-pill--alerta">Defesa Civil</span>`;
+    if (item.origem === "alerta_inmet") return `<span class="origin-pill origin-pill--alerta">INMET</span>`;
     if (item.origem === "concessionaria") return `<span class="origin-pill origin-pill--oficial">Concessionária</span>`;
     return "";
   }

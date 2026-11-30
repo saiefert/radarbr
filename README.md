@@ -20,6 +20,7 @@ Pipeline completo de engenharia de IA e dados geoespaciais **100% gratuito em pr
 - **Clustering multi-fonte:** múltiplas reportagens sobre o mesmo fato são agrupadas por fingerprint espaço-temporal + similaridade de Jaccard (`>= 0.50`) e vinculadas na tabela `occurrence_sources`.
 - **Observabilidade completa:** cada rodada grava métricas em `public.ingestion_runs` (`itens_lidos`, `itens_llm`, `novos`, `duplicados`, `tokens_groq`, `tokens_gemini`, `google_geo_calls`, `erros_json`), expostas em `/api/status` e `/api/health`.
 - **Cobertura nacional curada:** catálogo de **359 portais locais curados** em `data/fontes_curadas.json` + **16 feeds RSS diretos**, gerando fontes regionais, policiais e culturais para 28 cidades + PF/PRF.
+- **Serviços essenciais & Clima (Entrega C):** concessionárias por UF em `data/concessionarias.json` (Copel, Sanepar, Sabesp, Enel, CPFL, Light, Cemig...) para desligamentos programados e falta d'água; portais locais e jornais de bairro também consultados para obras, interdições e Defesa Civil; e **alertas oficiais do INMET** sem LLM (aviso → mesorregiões do IBGE → cidades), em `scripts/ingest_inmet_alerts.py`.
 
 ---
 
@@ -128,6 +129,7 @@ RadarBR/
 ├── scripts/
 │   ├── radarbr_lib.py                   # Biblioteca core (stdlib): Supabase REST, AI Security, LLM & Geocoder 4 camadas
 │   ├── ingest_worker.py                 # Worker CLI de coleta horária/diária e telemetria
+│   ├── ingest_inmet_alerts.py           # Alertas oficiais do INMET (clima) sem LLM: mesorregião IBGE -> cidades
 │   ├── run_eval.py                      # Benchmark comparativo (Heurística vs Groq vs Gemini)
 │   ├── seed_cities_and_sources.py       # Cadastro das 28 cidades e fontes curadas no Supabase
 │   ├── seed_neighborhoods_ibge.py       # Seeder oficial de bairros via GeoPackage IBGE Censo 2022
@@ -145,6 +147,7 @@ RadarBR/
 ├── data/
 │   ├── cidades.json                     # Metadados das cidades
 │   ├── fontes_curadas.json              # Catálogo curado de 359 portais locais em 28 cidades
+│   ├── concessionarias.json             # Concessionárias de energia e água por UF (+ exceções por cidade)
 │   └── *.schema.json                    # Schemas JSON formais
 ├── docs/
 │   ├── FASE0_SETUP.md                   # Guia de setup do Supabase privado + Cloudflare Worker

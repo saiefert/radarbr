@@ -447,6 +447,113 @@ class TestEntregaCServicosEClima(unittest.TestCase):
         self.assertFalse(ingest_worker.source_matches_scope(clima_src, "evento"))
 
 
+INMET_RSS_FIXTURE = """<?xml version="1.0" encoding="UTF-8" ?>
+<rss version="2.0"><channel><title>Avisos</title>
+<item><title>Aviso de Tempestade. Severidade Grau: Perigo</title>
+<link>https://apiprevmet3.inmet.gov.br/avisos/rss/90001</link>
+<description><![CDATA[<table><tr><th align="left">Status</th><td>Alert</td></tr><tr><th align="left">Evento</th><td>Tempestade</td></tr><tr><th align="left">Severidade</th><td>Perigo</td></tr><tr><th align="left">Início</th><td>2099-01-10 09:15:00.0</td></tr><tr><th align="left">Fim</th><td>2099-01-11 24:00:00.0</td></tr><tr><th align="left">Descrição</th><td>Chuva entre 30 e 60 mm/h e queda de granizo.</td></tr><tr><th align="left">Área</th><td>Aviso para as Áreas: Noroeste Paranaense, Centro Norte de Mato Grosso do Sul, Área Inexistente</td></tr></table>]]></description>
+</item>
+<item><title>Aviso de Baixa Umidade</title>
+<link>https://apiprevmet3.inmet.gov.br/avisos/rss/90002</link>
+<description><![CDATA[<table><tr><th>Status</th><td>Alert</td></tr><tr><th>Evento</th><td>Baixa Umidade</td></tr><tr><th>Severidade</th><td>Perigo Potencial</td></tr><tr><th>Início</th><td>2020-01-01 10:00:00.0</td></tr><tr><th>Fim</th><td>2020-01-01 18:00:00.0</td></tr><tr><th>Área</th><td>Aviso para as Áreas: Noroeste Paranaense</td></tr></table>]]></description>
+</item>
+</channel></rss>""".encode("utf-8")
+
+
+class TestInmetAlerts(unittest.TestCase):
+    """Alertas oficiais do INMET: parser do RSS, mapeamento de evento e cruzamento mesorregião -> cidade."""
+
+    def setUp(self) -> None:
+        import ingest_inmet_alerts as inmet
+        self.inmet = inmet
+        self.alerts = inmet.parse_inmet_rss(INMET_RSS_FIXTURE)
+        ibge = [
+            {"codigo_ibge": "4115200", "nome": "Maringá", "uf": "PR", "mesorregiao": "Noroeste Paranaense"},
+            {"codigo_ibge": "5002704", "nome": "Campo Grande", "uf": "MS", "mesorregiao": "Centro Norte de Mato Grosso do Sul"},
+            {"codigo_ibge": "3550308", "nome": "São Paulo", "uf": "SP", "mesorregiao": "Metropolitana de São Paulo"},
+        ]
+        self.meso_by_code, self.meso_by_slug = inmet.build_meso_index(ibge)
+        self.cities = [
+            {"slug": "maringa-pr", "codigo_ibge": "4115200", "nome": "Maringá", "uf": "PR", "lat": -23.4, "lng": -51.9, "timezone": "America/Sao_Paulo"},
+            # sem codigo_ibge: cai no cruzamento por slug
+            {"slug": "campo-grande-ms", "codigo_ibge": None, "nome": "Campo Grande", "uf": "MS", "lat": -20.4, "lng": -54.6, "timezone": "America/Campo_Grande"},
+            {"slug": "sao-paulo-sp", "codigo_ibge": "3550308", "nome": "São Paulo", "uf": "SP", "lat": -23.5, "lng": -46.6, "timezone": "America/Sao_Paulo"},
+        ]
+
+    def test_parse_fields_and_24h_end(self) -> None:
+        self.assertEqual(len(self.alerts), 2)
+        a = self.alerts[0]
+        self.assertEqual(a["alert_id"], "90001")
+        self.assertEqual(a["tipo"], "temporal")
+        self.assertEqual((a["fim_data"], a["fim_hora"]), ("2099-01-11", "23:59"))
+        self.assertEqual(a["areas"], ["Noroeste Paranaense", "Centro Norte de Mato Grosso do Sul", "Área Inexistente"])
+        self.assertEqual(a["link"], "https://avisos.inmet.gov.br/90001")
+
+    def test_evento_mapping(self) -> None:
+        f = self.inmet.inmet_evento_to_tipo
+        self.assertEqual(f("Acumulado de Chuva"), "temporal")
+        self.assertEqual(f("Baixa Umidade"), "calor_seca")
+        self.assertEqual(f("Onda de Calor"), "calor_seca")
+        self.assertEqual(f("Granizo"), "granizo")
+        self.assertEqual(f("Declínio de Temperatura"), "outro_clima")
+
+    def test_rows_fan_out_by_mesorregiao_and_skip_expired(self) -> None:
+        by_meso = self.inmet.group_cities_by_meso(self.cities, self.meso_by_code, self.meso_by_slug)
+        rows, unmatched = self.inmet.build_alert_rows(self.alerts, by_meso)
+        slugs = sorted(r["city_slug"] for r in rows)
+        # Aviso 90002 (2020) está vencido; São Paulo não está em nenhuma área
+        self.assertEqual(slugs, ["campo-grande-ms", "maringa-pr"])
+        self.assertEqual(unmatched, {"90001": ["Área Inexistente"]})
+        cg = next(r for r in rows if r["city_slug"] == "campo-grande-ms")
+        self.assertEqual((cg["escopo"], cg["origem"], cg["precisao"]), ("clima", "alerta_inmet", "cidade"))
+        self.assertEqual(cg["id"], "inmet-90001-campo-grande-ms")
+        # 09:15 em Brasília = 08:15 em Campo Grande (UTC-4)
+        self.assertEqual((cg["data_local"], cg["hora_local"]), ("2099-01-10", "08:15"))
+        self.assertEqual(cg["data_fim_local"], "2099-01-11")
+
+    def test_monitored_cities_filter(self) -> None:
+        cities = [
+            {"slug": "capital-x", "capital": True, "populacao": 50_000},
+            {"slug": "grande-y", "capital": False, "populacao": 250_000},
+            {"slug": "pequena-z", "capital": False, "populacao": 8_000},
+            {"slug": "fonte-w", "capital": False, "populacao": 30_000},
+        ]
+        out = self.inmet.select_monitored_cities(cities, {"fonte-w"}, 100_000)
+        self.assertEqual(sorted(c["slug"] for c in out), ["capital-x", "fonte-w", "grande-y"])
+
+
+class TestServicosSourcesAndWorkerRouting(unittest.TestCase):
+    def test_utilities_city_override_replaces_uf_category(self) -> None:
+        import seed_cities_and_sources as seed
+        util = seed.load_utilities()
+        self.assertEqual(seed.utilities_for_city("maringa-pr", "PR", util), ["Copel", "Sanepar"])
+        cg = seed.utilities_for_city("campo-grande-ms", "MS", util)
+        self.assertIn("Águas Guariroba", cg)
+        self.assertNotIn("Sanesul", cg)  # Campo Grande não é atendida pela Sanesul
+        self.assertIn("Sabesp", seed.utilities_for_city("sao-paulo-sp", "SP", util))
+
+    def test_direct_mixed_rss_joins_servicos_and_clima_runs(self) -> None:
+        rss_mixed = {"escopo": "local", "tipo_coleta": "rss", "config_json": {"target_escopo": "mixed"}}
+        gnews_mixed = {"escopo": "local", "tipo_coleta": "gnews_rss", "config_json": {"target_escopo": "mixed"}}
+        self.assertTrue(ingest_worker.source_matches_scope(rss_mixed, "servicos"))
+        self.assertTrue(ingest_worker.source_matches_scope(rss_mixed, "clima"))
+        self.assertFalse(ingest_worker.source_matches_scope(gnews_mixed, "servicos"))
+
+    def test_mixed_feed_uses_run_keywords_and_skips_etag(self) -> None:
+        self.assertEqual(ingest_worker.effective_escopo_for_source("mixed", "servicos"), "servicos")
+        self.assertEqual(ingest_worker.effective_escopo_for_source("mixed", "all"), "mixed")
+        self.assertEqual(ingest_worker.effective_escopo_for_source("clima", "clima"), "clima")
+        # Regressão: o ETag salvo pela coleta de crime fazia as coletas seguintes da hora receberem 304
+        self.assertTrue(ingest_worker.shares_feed_cache("mixed", "crime"))
+        self.assertFalse(ingest_worker.shares_feed_cache("mixed", "all"))
+        self.assertFalse(ingest_worker.shares_feed_cache("servicos", "servicos"))
+
+    def test_max_age_defaults(self) -> None:
+        self.assertEqual(ingest_worker.default_max_age_days("servicos"), 7)
+        self.assertEqual(ingest_worker.default_max_age_days("clima"), 7)
+        self.assertEqual(ingest_worker.default_max_age_days("crime"), 0)
+
+
 class TestGoldenDatasetIntegrity(unittest.TestCase):
     def test_golden_dataset_schema_and_coverage(self) -> None:
         path = ROOT_DIR / "evals" / "golden_dataset.json"

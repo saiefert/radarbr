@@ -158,8 +158,13 @@ def fetch_ibge_municipalities() -> list[dict[str, Any]]:
                 uf = item["regiao-imediata"]["regiao-intermediaria"]["UF"]["sigla"].strip().upper()
             except Exception:
                 uf = ""
+        # Mesorregião IBGE: é a unidade de área usada nos avisos do INMET (ingest_inmet_alerts.py)
+        try:
+            meso = str(item["microrregiao"]["mesorregiao"]["nome"] or "").strip()
+        except Exception:
+            meso = ""
         if len(code) == 7 and nome and uf in UF_INFO:
-            out.append({"codigo_ibge": code, "nome": nome, "uf": uf})
+            out.append({"codigo_ibge": code, "nome": nome, "uf": uf, "mesorregiao": meso})
     return out
 
 

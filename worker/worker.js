@@ -438,7 +438,7 @@ async function handleFederalPf(request, env, ctx, url) {
   return withEdgeCache(request, ctx, ttl, async () => {
     const rows = await sbFetch(
       env,
-      `/rest/v1/occurrences?select=*&esfera=eq.federal&data_hora_utc=gte.${encodeURIComponent(sinceIso)}&order=data_hora_utc.desc&limit=200`
+      `/rest/v1/occurrences?select=*&esfera=eq.federal&escopo=eq.crime&data_hora_utc=gte.${encodeURIComponent(sinceIso)}&order=data_hora_utc.desc&limit=200`
     );
 
     const list = (rows || []).map(mapRowToFrontendOccurrence);

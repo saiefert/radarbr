@@ -120,3 +120,26 @@ jobs:
             --max-per-source 15 \
             --max-llm 50 \
             --worker-name "gha-federal-pf"
+
+  # Entrega C — Alertas oficiais do INMET (sem LLM): aviso -> mesorregiões IBGE -> cidades monitoradas
+  ingest-inmet-alertas:
+    if: ${{ inputs.cidade == '' && (github.event_name != 'workflow_dispatch' || inputs.escopo == 'all' || inputs.escopo == 'clima') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - name: Checkout repositório
+        uses: actions/checkout@v4
+
+      - name: Configurar Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Executar coleta de avisos do INMET
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: |
+          python scripts/ingest_inmet_alerts.py \
+            --min-pop 100000 \
+            --worker-name "gha-inmet-alertas"
