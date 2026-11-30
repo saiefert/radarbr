@@ -45,10 +45,20 @@ IBGE_BAIRROS_URL = (
     "https://geoftp.ibge.gov.br/organizacao_do_territorio/malhas_territoriais/"
     "malhas_de_setores_censitarios__divisoes_intramunicipais/censo_2022/bairros/gpkg/BR/BR_bairros_CD2022.gpkg"
 )
-IBGE_SUBDISTRITOS_UF_URL = (
+# Malhas estaduais de distritos/subdistritos (o IBGE organiza em UF/<UF>/<UF>_<camada>_CD2022.gpkg)
+IBGE_INTRAMUNICIPAL_UF_URL = (
     "https://geoftp.ibge.gov.br/organizacao_do_territorio/malhas_territoriais/"
-    "malhas_de_setores_censitarios__divisoes_intramunicipais/censo_2022/subdistritos/gpkg/UF/{uf}_subdistritos_CD2022.gpkg"
+    "malhas_de_setores_censitarios__divisoes_intramunicipais/censo_2022/{layer}/gpkg/UF/{uf}/{uf}_{layer}_CD2022.gpkg"
 )
+
+# Capitais SEM bairros oficiais no IBGE, mas com outra divisão intramunicipal reconhecida pela população:
+#  - São Paulo: a prefeitura não define bairros por lei; a divisão oficial são os 96 distritos (Pinheiros, Moema...)
+#  - Brasília: as 34 Regiões Administrativas vêm como subdistritos (Taguatinga, Sobradinho...)
+# (Goiânia só tem "U.T.P." de planejamento; Palmas, Rio Branco e São Luís não têm nada abaixo do município.)
+INTRAMUNICIPAL_FALLBACK: dict[str, tuple[str, str]] = {
+    "sao-paulo-sp": ("distritos", "NM_DIST"),
+    "brasilia-df": ("subdistritos", "NM_SUBDIST"),
+}
 
 # Códigos oficiais IBGE (7 dígitos) das 27 capitais + Maringá
 CITY_IBGE_CODES: dict[str, str] = {
@@ -327,11 +337,22 @@ def gpkg_geom_centroid(blob: bytes | None) -> tuple[float, float] | None:
     return round(lat, 6), round(lng, 6)
 
 
+def _merge_polygons(a: dict[str, Any], b: dict[str, Any]) -> dict[str, Any]:
+    parts: list[Any] = []
+    for g in (a, b):
+        if g.get("type") == "Polygon":
+            parts.append(g["coordinates"])
+        elif g.get("type") == "MultiPolygon":
+            parts.extend(g["coordinates"])
+    return {"type": "MultiPolygon", "coordinates": parts}
+
+
 def read_ibge_gpkg(
     gpkg_path: Path,
     cd_mun_to_slug: dict[str, str],
     fonte_label: str,
     include_polygons: bool = True,
+    name_column: str = "",
 ) -> dict[str, list[dict[str, Any]]]:
     conn = sqlite3.connect(str(gpkg_path))
     try:
@@ -346,7 +367,8 @@ def read_ibge_gpkg(
 
         cd_mun_col = col_upper.get("CD_MUN")
         name_col = (
-            col_upper.get("NM_BAIRRO")
+            (col_upper.get(name_column.upper()) if name_column else None)
+            or col_upper.get("NM_BAIRRO")
             or col_upper.get("NM_SUBDIST")
             or col_upper.get("NM_DIST")
             or col_upper.get("NOME")
@@ -365,7 +387,7 @@ def read_ibge_gpkg(
                 continue
             name = str(raw_name or "").strip()
             norm = normalize_text(name)
-            if not norm or len(norm) < 3 or norm.isdigit():
+            if not norm or len(norm) < 2 or norm.isdigit():  # 2 letras: distrito da Sé (SP)
                 continue
             centroid = gpkg_geom_centroid(blob)
             if not centroid:
@@ -386,6 +408,9 @@ def read_ibge_gpkg(
                 if include_polygons:
                     entry["polygon_json"] = poly
                 bucket[norm] = entry
+            elif include_polygons and poly and bucket[norm].get("polygon_json"):
+                # Mesma unidade em mais de um pedaço (ex.: Park Way-DF): junta tudo num MultiPolygon
+                bucket[norm]["polygon_json"] = _merge_polygons(bucket[norm]["polygon_json"], poly)
         return {slug: list(items.values()) for slug, items in results.items()}
     finally:
         conn.close()
@@ -475,7 +500,9 @@ def main() -> int:
         return 1
 
     sb = SupabaseClient(sb_url, sb_key)
-    cities = sb.get("/rest/v1/cities?select=slug,nome,uf,lat,lng,ativa&ativa=eq.true&order=nome.asc&limit=100") or []
+    # Filtra pelos slugs alvo: a tabela cities tem os 5.570 municípios (um limit=100 só trazia cidades com "A")
+    slugs_csv = ",".join(sorted(CITY_IBGE_CODES))
+    cities = sb.get(f"/rest/v1/cities?select=slug,nome,uf,lat,lng,ativa&ativa=eq.true&slug=in.({slugs_csv})&order=nome.asc") or []
     if args.only_city:
         wanted = args.only_city.strip().lower()
         cities = [c for c in cities if c["slug"] == wanted]
@@ -483,12 +510,11 @@ def main() -> int:
             print(f"Cidade '{wanted}' não encontrada.", file=sys.stderr)
             return 1
 
-    existing_nb = sb.get("/rest/v1/neighborhoods?select=city_slug&limit=15000") or []
+    # Contagem por cidade (uma consulta global seria cortada pelo max-rows do PostgREST, 1000 linhas)
     existing_counts: dict[str, int] = {}
-    for row in existing_nb:
-        slug = row.get("city_slug")
-        if slug:
-            existing_counts[slug] = existing_counts.get(slug, 0) + 1
+    for c in cities:
+        rows = sb.get(f"/rest/v1/neighborhoods?select=id&city_slug=eq.{c['slug']}&limit=5000") or []
+        existing_counts[c["slug"]] = len(rows)
 
     target_cities = []
     for c in cities:
@@ -513,20 +539,24 @@ def main() -> int:
     cd_map = {CITY_IBGE_CODES[c["slug"]]: c["slug"] for c in target_cities}
     by_slug = read_ibge_gpkg(bairros_gpkg, cd_map, fonte_label="ibge_cd2022")
 
-    # Fallback para subdistritos/RAs estaduais (ex.: Brasília-DF) quando a capital tem poucos/zero bairros oficiais
+    # Capitais sem bairros oficiais: usa a divisão intramunicipal reconhecida (distritos de SP, RAs do DF)
     for c in target_cities:
         slug = c["slug"]
-        if len(by_slug.get(slug, [])) >= 5:
+        if len(by_slug.get(slug, [])) >= 5 or slug not in INTRAMUNICIPAL_FALLBACK:
             continue
+        layer, name_column = INTRAMUNICIPAL_FALLBACK[slug]
         uf = c["uf"].upper()
-        sub_url = IBGE_SUBDISTRITOS_UF_URL.format(uf=uf)
         try:
-            sub_gpkg = download_file(sub_url, cache_dir / f"{uf}_subdistritos_CD2022.gpkg")
-            sub_data = read_ibge_gpkg(sub_gpkg, {CITY_IBGE_CODES[slug]: slug}, fonte_label="ibge_subdist_cd2022")
-            if sub_data.get(slug):
-                by_slug.setdefault(slug, []).extend(sub_data[slug])
+            gpkg = download_file(
+                IBGE_INTRAMUNICIPAL_UF_URL.format(layer=layer, uf=uf), cache_dir / f"{uf}_{layer}_CD2022.gpkg"
+            )
+            fallback = read_ibge_gpkg(
+                gpkg, {CITY_IBGE_CODES[slug]: slug}, fonte_label=f"ibge_{layer}_cd2022", name_column=name_column
+            )
+            if fallback.get(slug):
+                by_slug.setdefault(slug, []).extend(fallback[slug])
         except Exception as exc:
-            print(f"[WARN] Subdistritos {uf} indisponível para {slug}: {exc}")
+            print(f"[WARN] Malha de {layer} ({uf}) indisponível para {slug}: {exc}")
 
     total_sent = 0
     root_dir = Path(__file__).resolve().parent.parent
