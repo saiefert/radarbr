@@ -504,7 +504,7 @@ def main() -> int:
     parser.add_argument("--escopo", default="all", choices=["all", "crime", "transito", "evento", "servicos", "clima", "pf"])
     parser.add_argument("--max-per-source", type=int, default=12, help="Máximo de itens lidos por feed.")
     parser.add_argument("--max-llm", type=int, default=120, help="Máximo de itens enviados ao LLM por execução.")
-    parser.add_argument("--batch-size", type=int, default=10, help="Tamanho do lote por chamada LLM.")
+    parser.add_argument("--batch-size", type=int, default=15, help="Tamanho do lote por chamada LLM (lotes maiores diluem o prompt de sistema fixo).")
     parser.add_argument("--worker-name", default="local-ingest", help="Nome do worker salvo em ingestion_runs.")
     parser.add_argument("--no-llm", action="store_true", help="Usa apenas classificador heurístico local.")
     parser.add_argument("--no-osm", action="store_true", help="Desliga consultas ao Nominatim/OSM.")

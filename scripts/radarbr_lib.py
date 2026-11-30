@@ -127,10 +127,10 @@ DEFAULT_USER_AGENT = "RadarBR-IngestBot/1.0 (+https://github.com/saiefert/radarb
 # ---------------------------------------------------------------------------
 
 def load_local_dev_vars() -> dict[str, str]:
-    """Lê variáveis locais de worker/.dev.vars, .dev.vars ou .env como fallback local.
+    """Lê variáveis locais de .dev.vars (raiz; o mesmo do `npx wrangler dev`), .env, ou worker/.dev.vars (legado).
     Vale o primeiro valor NÃO VAZIO: uma chave em branco num arquivo não esconde a preenchida em outro."""
     values: dict[str, str] = {}
-    for candidate in (ROOT_DIR / "worker" / ".dev.vars", ROOT_DIR / ".dev.vars", ROOT_DIR / ".env"):
+    for candidate in (ROOT_DIR / ".dev.vars", ROOT_DIR / ".env", ROOT_DIR / "worker" / ".dev.vars"):
         if not candidate.exists():
             continue
         for raw_line in candidate.read_text(encoding="utf-8").splitlines():
@@ -981,15 +981,15 @@ Regras estritas por item:
   - Se servicos: um de [falta_energia, falta_agua, obra, interdicao, zeladoria, outro_servico]
   - Se clima: um de [temporal, alagamento, deslizamento, granizo, calor_seca, outro_clima]
 - "esfera": "federal" (PF/PRF/operação federal), "estadual" (PC/PM/SSP) ou "municipal".
-- "titulo": título curto, objetivo e limpo em PT-BR (máx. 140 chars), sem nome do jornal no final.
-- "resumo": resumo factual de 1 frase (máx. 240 chars).
-- "bairro": nome exato do bairro se citado explicitamente no texto da notícia (senão "").
-- "endereco": rua/avenida/rodovia/cruzamento se citado explicitamente (senão "").
-- "local_nome": parque/teatro/praça/estádio/sesc se citado explicitamente (senão "").
-- "cidade_mencionada": nome da cidade principal se o lote for nacional (PF/PRF), senão "".
-- "data_fim_local": "YYYY-MM-DD" para eventos com período de vários dias, obras/interdições/cortes com data final ou alertas com validade explícita no texto, senão null.
-- "gratuito": true/false (boolean estrito) apenas para eventos quando explícito, senão null.
-- "gravidade": "fatal" | "grave" | "leve" | "sem_vitimas" apenas para transito, senão null.
+- "bairro": nome exato do bairro se citado explicitamente no texto da notícia.
+- "endereco": rua/avenida/rodovia/cruzamento se citado explicitamente.
+- "local_nome": parque/teatro/praça/estádio/sesc se citado explicitamente.
+- "cidade_mencionada": nome da cidade principal se o lote for nacional (PF/PRF).
+- "data_fim_local": "YYYY-MM-DD" para eventos com período de vários dias, obras/interdições/cortes com data final ou alertas com validade explícita no texto.
+- "gratuito": true/false (boolean estrito) apenas para eventos quando explícito.
+- "gravidade": "fatal" | "grave" | "leve" | "sem_vitimas" apenas para transito.
+NÃO reescreva título nem resumo (o sistema usa os originais). OMITA todo campo opcional vazio, nulo ou não citado:
+responda só idx, relevant, escopo, tipo e os campos que de fato existirem no texto.
 Nunca invente bairro ou endereço que não esteja explicitamente no texto."""
 
 

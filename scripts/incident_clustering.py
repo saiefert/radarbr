@@ -212,17 +212,28 @@ Responda APENAS com JSON: {"decisoes": [{"par": <número do par>, "mesmo_caso": 
 
 PAIR_MIN_CONFIDENCE = 0.75
 MAX_PAIRS_PER_CALL = 30
+MAX_PAIRS_PER_BLOCK = 120  # teto de custo por bloco (4 chamadas)
 
 
-def candidate_pairs(items: list[dict[str, Any]], groups: list[list[int]], escopo: str, city_nome: str = "") -> list[tuple[int, int]]:
+def candidate_pairs(
+    items: list[dict[str, Any]],
+    groups: list[list[int]],
+    escopo: str,
+    city_nome: str = "",
+    focus: set[int] | None = None,
+    limit: int = MAX_PAIRS_PER_CALL,
+) -> list[tuple[int, int]]:
     """Pares de GRUPOS que valem uma pergunta direta à LLM: mesmo tipo específico (dois homicídios) ou alguma
-    sobreposição de termos, dentro da janela de dias. Ordenados pela sobreposição (mais promissores primeiro)."""
+    sobreposição de termos, dentro da janela de dias. Ordenados pela sobreposição (mais promissores primeiro).
+    `focus`: só pares que envolvem esses itens (rodada horária: só as notícias NOVAS gastam tokens)."""
     max_span = MAX_SPAN_DAYS.get(escopo, 4)
     toks = [set().union(*(signature_tokens(items[i], city_nome) for i in g)) for g in groups]
     tipos = [{str(items[i].get("tipo") or "") for i in g} - {"", "outro", "outro_evento", "outro_servico", "outro_clima"} for g in groups]
     scored: list[tuple[float, int, int]] = []
     for a in range(len(groups)):
         for b in range(a + 1, len(groups)):
+            if focus is not None and not (focus & set(groups[a]) or focus & set(groups[b])):
+                continue
             if _span_days(groups[a] + groups[b], items) > max_span:
                 continue
             inter = len(toks[a] & toks[b])
@@ -231,7 +242,7 @@ def candidate_pairs(items: list[dict[str, Any]], groups: list[list[int]], escopo
             if same_tipo or jacc >= 0.15:
                 scored.append((jacc + (0.5 if same_tipo else 0.0), a, b))
     scored.sort(reverse=True)
-    return [(a, b) for _, a, b in scored[:MAX_PAIRS_PER_CALL]]
+    return [(a, b) for _, a, b in scored[:limit]]
 
 
 def build_pairs_payload(items: list[dict[str, Any]], groups: list[list[int]], pairs: list[tuple[int, int]], city_label: str) -> str:
@@ -240,12 +251,13 @@ def build_pairs_payload(items: list[dict[str, Any]], groups: list[list[int]], pa
         for i in g:
             titles.append(items[i].get("titulo", ""))
             titles.extend(items[i].get("titulos_alternativos") or [])
-        uniq = list(dict.fromkeys(sanitize_untrusted_text(x, max_len=150) for x in titles if x))[:4]
+        # Enxuto: até 2 manchetes por lado; resumo curto só quando há uma manchete só
+        uniq = list(dict.fromkeys(sanitize_untrusted_text(x, max_len=130) for x in titles if x))[:2]
         datas = sorted({str(items[i].get("data_local") or "")[:10] for i in g})
+        out: dict[str, Any] = {"manchetes": uniq, "datas": [datas[0], datas[-1]] if len(datas) > 2 else datas}
         resumo = next((items[i].get("resumo") for i in g if items[i].get("resumo")), "")
-        out: dict[str, Any] = {"manchetes": uniq, "datas": datas}
-        if resumo:
-            out["resumo"] = sanitize_untrusted_text(resumo, max_len=160)
+        if resumo and len(uniq) == 1:
+            out["resumo"] = sanitize_untrusted_text(resumo, max_len=110)
         return out
 
     payload = json.dumps(
@@ -280,10 +292,28 @@ class IncidentClusterer:
         self.violations = 0
         self.pairs_checked = 0
         self.pairs_merged = 0
+        self.pair_call_failures = 0  # lotes de pares sem resposta da IA (cota): visível no resumo e no eval
 
-    def group(self, items: list[dict[str, Any]], escopo: str, city_label: str, city_nome: str = "") -> tuple[list[list[int]], str, list[str]]:
+    def group(
+        self,
+        items: list[dict[str, Any]],
+        escopo: str,
+        city_label: str,
+        city_nome: str = "",
+        mode: str = "full",
+        focus: set[int] | None = None,
+    ) -> tuple[list[list[int]], str, list[str]]:
+        """mode="full": etapa 1 (partição do bloco) + etapa 2 (pares) — revisão completa/backfill.
+        mode="pares": heurística + só a etapa 2, focada em `focus` — rodada horária barata em tokens."""
         if len(items) < 2:
             return [[i] for i in range(len(items))], "trivial", []
+        if mode == "pares":
+            groups = heuristic_groups(items, escopo, city_nome)
+            if self.classifier is not None and getattr(self.classifier, "enabled", False):
+                self.llm_blocks += 1
+                return self._verify_pairs(items, groups, escopo, city_label, city_nome, focus), "llm-pares", []
+            self.heuristic_blocks += 1
+            return groups, "heuristica", []
         if self.classifier is not None and getattr(self.classifier, "enabled", False):
             payload = build_cluster_payload(items, city_label, escopo)
             raw = self.classifier._call_groq(payload, INCIDENT_SYSTEM_PROMPT, "grupos")
@@ -306,18 +336,30 @@ class IncidentClusterer:
         self.heuristic_blocks += 1
         return heuristic_groups(items, escopo, city_nome), "heuristica", []
 
-    def _verify_pairs(self, items: list[dict[str, Any]], groups: list[list[int]], escopo: str, city_label: str, city_nome: str) -> list[list[int]]:
-        pairs = candidate_pairs(items, groups, escopo, city_nome)
+    def _verify_pairs(
+        self,
+        items: list[dict[str, Any]],
+        groups: list[list[int]],
+        escopo: str,
+        city_label: str,
+        city_nome: str,
+        focus: set[int] | None = None,
+    ) -> list[list[int]]:
+        pairs = candidate_pairs(items, groups, escopo, city_nome, focus=focus, limit=MAX_PAIRS_PER_BLOCK)
         if not pairs:
-            return groups
-        payload = build_pairs_payload(items, groups, pairs, city_label)
-        raw = self.classifier._call_groq(payload, PAIR_SYSTEM_PROMPT, "decisoes")
-        if raw is None:
-            raw = self.classifier._call_gemini(payload, PAIR_SYSTEM_PROMPT, "decisoes")
-        if raw is None:
-            return groups
-        merges = [[*groups[pairs[n][0]], *groups[pairs[n][1]]] for n in accepted_pairs(raw, len(pairs))]
-        self.pairs_checked += len(pairs)
+            return groups  # nada a perguntar: zero tokens
+        merges: list[list[int]] = []
+        for start in range(0, len(pairs), MAX_PAIRS_PER_CALL):
+            chunk = pairs[start : start + MAX_PAIRS_PER_CALL]
+            payload = build_pairs_payload(items, groups, chunk, city_label)
+            raw = self.classifier._call_groq(payload, PAIR_SYSTEM_PROMPT, "decisoes")
+            if raw is None:
+                raw = self.classifier._call_gemini(payload, PAIR_SYSTEM_PROMPT, "decisoes")
+            if raw is None:
+                self.pair_call_failures += 1
+                continue
+            merges.extend([*groups[chunk[n][0]], *groups[chunk[n][1]]] for n in accepted_pairs(raw, len(chunk)))
+            self.pairs_checked += len(chunk)
         self.pairs_merged += len(merges)
         # Cada fusão precisa caber na janela de dias da camada (mesma regra da 1ª etapa)
         merges = [m for m in merges if _span_days(m, items) <= MAX_SPAN_DAYS.get(escopo, 4)]

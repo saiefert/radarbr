@@ -201,7 +201,13 @@ def main() -> int:
         if len(items) < 2:
             continue
         city = cities.get(slug) or {"nome": slug, "uf": ""}
-        groups, metodo, motivos = clusterer.group(items, escopo, f"{city['nome']} - {city.get('uf', '')}", city["nome"])
+        label = f"{city['nome']} - {city.get('uf', '')}"
+        if args.full:
+            groups, metodo, motivos = clusterer.group(items, escopo, label, city["nome"], mode="full")
+        else:
+            # Rodada horária: só as notícias NOVAS geram perguntas à LLM (custo acompanha o que chegou)
+            focus = {i for i, r in enumerate(items) if new_since and str(r.get("created_at") or "") >= new_since}
+            groups, metodo, motivos = clusterer.group(items, escopo, label, city["nome"], mode="pares", focus=focus)
         multi = [g for g in groups if len(g) > 1]
         for gi, g in enumerate(multi):
             group_rows = [items[i] for i in g]
@@ -220,7 +226,8 @@ def main() -> int:
 
     tokens = (classifier.tokens_groq + classifier.tokens_gemini) if classifier else 0
     print(f"Concluído | ocorrências fundidas: {merged_total} | blocos LLM: {clusterer.llm_blocks} | "
-          f"heurística: {clusterer.heuristic_blocks} | violações: {clusterer.violations} | tokens: {tokens}")
+          f"heurística: {clusterer.heuristic_blocks} | violações: {clusterer.violations} | tokens: {tokens} | "
+          f"pares verificados: {clusterer.pairs_checked} (falhas: {clusterer.pair_call_failures})")
     if classifier and classifier.errors:
         print("  Falhas de IA:", ", ".join(sorted(set(classifier.errors))[:12]))
     if not args.dry_run:
