@@ -28,7 +28,12 @@ import json
 import urllib.parse
 from datetime import datetime, timezone
 
-from ingest_worker import build_dedup_fingerprint, text_mentions_city
+from ingest_worker import (
+    UF_NAMES,
+    build_dedup_fingerprint,
+    other_city_cited,
+    text_mentions_city,
+)
 from radarbr_lib import (
     ROOT_DIR,
     LayeredGeocoder,
@@ -39,73 +44,15 @@ from radarbr_lib import (
     normalize_text,
 )
 
-UF_NAMES = {
-    "AC": "Acre", "AL": "Alagoas", "AM": "Amazonas", "AP": "Amapá", "BA": "Bahia", "CE": "Ceará",
-    "DF": "Distrito Federal", "ES": "Espírito Santo", "GO": "Goiás", "MA": "Maranhão", "MG": "Minas Gerais",
-    "MS": "Mato Grosso do Sul", "MT": "Mato Grosso", "PA": "Pará", "PB": "Paraíba", "PE": "Pernambuco",
-    "PI": "Piauí", "PR": "Paraná", "RJ": "Rio de Janeiro", "RN": "Rio Grande do Norte", "RO": "Rondônia",
-    "RR": "Roraima", "RS": "Rio Grande do Sul", "SC": "Santa Catarina", "SE": "Sergipe", "SP": "São Paulo",
-    "TO": "Tocantins",
-}
 # Regiões citadas no noticiário que identificam o estado
 STATE_REGIONS = {
     "Sul de Minas": "MG", "Triângulo Mineiro": "MG", "Zona da Mata mineira": "MG", "Norte de Minas": "MG",
     "Vale do Itajaí": "SC", "Oeste Paulista": "SP", "Baixada Santista": "SP", "Baixada Fluminense": "RJ",
     "Recôncavo Baiano": "BA", "Vale do Paraíba": "SP", "Litoral Norte paulista": "SP", "Serra Gaúcha": "RS", "Agreste pernambucano": "PE", "Sertão pernambucano": "PE",
 }
-# Nomes de cidade que são palavras comuns: sozinhos não provam que a matéria é de lá
-WEAK_CITY_NAMES = {
-    "natal", "vitoria", "palmas", "bonito", "esperanca", "aurora", "liberdade", "paraiso", "gloria", "serra",
-    "salto", "formosa", "alvorada", "paulista", "trindade", "passos", "santos", "franca", "patos", "barreiras",
-    "cruz", "central", "independencia", "uniao", "progresso", "porto", "santa maria", "sao jose", "campinas",
-    "estrela", "triunfo", "vista alegre", "boa vista", "lagoa", "lajes", "brasil", "fortaleza",
-    "feliz natal", "registro", "mata", "paranaiba", "planalto", "pinhal", "colina", "ribeirao", "cachoeira", "rio negro",
-}
-# Município com nome de estado (Paraná-RN, Mato Grosso-PB, Tocantins-MG, Amazonas...) não prova nada
-STATE_NAME_NORMS = {normalize_text(n) for n in UF_NAMES.values()}
-
-
-# "Cidade Monções", "Jardim das Vertentes", "Alto Tietê", "Rodovia Raposo Tavares": bairro/região/via, não município
-PLACE_PREFIX = re.compile(
-    r"(?:Jardim|Vila|Parque|Cidade|Bairro|Conjunto|Residencial|Loteamento|Alto|Baixo|Vale|Rio|Rua|Avenida|Av\.|"
-    r"Rodovia|Estrada|Praça|Largo|Morro|Ponte|Lagoa|Distrito|Setor|Núcleo|Chácara|Sítio|Fazenda|Escola|Hospital|"
-    r"Terminal|Estação|Shopping|Igreja|Paróquia)\s+(?:d[aeo]s?\s+)?$",
-    re.I,
-)
-
-
-def is_weak_city_name(norm: str) -> bool:
-    return norm in WEAK_CITY_NAMES or any(f" {norm} " in f" {st} " for st in STATE_NAME_NORMS)
-
-
 def is_inmet_alert(o: dict[str, Any]) -> bool:
     """Avisos do INMET são gravados de propósito em todas as cidades da área do aviso."""
     return "(INMET)" in (o.get("titulo") or "") or "inmet.gov.br" in (o.get("link_principal") or "")
-
-
-def other_city_cited(title: str, text: str, current: dict[str, Any], cities: list[dict[str, Any]]) -> dict[str, Any] | None:
-    """Município (diferente do atual) escrito como nome próprio no título/resumo; o de nome mais longo vence."""
-    best = None
-    norm_text = f" {normalize_text(text)} "
-    for c in cities:
-        if f" {c['_norm']} " not in norm_text:  # filtro rápido antes da regex com maiúscula
-            continue
-        if c["slug"] == current["slug"]:
-            continue
-        name = c["nome"]
-        norm = c["_norm"]
-        if len(norm) < 4 or is_weak_city_name(norm):
-            continue
-        found = False
-        for m in re.finditer(rf"(?<![\wÀ-ÿ'’]){re.escape(name)}(?![\wÀ-ÿ'’])", text):
-            if not PLACE_PREFIX.search(text[max(0, m.start() - 25): m.start()]):
-                found = True
-                break
-        if not found:
-            continue
-        if best is None or len(norm) > len(best["_norm"]):
-            best = c
-    return best
 
 
 def other_state_cited(text: str, current_uf: str) -> str | None:

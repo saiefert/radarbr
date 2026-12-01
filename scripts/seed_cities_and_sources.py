@@ -189,10 +189,13 @@ def build_curated_sources_for_city(c: dict[str, Any], curated: dict[str, Any]) -
             "escopo": str(rss.get("escopo") or "local"),
             "tipo_coleta": "rss",
             "url": url,
+            # Ligado à própria cidade, como os jornais locais do Guia de Mídia: a matéria que cita outro
+            # município ("acidente entre Cassilândia e Paranaíba" no O Estado Online) não fica na cidade do feed
             "config_json": {
                 "target_escopo": str(rss.get("target_escopo") or "mixed"),
                 "esfera": "municipal",
                 "origem": "midia",
+                "cidades": [slug],
             },
             "ativa": True,
         })

@@ -35,7 +35,7 @@ import xml.etree.ElementTree as ET
 import zlib
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timedelta, timezone
-from typing import Any
+from typing import Any, Iterable
 
 from category_rules import decisive_classify_item
 from location_engine import extract_address
@@ -425,6 +425,74 @@ def text_mentions_city(text: str, city: dict[str, Any], neighborhood_names: list
     return any(len(n) >= 5 and f" {n} " in norm for n in neighborhood_names)
 
 
+# --- Outro município citado (nome próprio, sem palavras comuns nem nomes de estado) -------------------------
+UF_NAMES = {
+    "AC": "Acre", "AL": "Alagoas", "AM": "Amazonas", "AP": "Amapá", "BA": "Bahia", "CE": "Ceará",
+    "DF": "Distrito Federal", "ES": "Espírito Santo", "GO": "Goiás", "MA": "Maranhão", "MG": "Minas Gerais",
+    "MS": "Mato Grosso do Sul", "MT": "Mato Grosso", "PA": "Pará", "PB": "Paraíba", "PE": "Pernambuco",
+    "PI": "Piauí", "PR": "Paraná", "RJ": "Rio de Janeiro", "RN": "Rio Grande do Norte", "RO": "Rondônia",
+    "RR": "Roraima", "RS": "Rio Grande do Sul", "SC": "Santa Catarina", "SE": "Sergipe", "SP": "São Paulo",
+    "TO": "Tocantins",
+}
+# Nomes de cidade que são palavras comuns: sozinhos não provam que a matéria é de lá
+WEAK_CITY_NAMES = {
+    "natal", "vitoria", "palmas", "bonito", "esperanca", "aurora", "liberdade", "paraiso", "gloria", "serra",
+    "salto", "formosa", "alvorada", "paulista", "trindade", "passos", "santos", "franca", "patos", "barreiras",
+    "cruz", "central", "independencia", "uniao", "progresso", "porto", "santa maria", "sao jose", "campinas",
+    "estrela", "triunfo", "vista alegre", "boa vista", "lagoa", "lajes", "brasil", "fortaleza",
+    "feliz natal", "registro", "mata", "paranaiba", "planalto", "pinhal", "colina", "ribeirao", "cachoeira", "rio negro",
+    # Bairro ("Jardim dos Estados"), praia ("Barra da Tijuca"), patente ("Capitão") e time ("Palmeiras")
+    "jardim", "barra", "capitao", "palmeiras",
+}
+# Município com nome de estado (Paraná-RN, Mato Grosso-PB, Tocantins-MG, Amazonas...) não prova nada
+STATE_NAME_NORMS = {normalize_text(n) for n in UF_NAMES.values()}
+
+
+# "Cidade Monções", "Jardim das Vertentes", "Alto Tietê", "Rodovia Raposo Tavares": bairro/região/via, não município
+PLACE_PREFIX = re.compile(
+    r"(?:Jardim|Vila|Parque|Cidade|Bairro|Conjunto|Residencial|Loteamento|Alto|Baixo|Vale|Rio|Rua|Avenida|Av\.|"
+    r"Rodovia|Estrada|Praça|Largo|Morro|Ponte|Lagoa|Distrito|Setor|Núcleo|Chácara|Sítio|Fazenda|Escola|Hospital|"
+    r"Terminal|Estação|Shopping|Igreja|Paróquia)\s+(?:d[aeo]s?\s+)?$",
+    re.I,
+)
+# Rua com nome de cidade citada sem "Rua" ("cruzamento da Maracaju com a 14 de Julho", "na Corumbá com a Ceará"):
+# município não leva artigo feminino ("em Corumbá"), rua leva
+STREET_ARTICLE = re.compile(r"(?:(?<![\wÀ-ÿ])(?:na|da|pela|à)|com a|até a)\s+$", re.I)
+
+
+def is_weak_city_name(norm: str) -> bool:
+    return norm in WEAK_CITY_NAMES or any(f" {norm} " in f" {st} " for st in STATE_NAME_NORMS)
+
+
+def other_city_cited(title: str, text: str, current: dict[str, Any], cities: Iterable[dict[str, Any]]) -> dict[str, Any] | None:
+    """Município (diferente do atual) escrito como nome próprio no título/resumo; o de nome mais longo vence."""
+    best = None
+    norm_text = f" {normalize_text(text)} "
+    for c in cities:
+        if "_norm" not in c:
+            c["_norm"] = normalize_text(c["nome"])
+        if f" {c['_norm']} " not in norm_text:  # filtro rápido antes da regex com maiúscula
+            continue
+        # A própria cidade e as homônimas de outra UF ("Campo Grande"-AL numa matéria de Campo Grande-MS)
+        if c["slug"] == current["slug"] or c["_norm"] == normalize_text(current.get("nome") or ""):
+            continue
+        name = c["nome"]
+        norm = c["_norm"]
+        if len(norm) < 4 or is_weak_city_name(norm):
+            continue
+        found = False
+        for m in re.finditer(rf"(?<![\wÀ-ÿ'’]){re.escape(name)}(?![\wÀ-ÿ'’])", text):
+            before = text[max(0, m.start() - 25): m.start()]
+            if not PLACE_PREFIX.search(before) and not STREET_ARTICLE.search(before):
+                found = True
+                break
+        if not found:
+            continue
+        if best is None or len(norm) > len(best["_norm"]):
+            best = c
+    return best
+
+
 def resolve_direct_feed_city(
     src: dict[str, Any],
     city: dict[str, Any] | None,
@@ -447,10 +515,13 @@ def resolve_direct_feed_city(
             return cities_by_slug[slug]
     if len(slugs) >= 3 or cfg.get("exige_citacao"):
         return None
-    other = match_city_from_text(text, cities_by_slug)
+    # Nome próprio de outro município ("em Fátima do Sul"); palavras comuns ("Natal Iluminado", "capitão") e
+    # municípios com nome de estado ("Mato Grosso"-PB) não contam
+    home = cities_by_slug[slugs[0]]
+    other = other_city_cited(text, text, home, cities_by_slug.values())
     if other and other["slug"] not in slugs:
         return None
-    return cities_by_slug[slugs[0]]
+    return home
 
 
 PT_STOPWORDS = {

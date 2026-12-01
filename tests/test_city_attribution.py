@@ -97,6 +97,58 @@ class DirectFeedCityTests(unittest.TestCase):
             self.resolve(src, CITIES["londrina-pr"], "Operação prende 5 em Curitiba", CITIES, _no_neighbourhoods)
         )
 
+    def test_common_words_and_state_names_are_not_another_city(self) -> None:
+        # Casos reais dos feeds diretos de SP e Campo Grande: Natal-RN, Capitão-RS, Paulistas-MG e Mato Grosso-PB
+        # são municípios, mas aqui não são o lugar da notícia
+        cities = {
+            "sao-paulo-sp": {"slug": "sao-paulo-sp", "nome": "São Paulo", "uf": "SP", "capital": True, "populacao": 11_000_000},
+            "campo-grande-ms": {"slug": "campo-grande-ms", "nome": "Campo Grande", "uf": "MS", "capital": True, "populacao": 900_000},
+            "natal-rn": {"slug": "natal-rn", "nome": "Natal", "uf": "RN", "capital": True, "populacao": 750_000},
+            "capitao-rs": {"slug": "capitao-rs", "nome": "Capitão", "uf": "RS", "capital": False, "populacao": 2_600},
+            "mato-grosso-pb": {"slug": "mato-grosso-pb", "nome": "Mato Grosso", "uf": "PB", "capital": False, "populacao": 2_700},
+            "fatima-do-sul-ms": {"slug": "fatima-do-sul-ms", "nome": "Fátima do Sul", "uf": "MS", "capital": False, "populacao": 19_000},
+        }
+        sp = {"city_slug": "sao-paulo-sp", "tipo_coleta": "rss", "config_json": {"cidades": ["sao-paulo-sp"]}}
+        cg = {"city_slug": "campo-grande-ms", "tipo_coleta": "rss", "config_json": {"cidades": ["campo-grande-ms"]}}
+        for src, text in [
+            (sp, "Natal Iluminado 2026: ônibus natalinos terão passeios gratuitos com saída do Metrô Parada Inglesa"),
+            (sp, "PM aloca capitão alvo de medida protetiva para batalhão próximo de vítima"),
+            (cg, "Empresas em Mato Grosso do Sul entram na mira de operação contra lavagem de dinheiro"),
+        ]:
+            city = self.resolve(src, cities[src["city_slug"]], text, cities, _no_neighbourhoods)
+            self.assertEqual(city["slug"], src["city_slug"], text)
+        self.assertIsNone(self.resolve(
+            cg, cities["campo-grande-ms"], "'Seriguela', chefe do CV em Fátima do Sul, morre em confronto com a PM",
+            cities, _no_neighbourhoods,
+        ))
+
+    def test_campo_grande_streets_and_neighbourhoods_named_after_places(self) -> None:
+        # Jardim dos Estados: ruas com nome de estado; no Centro, ruas com nome de cidade do MS
+        cities = {
+            slug: {"slug": slug, "nome": nome, "uf": uf, "capital": slug == "campo-grande-ms", "populacao": 1}
+            for slug, nome, uf in [
+                ("campo-grande-ms", "Campo Grande", "MS"), ("campo-grande-al", "Campo Grande", "AL"),
+                ("jardim-ms", "Jardim", "MS"), ("maracaju-ms", "Maracaju", "MS"), ("corumba-ms", "Corumbá", "MS"),
+                ("mato-grosso-pb", "Mato Grosso", "PB"), ("barra-ba", "Barra", "BA"),
+            ]
+        }
+        cg = {"city_slug": "campo-grande-ms", "tipo_coleta": "rss", "config_json": {"cidades": ["campo-grande-ms"]}}
+        for text in [
+            "Acidente na Avenida Mato Grosso, no Jardim dos Estados",
+            "Batida no cruzamento da Ceará com a Mato Grosso deixa feridos",
+            "Acidente no cruzamento da Maracaju com a 14 de Julho",
+            "Acidente na Corumbá com a Ceará",
+            "Motociclista cai na Rua Maracaju, no Centro",
+            "Justiça Itinerante leva atendimento a seis bairros de Campo Grande",
+            "Morador de Campo Grande é preso na Barra da Tijuca",
+        ]:
+            city = self.resolve(cg, cities["campo-grande-ms"], text, cities, _no_neighbourhoods)
+            self.assertIsNotNone(city, text)
+        for text in ["Homem é preso em Maracaju", "Acidente mata dois em Corumbá", "Assalto a banco em Jardim"]:
+            expected = None if "Jardim" not in text else "campo-grande-ms"  # "Jardim" sozinho é fraco: fica
+            city = self.resolve(cg, cities["campo-grande-ms"], text, cities, _no_neighbourhoods)
+            self.assertEqual(city and city["slug"], expected, text)
+
 
 class RotationTests(unittest.TestCase):
     def test_hourly_sources_always_run(self) -> None:
