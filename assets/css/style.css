@@ -1157,7 +1157,6 @@ body[data-tab="relatorios"] .map-stage {
   transform: translate(-50%, -50%);
   transition: transform 0.13s, background 0.13s;
 }
-.bairro-map-badge:hover { transform: translate(-50%, -50%) scale(1.06); background: #fff; }
 .bairro-map-badge strong {
   min-width: 16px;
   height: 16px;

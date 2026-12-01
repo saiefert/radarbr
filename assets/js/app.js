@@ -1799,13 +1799,16 @@
         ? { weight: 2, opacity: 0.85, fillOpacity: Math.min(baseStyle.fillOpacity + 0.12, 0.36) }
         : { fill: true, fillColor: "#0f172a", fillOpacity: 0.09, color: "#0f172a", weight: 1.8, opacity: 0.72, dashArray: "4 4" };
 
+      // Sem clique no mapa: o filtro de bairro usa o bairro citado na notícia, e os pinos sem bairro (só a cidade)
+      // ficam espalhados perto do centro; clicar no polígono "sumia" com os pinos que estavam ali. A seleção é
+      // feita no menu lateral, e o mapa só destaca o desenho do bairro escolhido.
       const layer = L.geoJSON(geom, {
         style: () => baseStyle,
         onEachFeature: (_feat, lyr) => {
           const sub =
             count === 0
-              ? "Sem ocorrências no período · Clique para destacar"
-              : `${count} ${count === 1 ? "ocorrência" : "ocorrências"} · Clique para filtrar`;
+              ? "Nenhuma notícia cita o bairro no período"
+              : `${count} ${count === 1 ? "notícia cita" : "notícias citam"} o bairro · escolha no menu para filtrar`;
           lyr.bindTooltip(
             `<div class="bairro-tip"><strong>${escapeHtml(label)}</strong><span>${escapeHtml(sub)}</span></div>`,
             { sticky: true, direction: "top", opacity: 0.96, className: "bairro-tooltip-wrap" }
@@ -1813,14 +1816,10 @@
           lyr.on("mouseover", () => {
             lyr.setStyle(hoverStyle);
             const elPath = lyr.getElement?.();
-            if (elPath) elPath.style.cursor = "pointer";
+            if (elPath) elPath.style.cursor = "";
           });
           lyr.on("mouseout", () => {
             lyr.setStyle(baseStyle);
-          });
-          lyr.on("click", (ev) => {
-            L.DomEvent.stopPropagation(ev);
-            selectBairro(key, label, { fly: false });
           });
         },
       }).addTo(neighborhoodLayer);
@@ -1830,14 +1829,10 @@
         const center = getNeighborhoodCenter(key) || [layer.getBounds().getCenter().lat, layer.getBounds().getCenter().lng];
         const badgeIcon = L.divIcon({
           className: "bairro-badge-wrap",
-          html: `<button type="button" class="bairro-map-badge"><span>${escapeHtml(label)}</span><strong>${count}</strong></button>`,
+          html: `<span class="bairro-map-badge"><span>${escapeHtml(label)}</span><strong>${count}</strong></span>`,
           iconSize: [0, 0],
         });
-        const badgeMarker = L.marker(center, { icon: badgeIcon, pane: BAIRRO_LABEL_PANE }).addTo(neighborhoodLabelLayer);
-        badgeMarker.on("click", (ev) => {
-          L.DomEvent.stopPropagation(ev);
-          selectBairro(key, label, { fly: false });
-        });
+        L.marker(center, { icon: badgeIcon, pane: BAIRRO_LABEL_PANE, interactive: false }).addTo(neighborhoodLabelLayer);
       }
     }
 
@@ -1855,56 +1850,33 @@
           style: {
             fill: false,
             color: "#ffffff",
-            weight: 5,
-            opacity: 0.78,
+            weight: 8,
+            opacity: 0.9,
           },
         }).addTo(selectedBairroLayer);
 
-        const selBaseStyle = {
-          fill: true,
-          fillColor: "#0f172a",
-          fillOpacity: state.showBairrosLayer ? 0.14 : 0.08,
-          color: "#0f172a",
-          weight: 2.5,
-          opacity: 0.95,
-          dashArray: "7 5",
-        };
-
-        const topOutline = L.geoJSON(selGeom, {
-          style: () => selBaseStyle,
-          onEachFeature: (_feat, lyr) => {
-            lyr.bindTooltip(
-              `<div class="bairro-tip"><strong>${escapeHtml(selLabel)}</strong><span>${selCount} ${selCount === 1 ? "ocorrência" : "ocorrências"} · Clique de novo para desselecionar</span></div>`,
-              { sticky: true, direction: "top", opacity: 0.96, className: "bairro-tooltip-wrap" }
-            );
-            lyr.on("mouseover", () => {
-              lyr.setStyle({ ...selBaseStyle, fillOpacity: selBaseStyle.fillOpacity + 0.06, weight: 3 });
-            });
-            lyr.on("mouseout", () => {
-              lyr.setStyle(selBaseStyle);
-            });
-            lyr.on("click", (ev) => {
-              L.DomEvent.stopPropagation(ev);
-              selectBairro("", "", { fly: false });
-            });
+        L.geoJSON(selGeom, {
+          interactive: false,
+          style: {
+            fill: true,
+            fillColor: "#2563eb",
+            fillOpacity: 0.16,
+            color: "#1d4ed8",
+            weight: 3.5,
+            opacity: 1,
           },
         }).addTo(selectedBairroLayer);
 
-        const bCenter = getNeighborhoodCenter(state.selectedBairro) || [
-          topOutline.getBounds().getCenter().lat,
-          topOutline.getBounds().getCenter().lng,
-        ];
+        const bounds = L.geoJSON(selGeom).getBounds();
+        const bCenter = getNeighborhoodCenter(state.selectedBairro) || [bounds.getCenter().lat, bounds.getCenter().lng];
         const badgeIcon = L.divIcon({
           className: "bairro-badge-wrap",
-          html: `<button type="button" class="bairro-map-badge is-selected" title="Clique para desselecionar"><span>${escapeHtml(selLabel)}</span><strong>${selCount}</strong></button>`,
+          html: `<span class="bairro-map-badge is-selected"><span>${escapeHtml(selLabel)}</span><strong>${selCount}</strong></span>`,
           iconSize: [0, 0],
         });
-        L.marker(bCenter, { icon: badgeIcon, pane: BAIRRO_LABEL_PANE, zIndexOffset: 10 })
-          .on("click", (ev) => {
-            L.DomEvent.stopPropagation(ev);
-            selectBairro("", "", { fly: false });
-          })
-          .addTo(neighborhoodLabelLayer);
+        L.marker(bCenter, { icon: badgeIcon, pane: BAIRRO_LABEL_PANE, zIndexOffset: 10, interactive: false }).addTo(
+          neighborhoodLabelLayer
+        );
       }
     }
   }
