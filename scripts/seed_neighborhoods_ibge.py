@@ -663,6 +663,7 @@ def main() -> int:
     parser.add_argument("--export-local", action="store_true", help="Exporta polígonos simplificados para data/<slug>/bairros_geo.json.")
     parser.add_argument("--regeocode-recent", action="store_true", help="Promove pins 'cidade' para 'bairro' após o seed.")
     parser.add_argument("--dry-run", action="store_true", help="Não grava no Supabase.")
+    parser.add_argument("--sem-osm", action="store_true", help="Não consulta o OpenStreetMap (só malhas do IBGE).")
     parser.add_argument(
         "--min-pop",
         type=int,
@@ -751,9 +752,10 @@ def main() -> int:
             print(f"[WARN] Malha de {layer} ({uf}) indisponível para {slug}: {exc}")
 
     # Último recurso: OpenStreetMap para capitais sem nada utilizável no IBGE
+    # (--sem-osm: as localidades do CNEFE 2022 já completam o dicionário na coleta)
     for c in target_cities:
         slug = c["slug"]
-        if len(by_slug.get(slug, [])) >= 5:
+        if args.sem_osm or len(by_slug.get(slug, [])) >= 5:
             continue
         try:
             osm_rows = fetch_osm_neighbourhoods(slug, codes[slug])
