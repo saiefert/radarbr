@@ -13,9 +13,9 @@ Pipeline completo de engenharia de IA e dados geoespaciais **100% gratuito em pr
 
 ## Destaques de Engenharia
 
-- **Custo operacional zero por design:** Python stdlib pura (sem dependências externas), GitHub Actions gratuito em repositório público, Groq Free + fallback Gemini Free, Supabase Free com RLS fechado e Cloudflare Worker com Edge Cache.
+- **Custo operacional zero por design:** Python stdlib pura (sem dependências externas), GitHub Actions gratuito em repositório público, Gemini, Groq e Workers AI nos planos gratuitos, Supabase Free com RLS fechado e Cloudflare Worker com Edge Cache.
 - **Economia real de tokens antes da LLM:** coleta condicional via `ETag` / `Last-Modified` (`HTTP 304`), deduplicação por link, pré-filtro de ruído por palavras-chave e agrupamento em lotes (`batch_size=10`, `temperature=0.1`, saída JSON).
-- **Resiliência em cascata:** `Groq (llama-3.1-8b-instant → llama-3.3-70b-versatile)` → `Gemini (gemini-2.5-flash-lite → 2.0-flash-lite)` → `Heurística local` (inclusive fallback por item individual quando há violação de schema).
+- **Resiliência em cascata, na ordem medida:** `Gemini 3.5 Flash Lite` → `Groq (qwen3.8-27b → gpt-oss-120b)` → `Gemini 3.1 Flash Lite` → `Workers AI (gpt-oss-20b)` → `Heurística local` (inclusive fallback por item individual quando há violação de schema). A ordem vem do acerto de relevância de cada modelo em 241 notícias rotuladas (99%, 93%, 86%, 81% e 60%), não de palpite.
 - **Geocodificação em 4 camadas:** `Cache persistente no Supabase` → `Dicionário de bairros IBGE (Censo 2022)` → `OpenStreetMap Nominatim (c/ rate-limit e bounding box)` → `Google Geocoding API (c/ trava mensal automática via RPC)`.
 - **Contornos de bairros:** malha oficial de bairros do IBGE (Censo 2022); onde ela não existe, distritos do IBGE (São Paulo), Regiões Administrativas (Brasília) ou bairros do OpenStreetMap (Goiânia, Palmas; só pontos em Rio Branco e São Luís), em `scripts/seed_neighborhoods_ibge.py`.
 - **Clustering multi-fonte:** múltiplas reportagens sobre o mesmo fato são agrupadas por fingerprint espaço-temporal + similaridade de Jaccard (`>= 0.50`) e vinculadas na tabela `occurrence_sources`.

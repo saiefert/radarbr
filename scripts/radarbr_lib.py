@@ -1048,10 +1048,10 @@ def _extract_json_block(text: str) -> dict[str, Any] | None:
 #   (orçamento diário x peso da camada) / execuções por dia / execuções em paralelo,
 # limitada ao que ainda resta nas últimas 24 h segundo a telemetria (ingestion_runs).
 PROVIDERS = ("groq", "workers_ai", "gemini")
-# Groq (console, dez/2026): 200K tokens/dia POR MODELO em gpt-oss-20b, gpt-oss-120b e qwen3.8-27b = 600K; 95% disso.
+# Groq (console, dez/2026): 200K tokens/dia POR MODELO; a cadeia usa qwen3.8-27b e gpt-oss-120b = 400K; 95% disso.
 # Workers AI: 10 mil neurons/dia zeram às 00:00 UTC; na prática davam 429 perto de 290K tokens.
 # Gemini: 1.000 requisições/dia (2 x 500) a ~1,4K tokens por lote; 1,4M deixa folga para lotes maiores.
-DEFAULT_DAILY_TOKENS = {"groq": 570_000, "workers_ai": 280_000, "gemini": 1_400_000}
+DEFAULT_DAILY_TOKENS = {"groq": 380_000, "workers_ai": 280_000, "gemini": 1_400_000}
 BUDGET_ENV = {
     "groq": "LLM_DAILY_TOKEN_BUDGET_GROQ",
     "workers_ai": "LLM_DAILY_TOKEN_BUDGET_WORKERS_AI",
@@ -1161,7 +1161,10 @@ def _extract_cf_text(result: Any) -> str:
 # Provedores aposentam modelos sem aviso (llama-3.1-8b-instant, gemini-2.5-flash-lite): os aliases "-latest"
 # do Gemini acompanham a versão atual, e cada falha fica registrada em `errors` para não passar em silêncio.
 # Ordem definida pelo eval (scripts/run_cluster_eval.py --groq-models ... --repeat 3): gpt-oss-20b teve o melhor F1 e 0 fusões erradas
-DEFAULT_GROQ_MODELS = ("openai/gpt-oss-20b", "openai/gpt-oss-120b", "qwen/qwen3.8-27b")
+# Ordem pela avaliação de 2026-12-01 (241 notícias rotuladas, acerto na relevância): qwen3.8-27b 93%,
+# gpt-oss-120b 86%. O gpt-oss-20b (60%: marca política nacional e notícia de outra cidade como relevante) saiu
+# do Groq e só segue no Workers AI, como último recurso antes da heurística.
+DEFAULT_GROQ_MODELS = ("qwen/qwen3.8-27b", "openai/gpt-oss-120b")
 # AI Studio (dez/2026): o limite é por REQUISIÇÕES/dia por modelo. 3.5 e 3.1 Flash Lite: 15 RPM e 500 RPD cada;
 # os Flash "cheios" só 5 RPM e 20 RPD. O alias flash-lite-latest aponta para o 3.5 (mesma cota), por isso saiu.
 DEFAULT_GEMINI_MODELS = ("gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-flash-latest")
@@ -1231,6 +1234,7 @@ class LLMClassifier:
         # Modelo do Groq que esgotou a espera fica de fora por um minuto (o limite do plano gratuito é por minuto)
         self.groq_cooldown_seconds = 60.0
         self._groq_cooldown_until: dict[str, float] = {}
+        self._gemini_cooldown_until: dict[str, float] = {}
         # Cota por minuto informada pelo Groq (x-ratelimit-*): usada para esperar ANTES de estourar
         self._groq_remaining: dict[str, int] = {}
         self._groq_reset_at: dict[str, float] = {}
@@ -1303,18 +1307,19 @@ class LLMClassifier:
         return self.tokens_groq + self.tokens_workers_ai + self.tokens_gemini
 
     def call_json(self, user_payload: str, system_prompt: str = "", required_key: str = "items") -> dict[str, Any] | None:
-        """Cadeia de provedores, do mesmo modelo para os demais: Groq gpt-oss-20b -> Workers AI gpt-oss-20b
-        -> outros modelos do Groq -> Gemini. Cada um respeita a sua fatia do orçamento diário."""
+        """Cadeia de provedores, do modelo que mais acerta para o que menos acerta (avaliação de 2026-12-01):
+        Gemini 3.5 Flash Lite (99%) -> Groq qwen3.8-27b (93%) e gpt-oss-120b (86%) -> Gemini 3.1 Flash Lite
+        (81%) e Flash -> Workers AI gpt-oss-20b (60%). Cada um respeita a sua fatia do orçamento diário."""
         if self.past_deadline():
             return None
-        first, rest = self.groq_models[:1], self.groq_models[1:]
-        result = self._call_groq(user_payload, system_prompt, required_key, models=first)
+        best, rest = self.gemini_models[:1], self.gemini_models[1:]
+        result = self._call_gemini(user_payload, system_prompt, required_key, models=best)
+        if result is None and not self.past_deadline():
+            result = self._call_groq(user_payload, system_prompt, required_key)
+        if result is None and rest and not self.past_deadline():
+            result = self._call_gemini(user_payload, system_prompt, required_key, models=rest)
         if result is None and not self.past_deadline():
             result = self._call_workers_ai(user_payload, system_prompt, required_key)
-        if result is None and rest and not self.past_deadline():
-            result = self._call_groq(user_payload, system_prompt, required_key, models=rest)
-        if result is None and not self.past_deadline():
-            result = self._call_gemini(user_payload, system_prompt, required_key)
         return result
 
     def _call_workers_ai(self, user_payload: str, system_prompt: str = "", required_key: str = "items") -> dict[str, Any] | None:
@@ -1452,12 +1457,16 @@ class LLMClassifier:
                     break
         return None
 
-    def _call_gemini(self, user_payload: str, system_prompt: str = "", required_key: str = "items") -> dict[str, Any] | None:
+    def _call_gemini(
+        self, user_payload: str, system_prompt: str = "", required_key: str = "items", models: list[str] | None = None
+    ) -> dict[str, Any] | None:
         if not self._gemini_available():
             return None
-        for model in self.gemini_models:
+        for model in (models if models is not None else self.gemini_models):
             if self.past_deadline():
                 return None
+            if self._gemini_cooldown_until.get(model, 0.0) > time.time():
+                continue
             url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={urllib.parse.quote(self.gemini_key)}"
             body = {
                 "systemInstruction": {"parts": [{"text": system_prompt or LLM_SYSTEM_PROMPT}]},
@@ -1490,6 +1499,17 @@ class LLMClassifier:
                     return parsed
                 self._log_error(f"gemini:{model}:json_invalido")
             except urllib.error.HTTPError as exc:
+                if exc.code == 429:
+                    # O AI Studio limita requisições por dia POR MODELO: cota do dia acabou -> 1 h sem tentar este
+                    # modelo (a cada lote seria uma chamada perdida); limite por minuto -> 1 min
+                    try:
+                        detail = exc.read().decode("utf-8", errors="replace")
+                    except Exception:
+                        detail = ""
+                    daily = "PerDay" in detail
+                    self._gemini_cooldown_until[model] = time.time() + (3600.0 if daily else 60.0)
+                    self._log_error(f"gemini:{model}:{'cota_diaria' if daily else '429'}")
+                    continue
                 self._log_error(f"gemini:{model}:{exc.code}")
                 if exc.code in (401, 403):
                     self.gemini_exhausted = True

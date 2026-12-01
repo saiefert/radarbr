@@ -166,7 +166,7 @@ class TestLLMClassifierFallbackChain(unittest.TestCase):
             },
         ]
 
-    def test_groq_success_and_injection_telemetry(self) -> None:
+    def test_best_gemini_first_and_injection_telemetry(self) -> None:
         clf = lib.LLMClassifier(groq_key="fake-groq", gemini_key="fake-gemini")
         mock_resp = {
             "items": [
@@ -174,39 +174,60 @@ class TestLLMClassifierFallbackChain(unittest.TestCase):
                 {"idx": 1, "relevant": False, "escopo": "crime", "tipo": "outro", "esfera": "municipal", "bairro": ""},
             ]
         }
-        with patch.object(clf, "_call_groq", return_value=mock_resp) as m_groq, \
-             patch.object(clf, "_call_gemini") as m_gemini:
+        with patch.object(clf, "_call_gemini", return_value=mock_resp) as m_gemini, \
+             patch.object(clf, "_call_groq") as m_groq:
             results, used_llm = clf.classify_batch(self.batch, "Campo Grande - MS", "crime", "municipal")
 
         self.assertTrue(used_llm)
-        m_groq.assert_called_once()
-        m_gemini.assert_not_called()
+        m_gemini.assert_called_once()
+        self.assertEqual(m_gemini.call_args.kwargs["models"], ["gemini-3.5-flash-lite"])
+        m_groq.assert_not_called()
         self.assertEqual(clf.injection_signals, 1)
         self.assertEqual(clf.schema_violations, 0)
         self.assertTrue(results[0]["relevant"])
         self.assertEqual(results[0]["tipo"], "trafico")
         self.assertFalse(results[1]["relevant"])
 
-    def test_groq_failure_falls_back_to_gemini(self) -> None:
+    def test_chain_order_follows_the_evaluation(self) -> None:
         clf = lib.LLMClassifier(groq_key="fake-groq", gemini_key="fake-gemini")
-        mock_resp = {
-            "items": [
-                {"idx": 0, "relevant": True, "escopo": "crime", "tipo": "trafico", "esfera": "estadual", "bairro": "Tiradentes"},
-                {"idx": 1, "relevant": False, "escopo": "crime", "tipo": "outro", "esfera": "municipal", "bairro": ""},
-            ]
-        }
-        with patch.object(clf, "_call_groq", return_value=None), \
-             patch.object(clf, "_call_gemini", return_value=mock_resp) as m_gemini:
-            results, used_llm = clf.classify_batch(self.batch, "Campo Grande - MS", "crime", "municipal")
+        self.assertEqual(clf.groq_models, ["qwen/qwen3.8-27b", "openai/gpt-oss-120b"])
+        calls: list[str] = []
 
-        self.assertTrue(used_llm)
-        m_gemini.assert_called_once()
-        self.assertEqual(results[0]["tipo"], "trafico")
+        def fake_gemini(*_a, models=None, **_k):
+            calls.append("gemini:" + ",".join(models))
+            return None
+
+        with patch.object(clf, "_call_gemini", side_effect=fake_gemini), \
+             patch.object(clf, "_call_groq", side_effect=lambda *a, **k: calls.append("groq")), \
+             patch.object(clf, "_call_workers_ai", side_effect=lambda *a, **k: calls.append("workers_ai")):
+            self.assertIsNone(clf.call_json("payload"))
+        self.assertEqual(
+            calls,
+            ["gemini:gemini-3.5-flash-lite", "groq", "gemini:gemini-3.1-flash-lite,gemini-flash-latest", "workers_ai"],
+        )
+
+    def test_gemini_daily_quota_cools_the_model_down_for_an_hour(self) -> None:
+        clf = lib.LLMClassifier(gemini_key="fake-gemini")
+        body = b'{"error": {"details": [{"violations": [{"quotaId": "GenerateRequestsPerDayPerProjectPerModel-FreeTier"}]}]}}'
+        daily = lib.urllib.error.HTTPError("https://generativelanguage.googleapis.com", 429, "Too Many Requests", {}, unittest.mock.MagicMock())
+        daily.read = lambda: body
+        ok = unittest.mock.MagicMock()
+        ok.__enter__.return_value.read.return_value = json.dumps(
+            {"candidates": [{"content": {"parts": [{"text": '{"items": []}'}]}}], "usageMetadata": {"totalTokenCount": 10}}
+        ).encode()
+        with patch.object(lib.urllib.request, "urlopen", side_effect=[daily, ok]) as m_open:
+            self.assertEqual(clf._call_gemini("payload", models=["m1", "m2"]), {"items": []})
+            self.assertIsNone(clf._call_gemini("payload", models=["m1"]))  # m1 em resfriamento: nem tenta
+        self.assertEqual(m_open.call_count, 2)
+        self.assertEqual(clf.provider_used, "gemini:m2")
+        self.assertIn("gemini:m1:cota_diaria", clf.errors)
+        self.assertGreater(clf._gemini_cooldown_until["m1"], lib.time.time() + 3000)
 
     def test_both_llms_fail_falls_back_to_heuristic(self) -> None:
         clf = lib.LLMClassifier(groq_key="fake-groq", gemini_key="fake-gemini")
         with patch.object(clf, "_call_groq", return_value=None), \
-             patch.object(clf, "_call_gemini", return_value=None):
+             patch.object(clf, "_call_gemini", return_value=None), \
+             patch.object(clf, "_call_workers_ai", return_value=None):
             results, used_llm = clf.classify_batch(self.batch, "Campo Grande - MS", "crime", "municipal")
 
         self.assertFalse(used_llm)
