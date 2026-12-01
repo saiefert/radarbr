@@ -168,6 +168,16 @@ function mapRowToFrontendOccurrence(row) {
       .map((f) => ({ fonte: String(f.fonte || "").slice(0, 140), link: f.link.slice(0, 600), titulo: String(f.titulo || "").slice(0, 280) }));
     item.fontes_extras = item.fontes.length;
   }
+  // Corte/interdição que atinge vários bairros (colunas novas: ausentes até o schema.sql ser aplicado)
+  if (Array.isArray(row.bairros_afetados) && row.bairros_afetados.length) {
+    item.bairros_afetados = row.bairros_afetados
+      .filter((b) => typeof b === "string" && b.trim())
+      .slice(0, 120)
+      .map((b) => b.trim().slice(0, 120));
+  }
+  if (row.area_json && typeof row.area_json === "object" && /Polygon$/.test(String(row.area_json.type || ""))) {
+    item.area = row.area_json;
+  }
 
   return item;
 }

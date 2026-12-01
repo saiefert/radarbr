@@ -920,6 +920,31 @@
     return { bairro: rawStr, bairroNorm: textBairroKey(rawNorm), bairroOficial: rawStr };
   }
 
+  // Corte de água/luz ou interdição que atinge vários bairros (bairros_afetados da API): chave canônica e nome de
+  // cada um, sem repetição. O filtro, a contagem por bairro e o esmaecimento dos pinos consideram todos.
+  function canonicalizeAfetados(rawList) {
+    if (!Array.isArray(rawList)) return [];
+    const out = [];
+    const seen = new Set();
+    for (const raw of rawList) {
+      const c = canonicalizeBairro(raw, NaN, NaN, "bairro");
+      if (!c.bairroNorm || seen.has(c.bairroNorm)) continue;
+      seen.add(c.bairroNorm);
+      out.push({ key: c.bairroNorm, label: c.bairroOficial || c.bairro });
+    }
+    return out;
+  }
+
+  function itemBairroEntries(item) {
+    const out = item.bairroNorm ? [{ key: item.bairroNorm, label: item.bairroOficial || item.bairro }] : [];
+    for (const a of item.afetados || []) if (!out.some((x) => x.key === a.key)) out.push(a);
+    return out;
+  }
+
+  function itemInBairro(item, key) {
+    return item.bairroNorm === key || (item.afetados || []).some((a) => a.key === key);
+  }
+
   // Matérias do MESMO caso agrupadas pelo backend (cada uma com fonte, título e link próprio)
   function normalizeFontes(raw) {
     if (!Array.isArray(raw)) return [];
@@ -1180,6 +1205,8 @@
           bairro: canonB.bairro,
           bairroNorm: canonB.bairroNorm,
           bairroOficial: canonB.bairroOficial,
+          afetados: canonicalizeAfetados(raw.bairros_afetados),
+          area: raw.area && typeof raw.area === "object" ? raw.area : null,
           endereco: String(raw.endereco || "").trim(),
           lat: coords.lat,
           lng: coords.lng,
@@ -1306,7 +1333,7 @@
     return items.filter((item) => {
       if (!matchesTimeWindow(item)) return false;
       if (!ignoreTypes && !isTypeAllowed(kind, item.tipo)) return false;
-      if (!ignoreBairro && state.selectedBairro && item.bairroNorm !== state.selectedBairro) return false;
+      if (!ignoreBairro && state.selectedBairro && !itemInBairro(item, state.selectedBairro)) return false;
       if (state.precisao !== "todas" && item.precisao !== state.precisao) return false;
       if (q) {
         const meta = getTypeMeta(kind, item.tipo);
@@ -1423,22 +1450,13 @@
 
     for (const item of pool) {
       if (item.precisao === "rua") streetExactCount++;
-      const key = item.bairroNorm;
-      if (!key) continue;
-
-      if (!byBairro.has(key)) {
-        byBairro.set(key, {
-          key,
-          label: item.bairroOficial || item.bairro,
-          total: 0,
-          types: new Map(),
-        });
+      for (const { key, label } of itemBairroEntries(item)) {
+        if (!byBairro.has(key)) byBairro.set(key, { key, label, total: 0, types: new Map() });
+        const bucket = byBairro.get(key);
+        bucket.total++;
+        const tKey = `${item.kind}:${item.tipo}`;
+        bucket.types.set(tKey, (bucket.types.get(tKey) || 0) + 1);
       }
-      const bucket = byBairro.get(key);
-      bucket.total++;
-
-      const tKey = `${item.kind}:${item.tipo}`;
-      bucket.types.set(tKey, (bucket.types.get(tKey) || 0) + 1);
     }
 
     const list = [...byBairro.values()].sort((a, b) => b.total - a.total || a.label.localeCompare(b.label, "pt-BR"));
@@ -1740,7 +1758,7 @@
       return null;
     }
 
-    const matching = getReportItems({ ignoreBairro: true }).filter((it) => it.bairroNorm === bairroNorm);
+    const matching = getReportItems({ ignoreBairro: true }).filter((it) => itemInBairro(it, bairroNorm));
     const center = getNeighborhoodCenter(bairroNorm, matching);
     if (center) {
       const radius = statsEntry && statsEntry.total >= 5 ? 0.0068 : 0.0052;
@@ -1911,6 +1929,14 @@
     `;
   }
 
+  function afetadosHtml(item, max = 15) {
+    const list = item.afetados || [];
+    if (list.length < 2) return "";
+    const names = list.slice(0, max).map((a) => a.label);
+    const more = list.length > max ? ` e mais ${list.length - max}` : "";
+    return `<p class="event-popup__loc"><strong>Bairros afetados (${list.length}):</strong> ${escapeHtml(names.join(", "))}${more}</p>`;
+  }
+
   function createEventPopupHtml(item) {
     const isTraffic = item.kind === "transito";
     const isEvento = item.kind === "eventos";
@@ -1946,6 +1972,7 @@
         </div>
         <h4 class="event-popup__title">${escapeHtml(item.titulo)}</h4>
         ${locParts.length ? `<p class="event-popup__loc"><strong>Local:</strong> ${escapeHtml(locParts.join(" · "))}</p>` : ""}
+        ${afetadosHtml(item)}
         ${item.descricao ? `<p class="event-popup__desc">${escapeHtml(item.descricao)}</p>` : ""}
         <div class="event-popup__meta">
           <div class="event-popup__pills">
@@ -1998,12 +2025,25 @@
       const liveCls = isForward
         ? isEventActiveNow(it) ? "radar-pin--active" : ""
         : isEventRecent(it) ? "radar-pin--recent" : "";
-      const outsideCls = hasSelBairro && it.bairroNorm !== state.selectedBairro ? "radar-pin--outside" : "";
+      const outsideCls = hasSelBairro && !itemInBairro(it, state.selectedBairro) ? "radar-pin--outside" : "";
       const icon = L.divIcon({
         className: "radar-pin-wrap",
         html: `<div class="radar-pin ${dom.pinCls} ${approxCls} ${liveCls} ${outsideCls}" style="background:${meta.color}" title="${escapeHtml(meta.label)}: ${escapeHtml(it.titulo)}">${meta.icon}</div>`,
         iconSize: [0, 0],
       });
+      if (it.area) {
+        L.geoJSON(it.area, {
+          interactive: false,
+          style: {
+            color: meta.color,
+            weight: 1.5,
+            opacity: outsideCls ? 0.3 : 0.75,
+            dashArray: "5 4",
+            fillColor: meta.color,
+            fillOpacity: outsideCls ? 0.03 : 0.1,
+          },
+        }).addTo(pointLayer);
+      }
       const marker = L.marker([it.displayLat, it.displayLng], {
         icon,
         zIndexOffset: outsideCls ? 130 : liveCls ? 350 : 240,
@@ -2678,7 +2718,9 @@
               <h3 class="news-row__title">${escapeHtml(item.titulo)}</h3>
               <div class="news-row__meta">
                 ${
-                  item.bairroNorm
+                  (item.afetados || []).length > 1
+                    ? `<span class="news-row__loc" title="${escapeHtml(item.afetados.map((a) => a.label).join(", "))}">${item.afetados.length} bairros afetados</span>`
+                    : item.bairroNorm
                     ? `<button type="button" class="news-row__loc-btn" data-card-bairro="${escapeHtml(item.bairroNorm)}" data-card-bairro-label="${escapeHtml(item.bairroOficial || item.bairro)}" title="Filtrar bairro ${escapeHtml(item.bairroOficial || item.bairro)}">${escapeHtml(locParts.join(" · ") || item.bairroOficial || item.bairro)}</button>`
                     : `<span class="news-row__loc">${escapeHtml(locParts.join(" · ") || item.cidade)}</span>`
                 }
@@ -3437,8 +3479,10 @@
       ingestPeriodDomain("clima", climaJson);
 
       if (state.selectedBairro && !state.selectedBairroLabel) {
-        const match = getAllLoadedItems().find((x) => x.bairroNorm === state.selectedBairro);
-        if (match) state.selectedBairroLabel = match.bairro;
+        const match = getAllLoadedItems()
+          .flatMap((x) => itemBairroEntries(x))
+          .find((b) => b.key === state.selectedBairro);
+        if (match) state.selectedBairroLabel = match.label;
       }
 
       if (!map) initMap();

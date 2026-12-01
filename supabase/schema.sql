@@ -139,6 +139,11 @@ CREATE TABLE IF NOT EXISTS public.occurrences (
 CREATE INDEX IF NOT EXISTS idx_occ_city_escopo_dt
   ON public.occurrences (city_slug, escopo, data_hora_utc DESC);
 
+-- Ocorrência que atinge vários bairros (corte de água/luz, interdição): a lista de bairros afetados e, quando a
+-- fonte oficial traz, o desenho da área (GeoJSON simplificado). O filtro de bairro do site considera todos.
+ALTER TABLE public.occurrences ADD COLUMN IF NOT EXISTS bairros_afetados TEXT[] NOT NULL DEFAULT '{}';
+ALTER TABLE public.occurrences ADD COLUMN IF NOT EXISTS area_json JSONB;
+
 CREATE INDEX IF NOT EXISTS idx_occ_eventos_ativos
   ON public.occurrences (city_slug, data_fim_local, data_local)
   WHERE escopo = 'evento';
@@ -354,7 +359,7 @@ AS $$
   WHERE started_at >= date_trunc('month', NOW() AT TIME ZONE 'UTC');
 $$;
 
--- Retorno ganhou fontes_json (Entrega C): Postgres exige DROP antes de mudar o tipo de retorno
+-- Retorno ganhou fontes_json (Entrega C) e bairros_afetados/area_json: Postgres exige DROP antes de mudar o retorno
 DROP FUNCTION IF EXISTS public.get_public_feed(TEXT, TEXT, INTEGER, INTEGER);
 
 CREATE OR REPLACE FUNCTION public.get_public_feed(
@@ -391,7 +396,9 @@ RETURNS TABLE (
   fonte_principal   TEXT,
   link_principal    TEXT,
   fontes_extras     INTEGER,
-  fontes_json       JSONB
+  fontes_json       JSONB,
+  bairros_afetados  TEXT[],
+  area_json         JSONB
 )
 LANGUAGE sql
 STABLE
@@ -429,7 +436,9 @@ AS $$
       SELECT jsonb_agg(jsonb_build_object('fonte', s.fonte, 'link', s.link, 'titulo', s.titulo) ORDER BY s.publicado_em NULLS LAST, s.id)
       FROM public.occurrence_sources s
       WHERE s.occurrence_id = o.id AND s.link <> o.link_principal
-    ), '[]'::jsonb) AS fontes_json
+    ), '[]'::jsonb) AS fontes_json,
+    o.bairros_afetados,
+    o.area_json
   FROM public.occurrences o
   WHERE o.city_slug = p_city_slug
     AND o.escopo = p_escopo
