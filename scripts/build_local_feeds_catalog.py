@@ -90,10 +90,47 @@ def _state_folder(url: str) -> str | None:
     return path[0] if path and path[0] in STATE_FOLDERS else None
 
 
-def discover_city_pages() -> dict[tuple[str, str], str]:
-    """{(UF, nome_normalizado): url} a partir das listas de cidades de cada estado."""
+def _city_name_from_anchor(text: str) -> str:
+    """"Notícias de Barueri" / "Jornais de Barueri" / "Barueri" -> "Barueri"."""
+    return re.sub(r"^(?:not[ií]cias|jornais)\s+d[aeo]s?\s+", "", text.strip(), flags=re.I).strip()
+
+
+def _index_page_uf(url: str) -> str | None:
+    """jornaisdopara.htm -> PA; jornais/saopaulo/*.htm -> SP."""
+    path = urllib.parse.urlparse(url).path.strip("/")
+    if path.startswith("jornais/saopaulo/"):
+        return "SP"
+    m = re.fullmatch(r"jornaisd[aeo]s?([a-z]+)\.htm", path)
+    if not m:
+        return None
+    for folder, uf in STATE_FOLDERS.items():
+        if folder.replace("-", "") == m.group(1):
+            return uf
+    return None
+
+
+def outlets_from_index_table(body: str, uf: str) -> dict[tuple[str, str], list[dict[str, str]]]:
+    """Páginas de estado listam jornais numa tabela: <td><a href=site>Nome</a></td><td>Cidade</td>."""
+    out: dict[tuple[str, str], list[dict[str, str]]] = {}
+    for row in re.findall(r"<tr[^>]*>(.*?)</tr>", body, re.S):
+        cells = re.findall(r"<td[^>]*>(.*?)</td>", row, re.S)
+        if len(cells) < 2:
+            continue
+        anchors = _anchor_pairs(cells[0])
+        city = " ".join(html.unescape(re.sub(r"<[^>]+>", " ", cells[-1])).split())
+        if not anchors or not city:
+            continue
+        href, name = anchors[0]
+        if _is_news_outlet(href):
+            out.setdefault((uf, normalize_text(city)), []).append({"nome": name or href, "site": href})
+    return out
+
+
+def discover_city_pages() -> tuple[dict[tuple[str, str], str], dict[tuple[str, str], list[dict[str, str]]]]:
+    """({(UF, nome_normalizado): url da página da cidade}, {(UF, nome): jornais das tabelas dos estados})."""
     home = guia_get(GUIA_BASE)
     seeds = {urllib.parse.urljoin(GUIA_BASE, h) for h, _ in _anchor_pairs(home)}
+    index_pages = sorted(u for u in seeds if _index_page_uf(u))
     # Uma página de cidade por estado (o bloco "Lista cidades de UF" traz todas) + índices de SP
     per_state: dict[str, str] = {}
     for u in sorted(seeds):
@@ -101,9 +138,10 @@ def discover_city_pages() -> dict[tuple[str, str], str]:
         if folder and folder not in per_state and u.endswith(".htm"):
             per_state[folder] = u
     extra = [GUIA_BASE + p for p in ("jornais/saopaulo/capital.htm", "jornais/saopaulo/interior.htm",
-                                     "jornais/saopaulo/litoral.htm")]
+                                     "jornais/saopaulo/litoral.htm", "jornais/saopaulo/grandesp.htm")]
     pages: dict[tuple[str, str], str] = {}
-    to_visit = list(per_state.values()) + extra
+    table_outlets: dict[tuple[str, str], list[dict[str, str]]] = {}
+    to_visit = list(per_state.values()) + extra + index_pages
     visited: set[str] = set()
     while to_visit:
         u = to_visit.pop(0)
@@ -115,6 +153,10 @@ def discover_city_pages() -> dict[tuple[str, str], str]:
         except Exception as exc:
             print(f"[WARN] Guia de Mídia {u}: {exc}")
             continue
+        index_uf = _index_page_uf(u)
+        if index_uf:
+            for key, outs in outlets_from_index_table(body, index_uf).items():
+                table_outlets.setdefault(key, []).extend(outs)
         blocks = re.findall(r'class="jb-cidades".*?</div>', body, re.S) or [body]
         for block in blocks:
             for href, text in _anchor_pairs(block):
@@ -122,27 +164,54 @@ def discover_city_pages() -> dict[tuple[str, str], str]:
                 folder = _state_folder(full)
                 if not folder or not text or not full.endswith(".htm"):
                     continue
-                key = (STATE_FOLDERS[folder], normalize_text(text))
+                key = (STATE_FOLDERS[folder], normalize_text(_city_name_from_anchor(text)))
                 pages.setdefault(key, full)
                 # Estado ainda sem lista lida (página-semente era índice): visita uma cidade dele
                 if folder not in per_state:
                     per_state[folder] = full
                     to_visit.append(full)
-    return pages
+    return pages, table_outlets
+
+
+def find_city_page(pages: dict[tuple[str, str], str], uf: str, nome: str, slug: str) -> str | None:
+    """Nome exato; senão nome mais longo do Guia ("Caxias" -> "Caxias do Maranhão"); senão URL padrão."""
+    norm = normalize_text(nome)
+    if (uf, norm) in pages:
+        return pages[(uf, norm)]
+    longer = sorted((k[1] for k in pages if k[0] == uf and k[1].startswith(norm + " ")), key=len)
+    if longer:
+        return pages[(uf, longer[0])]
+    folder = next((f for f, u in STATE_FOLDERS.items() if u == uf), None)
+    name_slug = slug.rsplit("-", 1)[0]
+    for path in (f"{folder}/jornais-de-{name_slug}.htm", f"{folder}/jornais-{name_slug}.htm",
+                 f"{folder}/jornais-de-{slug}.htm", f"{folder}/jornais-{slug}.htm"):
+        try:
+            guia_get(GUIA_BASE + path)
+            return GUIA_BASE + path
+        except urllib.error.HTTPError:
+            continue
+        except Exception:
+            break
+    return None
+
+
+def _is_news_outlet(href: str) -> bool:
+    if not href.startswith("http"):
+        return False
+    host = urllib.parse.urlparse(href).netloc.lower()
+    return not (not host or "guiademidia" in host or host.endswith(EXCLUDED_HOST_SUFFIXES)
+                or any(host == h or host.endswith("." + h) for h in EXCLUDED_HOSTS))
 
 
 def outlets_from_city_page(url: str) -> list[dict[str, str]]:
     body = guia_get(url)
-    blocks = re.findall(r'<div class="lista">(.*?)</div>', body, re.S)
+    # Páginas de cidade: blocos "lista"; páginas da Grande SP (grande-sp/x.htm) usam tabela
+    blocks = re.findall(r'<div class="lista">(.*?)</div>', body, re.S) or re.findall(r"<table.*?</table>", body, re.S)
     seen: set[str] = set()
     out: list[dict[str, str]] = []
     for block in blocks:
         for href, text in _anchor_pairs(block):
-            if not href.startswith("http"):
-                continue
-            host = urllib.parse.urlparse(href).netloc.lower()
-            if (not host or "guiademidia" in host or host.endswith(EXCLUDED_HOST_SUFFIXES)
-                    or any(host == h or host.endswith("." + h) for h in EXCLUDED_HOSTS)):
+            if not _is_news_outlet(href):
                 continue
             if href in seen:
                 continue
@@ -255,23 +324,28 @@ def main() -> int:
         targets = [c for c in targets if c["slug"] == args.only_city]
 
     print("Lendo as listas de cidades do Guia de Mídia...")
-    pages = discover_city_pages()
-    print(f"  páginas de cidade encontradas: {len(pages)}")
+    pages, table_outlets = discover_city_pages()
+    print(f"  páginas de cidade encontradas: {len(pages)} | cidades nas tabelas dos estados: {len(table_outlets)}")
 
     catalog: dict[str, Any] = {}
     missing: list[str] = []
     outlets_by_city: dict[str, list[dict[str, str]]] = {}
     for c in targets:
-        url = pages.get((c["uf"], normalize_text(c["nome"])))
-        if not url:
+        url = find_city_page(pages, c["uf"], c["nome"], c["slug"])
+        from_table = table_outlets.get((c["uf"], normalize_text(c["nome"])), [])
+        outs: list[dict[str, str]] = []
+        if url:
+            try:
+                outs = outlets_from_city_page(url)
+            except Exception as exc:
+                print(f"[WARN] {c['slug']}: {exc}")
+        known = {o["site"] for o in outs}
+        outs += [o for o in from_table if o["site"] not in known]
+        if not outs:
             missing.append(c["slug"])
             continue
-        try:
-            outlets_by_city[c["slug"]] = outlets_from_city_page(url)
-            catalog[c["slug"]] = {"pagina": url}
-        except Exception as exc:
-            print(f"[WARN] {c['slug']}: {exc}")
-            missing.append(c["slug"])
+        outlets_by_city[c["slug"]] = outs
+        catalog[c["slug"]] = {"pagina": url or "(tabela da página do estado)"}
     total_outlets = sum(len(v) for v in outlets_by_city.values())
     print(f"  cidades com página: {len(catalog)} | sem página no Guia: {len(missing)} | veículos: {total_outlets}")
 
