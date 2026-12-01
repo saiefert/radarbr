@@ -103,6 +103,9 @@ NON_INCIDENT = [
     "vereador", "deputado", "campanha", "palestra", "concurso", "edital", "nota de pesar", "velorio", "sepultado",
     "enterrado", "missa", "homenagem", "aniversario", "relembra", "anos depois", "entenda", "saiba", "dicas",
     "como evitar", "opiniao", "entrevista", "filme", "novela", "podcast", "documentario", "simulado", "treinamento",
+    # Estatística e balanço ("Pernambuco registra 29 homicídios no fim de semana", "43% dos feminicídios...")
+    "registra", "registram", "soma", "somam", "numero de", "casos de", "aumento de", "queda de", "reducao de",
+    "mais vitimas", "atendem", "atendimentos", "por cento", "anuario", "mapa da violencia", "acoes de combate",
 ]
 
 _WORD_RE = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)?")
@@ -163,6 +166,8 @@ def score_item(item: dict[str, Any]) -> tuple[Score | None, dict[tuple[str, str]
         return None, notas
     penalty = sum(PENALIDADE_NAO_OCORRENCIA for m in NON_INCIDENT if _phrase_in(tokens, m))
     if "?" in titulo:
+        penalty += PENALIDADE_NAO_OCORRENCIA
+    if "%" in titulo:  # porcentagem na manchete: estatística, não ocorrência
         penalty += PENALIDADE_NAO_OCORRENCIA
     ranked = sorted(notas.items(), key=lambda kv: kv[1], reverse=True)
     (best_key, best), second = ranked[0], (ranked[1][1] if len(ranked) > 1 else 0.0)

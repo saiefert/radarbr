@@ -30,6 +30,12 @@ class DecisiveRulesTests(unittest.TestCase):
     def test_trial_goes_to_llm(self) -> None:
         self.assertIsNone(decisive_classify_item(item("Acusado de homicídio é condenado a 20 anos pelo júri"), "crime", "municipal"))
 
+    def test_statistics_go_to_llm(self) -> None:
+        for t in ("Pernambuco registra 29 homicídios no final de semana e soma 241 assassinatos",
+                  "43% dos feminicídios registrados no Paraná aparecem como passionais",
+                  "Ações de combate à violência doméstica atendem 10.295 mulheres no Amazonas"):
+            self.assertIsNone(decisive_classify_item(item(t), "crime", "municipal"), t)
+
     def test_question_headline_goes_to_llm(self) -> None:
         self.assertIsNone(decisive_classify_item(item("Quem matou o empresário morto a tiros em 2019?"), "crime", "municipal"))
 
