@@ -37,6 +37,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+from location_engine import extract_address
 from radarbr_lib import (
     DEFAULT_USER_AGENT,
     LLMClassifier,
@@ -647,6 +648,11 @@ def main() -> int:
     parser.add_argument("--worker-name", default="local-ingest", help="Nome do worker salvo em ingestion_runs.")
     parser.add_argument("--no-llm", action="store_true", help="Usa apenas classificador heurístico local.")
     parser.add_argument("--no-osm", action="store_true", help="Desliga consultas ao Nominatim/OSM.")
+    parser.add_argument(
+        "--sem-motor-local",
+        action="store_true",
+        help="Desliga o motor local de rua/bairro (comparação antes/depois).",
+    )
     parser.add_argument("--ignore-etag", action="store_true", help="Ignora etag/last_modified salvos nas fontes.")
     parser.add_argument("--max-age-days", type=int, default=None, help="Descarta itens publicados há mais de N dias (padrão: 7 para servicos/clima, sem limite nos demais).")
     parser.add_argument("--dry-run", action="store_true", help="Executa coleta/classificação sem gravar no Supabase.")
@@ -794,6 +800,8 @@ def main() -> int:
         "locais_extraidos": 0,
         "sem_ia_orcamento": 0,
         "fora_da_cidade": 0,
+        "ruas_motor_local": 0,
+        "precisao": {},
         "erros": [],
     }
     new_occurrences: dict[str, dict[str, Any]] = {}
@@ -1015,15 +1023,23 @@ def main() -> int:
                         stats["locais_extraidos"] += 1
                     if excerpt and not (cls.get("resumo") or raw_it.get("resumo")):
                         cls["resumo"] = excerpt
+                # Motor local: rua/rodovia por regra no título -> resumo -> corpo quando a LLM não trouxe endereço
+                endereco = cls.get("endereco", "")
+                if not endereco and not cls.get("local_nome") and not args.sem_motor_local:
+                    endereco = extract_address(raw_it["titulo"], raw_it.get("resumo", ""), raw_it.get("texto", ""))
+                    if endereco:
+                        stats["ruas_motor_local"] += 1
                 geo = geocoder.geocode(
                     city=resolved_city,
                     bairro=cls.get("bairro", ""),
-                    endereco=cls.get("endereco", ""),
+                    endereco=endereco,
                     local_nome=cls.get("local_nome", ""),
                     titulo=cls["titulo"],
                     resumo=cls.get("resumo", ""),
                     seed_id=occ_id,
+                    texto="" if args.sem_motor_local else raw_it.get("texto", ""),
                 )
+                stats["precisao"][geo["precisao"]] = stats["precisao"].get(geo["precisao"], 0) + 1
 
                 row = {
                     "id": occ_id,
@@ -1042,7 +1058,7 @@ def main() -> int:
                     "uf": resolved_city["uf"] if resolved_city else None,
                     "local_nome": (cls.get("local_nome") or "")[:180] or None,
                     "bairro": (geo.get("bairro") or cls.get("bairro") or "")[:140],
-                    "endereco": (cls.get("endereco") or "")[:260],
+                    "endereco": (endereco or "")[:260],
                     "lat": geo["lat"],
                     "lng": geo["lng"],
                     "precisao": geo["precisao"],
@@ -1069,7 +1085,8 @@ def main() -> int:
             f"[DRY-RUN] lidos={stats['itens_lidos']} | llm={stats['itens_llm']} | "
             f"novos={stats['novos']} | agrupados={stats['fontes_agrupadas']} | "
             f"duplicados={stats['duplicados']} | descartados={stats['descartados']} | fora_da_cidade={stats['fora_da_cidade']} | "
-            f"locais_extraidos={stats['locais_extraidos']} | erros={len(stats['erros'])}"
+            f"locais_extraidos={stats['locais_extraidos']} | ruas_motor_local={stats['ruas_motor_local']} | "
+            f"precisao={stats['precisao']} | erros={len(stats['erros'])}"
         )
         for sample in occ_rows[:8]:
             print(

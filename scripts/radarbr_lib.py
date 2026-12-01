@@ -1620,18 +1620,6 @@ class LayeredGeocoder:
             except Exception:
                 pass
 
-    def _match_neighborhood(self, city_slug: str, text_pool: str) -> tuple[str, float, float] | None:
-        entries = self._neighborhoods_by_city.get(city_slug) or []
-        if not entries:
-            return None
-        norm_pool = f" {normalize_text(text_pool)} "
-        for norm_name, disp_name, lat, lng in entries:
-            if len(norm_name) < 4:
-                continue
-            if f" {norm_name} " in norm_pool:
-                return disp_name, lat, lng
-        return None
-
     def _query_osm(self, query: str, city: dict[str, Any]) -> tuple[float, float] | None:
         if not self.enable_osm:
             return None
@@ -1700,8 +1688,10 @@ class LayeredGeocoder:
         titulo: str,
         resumo: str,
         seed_id: str,
+        texto: str = "",
     ) -> dict[str, Any]:
-        """Retorna {lat, lng, precisao, geo_fonte, bairro}."""
+        """Retorna {lat, lng, precisao, geo_fonte, bairro}. `texto` = corpo da matéria (content:encoded),
+        usado pelo motor local para achar o bairro quando título/resumo não citam."""
         if not city:
             # Operação federal sem cidade única mapeada (centro geográfico de Brasília c/ jitter)
             jlat, jlng = deterministic_jitter(seed_id, radius_deg=0.05)
@@ -1759,8 +1749,15 @@ class LayeredGeocoder:
                     "bairro": bairro,
                 }
 
-        # Camada 2: Dicionário de bairros (IBGE / cidade.json no Supabase)
-        nb_match = self._match_neighborhood(city_slug, f"{bairro} {endereco} {titulo} {resumo}")
+        # Camada 2: Dicionário de bairros (IBGE / OSM): bairro da LLM + título -> resumo -> corpo da matéria
+        from location_engine import find_neighborhood
+
+        nb_match = find_neighborhood(
+            self._neighborhoods_by_city.get(city_slug) or [],
+            f"{bairro} . {titulo}",
+            f"{endereco} . {resumo}",
+            texto,
+        )
         if nb_match:
             disp_b, b_lat, b_lng = nb_match
             jlat, jlng = deterministic_jitter(seed_id, radius_deg=0.004)

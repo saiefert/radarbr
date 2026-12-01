@@ -663,6 +663,12 @@ def main() -> int:
     parser.add_argument("--export-local", action="store_true", help="Exporta polígonos simplificados para data/<slug>/bairros_geo.json.")
     parser.add_argument("--regeocode-recent", action="store_true", help="Promove pins 'cidade' para 'bairro' após o seed.")
     parser.add_argument("--dry-run", action="store_true", help="Não grava no Supabase.")
+    parser.add_argument(
+        "--min-pop",
+        type=int,
+        default=0,
+        help="Além das 28 do catálogo, todos os municípios com população >= N (código IBGE vem de public.cities).",
+    )
     args = parser.parse_args()
 
     dev_vars = load_local_dev_vars()
@@ -675,7 +681,20 @@ def main() -> int:
     sb = SupabaseClient(sb_url, sb_key)
     # Filtra pelos slugs alvo: a tabela cities tem os 5.570 municípios (um limit=100 só trazia cidades com "A")
     slugs_csv = ",".join(sorted(CITY_IBGE_CODES))
-    cities = sb.get(f"/rest/v1/cities?select=slug,nome,uf,lat,lng,ativa&ativa=eq.true&slug=in.({slugs_csv})&order=nome.asc") or []
+    cities = sb.get(
+        f"/rest/v1/cities?select=slug,nome,uf,lat,lng,ativa,codigo_ibge&ativa=eq.true&slug=in.({slugs_csv})&order=nome.asc"
+    ) or []
+    if args.min_pop:
+        known = {c["slug"] for c in cities}
+        cities += [
+            c for c in sb.get_all(
+                f"/rest/v1/cities?select=slug,nome,uf,lat,lng,ativa,codigo_ibge&ativa=eq.true&populacao=gte.{int(args.min_pop)}",
+                order="slug",
+            )
+            if c["slug"] not in known and c.get("codigo_ibge")
+        ]
+    # Código IBGE de 7 dígitos por cidade: catálogo fixo das 28 + coluna codigo_ibge das demais
+    codes = {c["slug"]: CITY_IBGE_CODES.get(c["slug"]) or str(c.get("codigo_ibge") or "").strip() for c in cities}
     if args.only_city:
         wanted = args.only_city.strip().lower()
         cities = [c for c in cities if c["slug"] == wanted]
@@ -696,7 +715,7 @@ def main() -> int:
         if not args.force and not args.update_polygons and cur_cnt >= args.min_existing:
             print(f"[SKIP] {slug:20s} | já possui {cur_cnt:3d} bairros")
             continue
-        if slug in CITY_IBGE_CODES:
+        if codes.get(slug):
             target_cities.append(c)
 
     if not target_cities:
@@ -709,7 +728,7 @@ def main() -> int:
     cache_dir.mkdir(parents=True, exist_ok=True)
     bairros_gpkg = download_file(IBGE_BAIRROS_URL, cache_dir / "BR_bairros_CD2022.gpkg")
 
-    cd_map = {CITY_IBGE_CODES[c["slug"]]: c["slug"] for c in target_cities}
+    cd_map = {codes[c["slug"]]: c["slug"] for c in target_cities}
     by_slug = read_ibge_gpkg(bairros_gpkg, cd_map, fonte_label="ibge_cd2022")
 
     # Capitais sem bairros oficiais: usa a divisão intramunicipal reconhecida (distritos de SP, RAs do DF)
@@ -724,7 +743,7 @@ def main() -> int:
                 IBGE_INTRAMUNICIPAL_UF_URL.format(layer=layer, uf=uf), cache_dir / f"{uf}_{layer}_CD2022.gpkg"
             )
             fallback = read_ibge_gpkg(
-                gpkg, {CITY_IBGE_CODES[slug]: slug}, fonte_label=f"ibge_{layer}_cd2022", name_column=name_column
+                gpkg, {codes[slug]: slug}, fonte_label=f"ibge_{layer}_cd2022", name_column=name_column
             )
             if fallback.get(slug):
                 by_slug.setdefault(slug, []).extend(fallback[slug])
@@ -737,7 +756,7 @@ def main() -> int:
         if len(by_slug.get(slug, [])) >= 5:
             continue
         try:
-            osm_rows = fetch_osm_neighbourhoods(slug, CITY_IBGE_CODES[slug])
+            osm_rows = fetch_osm_neighbourhoods(slug, codes[slug])
             if osm_rows:
                 by_slug[slug] = osm_rows
         except Exception as exc:
