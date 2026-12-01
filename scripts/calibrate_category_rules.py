@@ -73,8 +73,8 @@ def collect() -> list[dict]:
             print(f"  lote {escopo} {i // 15 + 1}: {'ok' if used else 'sem LLM'} | erros={clf.errors[-2:]}", flush=True)
             if not used:
                 continue
-            for it, l in zip(batch, llm):
-                out.append({**it, "llm": {"relevant": bool(l.get("relevant", True)), "escopo": l.get("escopo"), "tipo": l.get("tipo")}})
+            for it, lab in zip(batch, llm, strict=True):
+                out.append({**it, "llm": {"relevant": bool(lab.get("relevant", True)), "escopo": lab.get("escopo"), "tipo": lab.get("tipo")}})
     LABELS.write_text(json.dumps(out, ensure_ascii=False, indent=1), encoding="utf-8")
     print(f"rótulos salvos: {len(out)} | tokens groq={clf.tokens_groq} workers_ai={clf.tokens_workers_ai} gemini={clf.tokens_gemini}")
     return out
@@ -108,6 +108,7 @@ if __name__ == "__main__":
         for r in rows:
             b, _ = score_item(r)
             if b and b.nota >= 3 and b.confianca >= lim and b.escopo == r["escopo_busca"]:
-                l = r["llm"]
-                if not (l["relevant"] and l["escopo"] == b.escopo and l["tipo"] == b.tipo):
-                    print(f"  regra={b.escopo}/{b.tipo:<15} llm={(l['escopo'] + '/' + str(l['tipo'])) if l['relevant'] else 'IRRELEVANTE':<28} {r['titulo'][:75]}")
+                lab = r["llm"]
+                if not (lab["relevant"] and lab["escopo"] == b.escopo and lab["tipo"] == b.tipo):
+                    llm_txt = (lab["escopo"] + "/" + str(lab["tipo"])) if lab["relevant"] else "IRRELEVANTE"
+                    print(f"  regra={b.escopo}/{b.tipo:<15} llm={llm_txt:<28} {r['titulo'][:75]}")

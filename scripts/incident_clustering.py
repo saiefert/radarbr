@@ -52,7 +52,7 @@ Cada idx recebido deve aparecer em exatamente um grupo (itens sem par formam gru
 
 _STOP = {
     "a", "o", "e", "de", "do", "da", "dos", "das", "em", "no", "na", "nos", "nas", "um", "uma", "com", "por", "para",
-    "pelo", "pela", "que", "se", "ao", "aos", "apos", "sao", "e", "ser", "foi", "tem", "teve", "sobre", "entre", "mais",
+    "pelo", "pela", "que", "se", "ao", "aos", "apos", "sao", "ser", "foi", "tem", "teve", "sobre", "entre", "mais",
     "neste", "nesta", "nesse", "nessa", "este", "esta", "seu", "sua", "como", "ja", "ate", "sem", "dois", "duas", "tres",
     "video", "veja", "parana", "pr", "pm", "pc", "policia", "homem", "mulher", "jovem", "suspeito", "suspeitos", "preso",
     "presos", "prende", "morto", "morre", "morta", "cidade", "regiao",

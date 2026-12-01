@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from typing import Iterable
+from collections.abc import Iterable
 
 _UPPER = "A-ZÁÉÍÓÚÂÊÔÃÕÇÀÜ"
 _NAME_WORD = rf"(?:[{_UPPER}0-9][\wÀ-ÿ'’.\-]*)"

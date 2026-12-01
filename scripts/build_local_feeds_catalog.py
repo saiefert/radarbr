@@ -21,7 +21,6 @@ import argparse
 import html
 import json
 import re
-import sys
 import threading
 import time
 import urllib.error
@@ -216,7 +215,7 @@ def outlets_from_city_page(url: str) -> list[dict[str, str]]:
             if href in seen:
                 continue
             seen.add(href)
-            out.append({"nome": text or host, "site": href})
+            out.append({"nome": text or urllib.parse.urlparse(href).netloc.lower(), "site": href})
     return out
 
 

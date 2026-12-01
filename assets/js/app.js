@@ -1702,38 +1702,6 @@
     return { type: "Polygon", coordinates: [ring] };
   }
 
-  function buildPaddedHullGeoJson(pts, padDeg = 0.0024) {
-    // Monotone Chain 2D convex hull on [lng, lat]
-    const uniq = [...pts].sort((a, b) => (a[0] !== b[0] ? a[0] - b[0] : a[1] - b[1]));
-    const cross = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
-    const lower = [];
-    for (const p of uniq) {
-      while (lower.length >= 2 && cross(lower[lower.length - 2], lower[lower.length - 1], p) <= 0) lower.pop();
-      lower.push(p);
-    }
-    const upper = [];
-    for (let i = uniq.length - 1; i >= 0; i--) {
-      const p = uniq[i];
-      while (upper.length >= 2 && cross(upper[upper.length - 2], upper[upper.length - 1], p) <= 0) upper.pop();
-      upper.push(p);
-    }
-    lower.pop();
-    upper.pop();
-    const hull = lower.concat(upper);
-    if (hull.length < 3) return null;
-
-    const cx = hull.reduce((s, p) => s + p[0], 0) / hull.length;
-    const cy = hull.reduce((s, p) => s + p[1], 0) / hull.length;
-    const ring = hull.map(([x, y]) => {
-      const dx = x - cx;
-      const dy = y - cy;
-      const len = Math.hypot(dx, dy) || 1;
-      return [Number((x + (dx / len) * padDeg).toFixed(4)), Number((y + (dy / len) * padDeg).toFixed(4))];
-    });
-    ring.push(ring[0]);
-    return { type: "Polygon", coordinates: [ring] };
-  }
-
   function getNeighborhoodCenter(bairroNorm, itemsInBairro = []) {
     const geo = state.cityGeo?.bairros?.[bairroNorm];
     if (geo && Number.isFinite(Number(geo.lat)) && Number.isFinite(Number(geo.lng))) {

@@ -19,14 +19,13 @@ from __future__ import annotations
 
 import argparse
 import csv
+import json
 import re
 import sys
-from pathlib import Path
-from typing import Any
-
-import json
 import urllib.parse
 from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
 
 from ingest_worker import (
     UF_NAMES,

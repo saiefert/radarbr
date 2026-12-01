@@ -106,7 +106,7 @@ def evaluate_provider(
             )
             if used_llm:
                 used_llm_batches += 1
-            for src, cls in zip(batch, classified):
+            for src, cls in zip(batch, classified, strict=True):
                 preds_by_id[src["id"]] = cls
 
     elapsed_ms = (time.perf_counter() - t0) * 1000.0

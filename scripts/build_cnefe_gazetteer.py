@@ -97,10 +97,10 @@ def aggregate(zip_path: Path) -> dict[str, Any]:
                     t[1] += ln
                     t[2] += 1
             if loc_norm:
-                l = locs.setdefault(loc_norm, [loc_disp, 0.0, 0.0, 0])
-                l[1] += la
-                l[2] += ln
-                l[3] += 1
+                acc = locs.setdefault(loc_norm, [loc_disp, 0.0, 0.0, 0])
+                acc[1] += la
+                acc[2] += ln
+                acc[3] += 1
     out_streets = {}
     for norm, s in streets.items():
         segs = {k: [round(v[0] / v[2], 5), round(v[1] / v[2], 5), v[2]] for k, v in s["loc"].items()}

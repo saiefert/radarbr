@@ -36,7 +36,6 @@ from typing import Any
 
 from radarbr_lib import ROOT_DIR, SupabaseClient, get_env, load_local_dev_vars, normalize_text
 
-
 CURATED_SOURCES_FILE = ROOT_DIR / "data" / "fontes_curadas.json"
 
 

@@ -24,7 +24,6 @@ from __future__ import annotations
 
 import argparse
 import gzip
-import json
 import re
 import sys
 import time
@@ -34,28 +33,29 @@ import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 import zlib
+from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timedelta, timezone
-from typing import Any, Iterable
+from typing import Any
 
 from category_rules import decisive_classify_item
 from location_engine import extract_address
 from radarbr_lib import (
     DEFAULT_USER_AGENT,
-    LLMClassifier,
+    REGIONS_IN_PARALLEL,
+    SCOPE_TOKEN_SHARE,
     LayeredGeocoder,
+    LLMClassifier,
     SupabaseClient,
     build_dedup_fingerprint,
     build_occurrence_id,
     clean_html,
     event_name_keys,
-    REGIONS_IN_PARALLEL,
-    SCOPE_TOKEN_SHARE,
     extract_venue,
     get_env,
-    load_run_budget,
     is_roundup_title,
     load_local_dev_vars,
+    load_run_budget,
     normalize_text,
     parse_pub_date,
     passes_prefilter,
@@ -576,7 +576,7 @@ PT_STOPWORDS = {
     "apos", "antes", "durante", "contra", "desde", "onde", "como", "mais", "menos",
     "muito", "esta", "este", "esse", "essa", "isso", "aqui", "hoje", "ontem", "agora",
     "policia", "civil", "militar", "federal", "homem", "mulher", "jovem", "suspeito",
-    "preso", "presa", "presos", "preso", "bairros", "bairro", "cidade", "regiao",
+    "preso", "presa", "presos", "bairros", "bairro", "cidade", "regiao",
     "acidente", "crime", "operacao", "noticia", "noticias", "brasil", "estado",
 }
 
@@ -595,7 +595,7 @@ class EventVenueMemory:
     """Lembra o local de eventos já resolvidos por cidade ("festival pe vermelho" -> Parque de Exposições...),
     para que outras matérias do MESMO evento herdem o local. Pré-carrega do banco os eventos recentes."""
 
-    def __init__(self, sb: "SupabaseClient | None" = None, days: int = 45) -> None:
+    def __init__(self, sb: SupabaseClient | None = None, days: int = 45) -> None:
         self.sb = sb
         self.days = days
         self._by_city: dict[str, dict[str, str]] = {}
@@ -638,9 +638,9 @@ def enrich_event_venue(
     raw_it: dict[str, Any],
     cls: dict[str, Any],
     city: dict[str, Any],
-    resolver: "PublisherArticleResolver",
+    resolver: PublisherArticleResolver,
     candidate_bases: list[str] | None = None,
-    memory: "EventVenueMemory | None" = None,
+    memory: EventVenueMemory | None = None,
 ) -> tuple[str, str]:
     """(local, trecho) de um evento, do mais barato ao mais caro:
     1) título + resumo; 2) memória de eventos da cidade (mesmo evento já resolvido em outra matéria);
@@ -760,7 +760,7 @@ def should_auto_pause(src: dict[str, Any], avaliados: int, relevantes: int, min_
 
 
 def record_source_scores(
-    sb: "SupabaseClient",
+    sb: SupabaseClient,
     scores: dict[Any, list[int]],
     sources_by_id: dict[Any, dict[str, Any]],
     min_items: int,
@@ -1178,7 +1178,7 @@ def main() -> int:
                     elif classifier.budget_limited:
                         stats["sem_ia_orcamento"] += len(batch)  # fatia do dia esgotada: heurística (visível na telemetria)
                     classified = [heuristic_classify_item(it, target_escopo, default_esfera) for it in batch]
-                yield list(zip(batch, classified))
+                yield list(zip(batch, classified, strict=True))  # classify_batch devolve um resultado por item
 
         for pairs in classified_batches():
             for raw_it, cls in pairs:
@@ -1411,7 +1411,7 @@ def main() -> int:
     return 0
 
 
-def run_notes(stats: dict[str, Any], classifier: "LLMClassifier") -> list[str]:
+def run_notes(stats: dict[str, Any], classifier: LLMClassifier) -> list[str]:
     notes = stats["erros"][:20] + [f"llm {e}" for e in classifier.errors[:8]]
     if stats.get("itens_regra"):
         notes.append(f"funil: {stats['itens_regra']} itens classificados pela regra (sem LLM)")
@@ -1426,7 +1426,7 @@ def run_notes(stats: dict[str, Any], classifier: "LLMClassifier") -> list[str]:
     return notes[:30]
 
 
-def patch_run_telemetry(sb: "SupabaseClient", run_id: str, payload: dict[str, Any], workers_ai_tokens: int = 0) -> None:
+def patch_run_telemetry(sb: SupabaseClient, run_id: str, payload: dict[str, Any], workers_ai_tokens: int = 0) -> None:
     """Grava a telemetria incluindo tokens do Workers AI; se o banco ainda não tem a coluna
     (schema.sql não reaplicado), grava o resto sem ela em vez de perder a telemetria inteira."""
     try:

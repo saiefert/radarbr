@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import itertools
 import sys
 import unittest
 from pathlib import Path
@@ -199,7 +200,7 @@ class RotationTests(unittest.TestCase):
         src = {"city_slug": "londrina-pr", "config_json": {"rotacao_horas": 3}}
         runs = [h for h in range(24) if source_in_rotation(src, h)]
         self.assertEqual(len(runs), 8)
-        self.assertTrue(all(b - a == 3 for a, b in zip(runs, runs[1:])))
+        self.assertTrue(all(b - a == 3 for a, b in itertools.pairwise(runs)))
 
 
 if __name__ == "__main__":

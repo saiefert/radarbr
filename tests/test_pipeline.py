@@ -11,8 +11,8 @@ from __future__ import annotations
 import json
 import sys
 import unittest
-from pathlib import Path
 import unittest.mock
+from pathlib import Path
 from unittest.mock import patch
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
@@ -20,11 +20,12 @@ SCRIPTS_DIR = ROOT_DIR / "scripts"
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
+import struct  # noqa: E402
+
 import ingest_worker  # noqa: E402
 import radarbr_lib as lib  # noqa: E402
 import seed_brazil_municipalities as br_seed  # noqa: E402
 import seed_neighborhoods_ibge as nb_seed  # noqa: E402
-import struct  # noqa: E402
 
 
 class TestAISecurityAndSanitization(unittest.TestCase):
@@ -547,7 +548,7 @@ INMET_RSS_FIXTURE = """<?xml version="1.0" encoding="UTF-8" ?>
 <link>https://apiprevmet3.inmet.gov.br/avisos/rss/90002</link>
 <description><![CDATA[<table><tr><th>Status</th><td>Alert</td></tr><tr><th>Evento</th><td>Baixa Umidade</td></tr><tr><th>Severidade</th><td>Perigo Potencial</td></tr><tr><th>Início</th><td>2020-01-01 10:00:00.0</td></tr><tr><th>Fim</th><td>2020-01-01 18:00:00.0</td></tr><tr><th>Área</th><td>Aviso para as Áreas: Noroeste Paranaense</td></tr></table>]]></description>
 </item>
-</channel></rss>""".encode("utf-8")
+</channel></rss>""".encode()
 
 
 class TestInmetAlerts(unittest.TestCase):
@@ -762,14 +763,16 @@ class TestWeatherForecast(unittest.TestCase):
         }
 
     def test_slot_is_6h_aligned(self) -> None:
-        import ingest_weather_forecast as wf
         from datetime import datetime, timezone
+
+        import ingest_weather_forecast as wf
         self.assertEqual(wf.forecast_slot(datetime(2099, 1, 10, 13, 47, tzinfo=timezone.utc)).hour, 12)
         self.assertEqual(wf.forecast_slot(datetime(2099, 1, 10, 5, 59, tzinfo=timezone.utc)).hour, 0)
 
     def test_periods_start_now_and_aggregate(self) -> None:
-        import ingest_weather_forecast as wf
         from datetime import datetime, timezone
+
+        import ingest_weather_forecast as wf
         # 15:00 UTC = 12:00 em Brasília -> madrugada e manhã de hoje já passaram
         now = datetime(2099, 1, 10, 15, 0, tzinfo=timezone.utc)
         periods = wf.build_periods(self._payload(), now)
@@ -861,7 +864,7 @@ class TestEventVenueEnrichment(unittest.TestCase):
         <item><title>Festival no Parque - Portal X</title><link>https://news.google.com/rss/articles/abc</link>
         <source url="https://www.portalx.com.br">Portal X</source>
         <content:encoded><![CDATA[<p>O evento acontece no <b>Parque do Ingá</b>.</p>]]></content:encoded>
-        <pubDate>Mon, 30 Nov 2026 10:00:00 -0300</pubDate></item></channel></rss>""".encode("utf-8")
+        <pubDate>Mon, 30 Nov 2026 10:00:00 -0300</pubDate></item></channel></rss>""".encode()
         items = ingest_worker.parse_rss_or_atom(xml, "Teste", "America/Sao_Paulo")
         self.assertEqual(items[0]["source_url"], "https://www.portalx.com.br")
         self.assertIn("Parque do Ingá", items[0]["texto"])

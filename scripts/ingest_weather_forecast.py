@@ -213,7 +213,9 @@ def main() -> int:
         batch = cities[i : i + BATCH_SIZE]
         try:
             payloads = fetch_open_meteo(batch)
-            for city, payload in zip(batch, payloads):
+            # strict: se a Open-Meteo devolver menos previsões que cidades, o lote falha (vai para os erros)
+            # em vez de casar previsões com as cidades erradas
+            for city, payload in zip(batch, payloads, strict=True):
                 rows.append(build_forecast_row(city, payload, now_utc))
         except Exception as exc:
             errors.append(f"lote {i // BATCH_SIZE + 1}: {str(exc)[:200]}")

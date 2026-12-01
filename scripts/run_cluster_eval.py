@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import sys
 import time
 from pathlib import Path
 
@@ -52,8 +51,11 @@ def compare_models(args: argparse.Namespace) -> int:
             t = _run_llm_once(clf, data, args.mode)
             p = t["tp"] / (t["tp"] + t["fp"]) if (t["tp"] + t["fp"]) else 1.0
             r = t["tp"] / (t["tp"] + t["fn"]) if (t["tp"] + t["fn"]) else 1.0
-            ps.append(p); rs.append(r); f1s.append(2 * p * r / (p + r) if (p + r) else 0.0)
-            fallbacks += t["fallback"]; tokens += clf.tokens_groq
+            ps.append(p)
+            rs.append(r)
+            f1s.append(2 * p * r / (p + r) if (p + r) else 0.0)
+            fallbacks += t["fallback"]
+            tokens += clf.tokens_groq
             if clf.errors and args.verbose:
                 print(f"    {model}: {', '.join(sorted(set(clf.errors)))}")
             time.sleep(15)  # respeita o limite por minuto do plano gratuito

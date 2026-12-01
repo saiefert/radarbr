@@ -463,7 +463,7 @@ def select_monitored_cities(
     ]
 
 
-def load_monitored_cities(sb: "SupabaseClient", min_pop: int) -> list[dict[str, Any]]:
+def load_monitored_cities(sb: SupabaseClient, min_pop: int) -> list[dict[str, Any]]:
     all_cities = sb.get_all(
         "/rest/v1/cities?select=slug,codigo_ibge,nome,uf,capital,populacao,lat,lng,timezone&ativa=eq.true",
         order="slug",
@@ -1098,7 +1098,7 @@ def compute_run_budget(run_kind: str, parallel_parts: int, used: dict[str, int],
     return RunTokenBudget(allowance, {"camada": run_kind, "partes": parallel_parts, "usado_24h": used, "diario": daily})
 
 
-def tokens_used_last_24h(sb: "SupabaseClient") -> dict[str, int]:
+def tokens_used_last_24h(sb: SupabaseClient) -> dict[str, int]:
     """Tokens gastos nas últimas 24 h por provedor, somando a telemetria (ingestion_runs)."""
     since = urllib.parse.quote((datetime.now(timezone.utc) - timedelta(hours=24)).strftime("%Y-%m-%dT%H:%M:%SZ"))
     cols = ",".join(TOKEN_COLUMNS.values())
@@ -1113,7 +1113,7 @@ def tokens_used_last_24h(sb: "SupabaseClient") -> dict[str, int]:
 
 
 def load_run_budget(
-    sb: "SupabaseClient | None", run_kind: str, parallel_parts: int, dev_vars: dict[str, str] | None = None
+    sb: SupabaseClient | None, run_kind: str, parallel_parts: int, dev_vars: dict[str, str] | None = None
 ) -> RunTokenBudget | None:
     """Orçamentos diários do ambiente (LLM_DAILY_TOKEN_BUDGET_*; 0 = sem limite para aquele provedor)."""
     daily = {p: int(get_env(BUDGET_ENV[p], dev_vars, str(DEFAULT_DAILY_TOKENS[p])) or 0) for p in PROVIDERS}
@@ -1295,7 +1295,7 @@ class LLMClassifier:
     def _gemini_available(self) -> bool:
         return bool(self.gemini_key) and not self.gemini_exhausted and self._under_budget("gemini", self.tokens_gemini)
 
-    def apply_budget(self, budget: "RunTokenBudget | None") -> None:
+    def apply_budget(self, budget: RunTokenBudget | None) -> None:
         self.allowance = dict(budget.allowance) if budget else {}
 
     @property

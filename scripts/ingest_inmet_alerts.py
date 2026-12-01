@@ -36,8 +36,8 @@ from radarbr_lib import (
     get_env,
     load_local_dev_vars,
     load_monitored_cities,
-    select_monitored_cities,  # noqa: F401  (reexportado para os testes)
     normalize_text,
+    select_monitored_cities,  # noqa: F401  (reexportado para os testes)
     tz_from_name,
 )
 from seed_brazil_municipalities import fetch_ibge_municipalities, make_city_slug

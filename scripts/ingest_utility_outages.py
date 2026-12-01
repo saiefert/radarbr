@@ -30,8 +30,9 @@ import sys
 import time
 import urllib.parse
 import urllib.request
+from collections.abc import Iterable
 from datetime import datetime, timedelta, timezone
-from typing import Any, Iterable
+from typing import Any
 
 from radarbr_lib import (
     DEFAULT_USER_AGENT,
