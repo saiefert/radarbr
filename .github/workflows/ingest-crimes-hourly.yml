@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       cidade:
-        description: "Slug opcional de uma cidade (vazio = todas as regiões)"
+        description: "Slug opcional de uma cidade (vazio = todas as cidades com fonte)"
         required: false
         default: ""
       escopo:
@@ -30,19 +30,16 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  ingest-regioes:
+  # 4 fatias equilibradas: cidades com fonte em ordem de prioridade (capitais, depois população), distribuídas
+  # em rodízio. Por região, o Sudeste sozinho tinha quase metade das cidades e estourava o tempo do job.
+  ingest-fatias:
     if: ${{ github.event_name != 'workflow_dispatch' || inputs.escopo != 'pf' }}
     runs-on: ubuntu-latest
     timeout-minutes: 18
     strategy:
       fail-fast: false
       matrix:
-        regiao:
-          - norte
-          - nordeste
-          - centro-oeste
-          - sudeste
-          - sul
+        fatia: [1, 2, 3, 4]
     steps:
       - name: Checkout repositório
         uses: actions/checkout@v4
@@ -52,8 +49,8 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Executar coleta regional (Crimes, Trânsito, Serviços & Clima)
-        if: ${{ inputs.cidade == '' || matrix.regiao == 'centro-oeste' }}
+      - name: Executar coleta da fatia (Crimes, Trânsito, Serviços & Clima)
+        if: ${{ inputs.cidade == '' || matrix.fatia == 1 }}
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
@@ -70,30 +67,30 @@ jobs:
               --worker-name "gha-manual-${{ inputs.cidade }}"
           else
             python scripts/ingest_worker.py \
-              --regiao "${{ matrix.regiao }}" \
+              --fatia "${{ matrix.fatia }}/4" \
               --escopo "crime" \
               --max-per-source 10 \
               --max-llm 80 \
-              --worker-name "gha-crimes-${{ matrix.regiao }}"
+              --worker-name "gha-crimes-f${{ matrix.fatia }}"
             python scripts/ingest_worker.py \
-              --regiao "${{ matrix.regiao }}" \
+              --fatia "${{ matrix.fatia }}/4" \
               --escopo "transito" \
               --max-per-source 8 \
               --max-llm 40 \
-              --worker-name "gha-transito-${{ matrix.regiao }}"
+              --worker-name "gha-transito-f${{ matrix.fatia }}"
             # Entrega C — alertas de clima/Defesa Civil e serviços essenciais (cortes, obras, interdições)
             python scripts/ingest_worker.py \
-              --regiao "${{ matrix.regiao }}" \
+              --fatia "${{ matrix.fatia }}/4" \
               --escopo "clima" \
               --max-per-source 6 \
               --max-llm 25 \
-              --worker-name "gha-clima-${{ matrix.regiao }}"
+              --worker-name "gha-clima-f${{ matrix.fatia }}"
             python scripts/ingest_worker.py \
-              --regiao "${{ matrix.regiao }}" \
+              --fatia "${{ matrix.fatia }}/4" \
               --escopo "servicos" \
               --max-per-source 6 \
               --max-llm 30 \
-              --worker-name "gha-servicos-${{ matrix.regiao }}"
+              --worker-name "gha-servicos-f${{ matrix.fatia }}"
           fi
 
   ingest-federal-pf:
@@ -150,7 +147,7 @@ jobs:
 
   # Agrupamento de casos: várias matérias do mesmo fato -> uma ocorrência com todas as fontes (reversível)
   agrupar-casos:
-    needs: [ingest-regioes]
+    needs: [ingest-fatias]
     if: ${{ always() && inputs.cidade == '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 8

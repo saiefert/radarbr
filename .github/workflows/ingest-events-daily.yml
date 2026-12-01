@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       cidade:
-        description: "Slug opcional de uma cidade (vazio = todas as regiões)"
+        description: "Slug opcional de uma cidade (vazio = todas as cidades com fonte)"
         required: false
         default: ""
 
@@ -24,12 +24,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        regiao:
-          - norte
-          - nordeste
-          - centro-oeste
-          - sudeste
-          - sul
+        fatia: [1, 2, 3, 4]
     steps:
       - name: Checkout repositório
         uses: actions/checkout@v4
@@ -40,7 +35,7 @@ jobs:
           python-version: "3.12"
 
       - name: Executar coleta de Eventos & Cultura
-        if: ${{ inputs.cidade == '' || matrix.regiao == 'centro-oeste' }}
+        if: ${{ inputs.cidade == '' || matrix.fatia == 1 }}
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
@@ -59,9 +54,9 @@ jobs:
               --worker-name "gha-eventos-manual"
           else
             python scripts/ingest_worker.py \
-              --regiao "${{ matrix.regiao }}" \
+              --fatia "${{ matrix.fatia }}/4" \
               --escopo evento \
               --max-per-source 10 \
               --max-llm 60 \
-              --worker-name "gha-eventos-${{ matrix.regiao }}"
+              --worker-name "gha-eventos-f${{ matrix.fatia }}"
           fi

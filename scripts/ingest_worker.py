@@ -33,6 +33,7 @@ import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 import zlib
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -109,6 +110,36 @@ def fetch_feed(
                 retry_after = 0.0
             time.sleep(min(30.0, retry_after or 8.0 * (attempt + 1)))
     raise RuntimeError("fetch_feed: tentativas esgotadas")  # inalcançável
+
+
+DIRECT_FETCH_WORKERS = 12
+
+
+def prefetch_direct_feeds(sources: list[dict[str, Any]], args: argparse.Namespace) -> dict[Any, tuple[bool, Any]]:
+    """Baixa em paralelo os feeds que não são do Google News (cada um é de um site diferente).
+    {source_id: (True, (status, bytes, etag, last_modified)) | (False, exceção)}."""
+    jobs: dict[Any, tuple[str, str | None, str | None]] = {}
+    for src in sources:
+        if "news.google.com" in src["url"]:
+            continue
+        cfg = src.get("config_json") or {}
+        use_cache = not args.ignore_etag and not shares_feed_cache(str(cfg.get("target_escopo") or "crime"), args.escopo)
+        jobs[src["id"]] = (
+            src["url"],
+            src.get("etag") if use_cache else None,
+            src.get("last_modified") if use_cache else None,
+        )
+    results: dict[Any, tuple[bool, Any]] = {}
+    if not jobs:
+        return results
+    with ThreadPoolExecutor(max_workers=DIRECT_FETCH_WORKERS) as pool:
+        futures = {pool.submit(fetch_feed, url, etag, lm): sid for sid, (url, etag, lm) in jobs.items()}
+        for fut in as_completed(futures):
+            try:
+                results[futures[fut]] = (True, fut.result())
+            except Exception as exc:  # o laço principal registra a falha da fonte
+                results[futures[fut]] = (False, exc)
+    return results
 
 
 def _fetch_feed_once(
@@ -781,6 +812,10 @@ def main() -> int:
         else ""
     )
 
+    # Feeds diretos (sites diferentes) são baixados em paralelo antes; o Google News segue em sequência,
+    # espaçado, dentro do laço
+    prefetched = prefetch_direct_feeds(sources, args)
+
     gnews_blocked_streak = 0
     gnews_skipped = 0
     for src in sources:
@@ -807,11 +842,17 @@ def main() -> int:
         catalog_feed = bool(cfg.get("cidades"))  # feed direto do catálogo de jornais locais (Guia de Mídia)
 
         try:
-            status_code, xml_bytes, new_etag, new_lm = fetch_feed(
-                src_url,
-                etag=src.get("etag") if use_cache_headers else None,
-                last_modified=src.get("last_modified") if use_cache_headers else None,
-            )
+            if src_id in prefetched:
+                ok, result = prefetched[src_id]
+                if not ok:
+                    raise result
+                status_code, xml_bytes, new_etag, new_lm = result
+            else:
+                status_code, xml_bytes, new_etag, new_lm = fetch_feed(
+                    src_url,
+                    etag=src.get("etag") if use_cache_headers else None,
+                    last_modified=src.get("last_modified") if use_cache_headers else None,
+                )
             now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
             if not args.dry_run:
                 cache_fields = {"etag": new_etag, "last_modified": new_lm} if use_cache_headers else {}
