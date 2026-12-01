@@ -99,14 +99,17 @@
       <!-- Top bar: search + tabs + desktop collapse -->
       <div class="left-panel__top">
         <div class="left-panel__search-row">
-          <label class="sidebar-search" aria-label="Buscar ocorrências, rua, bairro ou fonte">
-            <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
-              <circle cx="9" cy="9" r="5.8" stroke="currentColor" stroke-width="1.7"/>
-              <path d="M13.5 13.5L17 17" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
-            </svg>
-            <input id="reportSearchInput" type="search" placeholder="Buscar ocorrências, rua ou bairro…" autocomplete="off" enterkeyhint="search">
-            <button id="clearReportSearchBtn" class="sidebar-search__clear" type="button" hidden aria-label="Limpar busca">×</button>
-          </label>
+          <div class="unified-search" id="unifiedSearch">
+            <label class="sidebar-search" aria-label="Buscar cidade, bairro ou ocorrência">
+              <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                <circle cx="9" cy="9" r="5.8" stroke="currentColor" stroke-width="1.7"/>
+                <path d="M13.5 13.5L17 17" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+              </svg>
+              <input id="reportSearchInput" type="search" placeholder="Buscar cidade, bairro ou ocorrência…" autocomplete="off" enterkeyhint="search" role="combobox" aria-expanded="false" aria-controls="searchSuggest" aria-autocomplete="list">
+              <button id="clearReportSearchBtn" class="sidebar-search__clear" type="button" hidden aria-label="Limpar busca">×</button>
+            </label>
+            <div class="search-suggest" id="searchSuggest" role="listbox" aria-label="Sugestões de busca" hidden></div>
+          </div>
 
           <button type="button" class="left-panel__collapse" id="collapseLeftPanelBtn" title="Recolher menu lateral" aria-label="Recolher menu lateral">
             <svg class="ico" viewBox="0 0 20 20" fill="none" aria-hidden="true">

@@ -442,6 +442,8 @@
     leftBairrosView: document.getElementById("leftBairrosView"),
 
     reportSearchInput: document.getElementById("reportSearchInput"),
+    unifiedSearch: document.getElementById("unifiedSearch"),
+    searchSuggest: document.getElementById("searchSuggest"),
     clearReportSearchBtn: document.getElementById("clearReportSearchBtn"),
     timeBar: document.getElementById("timeBar"),
     dateRangeRow: document.getElementById("dateRangeRow"),
@@ -2183,6 +2185,239 @@
     });
   }
 
+  // ==================== UNIFIED SEARCH (cidade, bairro, ocorrência) ====================
+  // Um campo só: digitar filtra o feed (como antes) e abre sugestões de cidades e bairros.
+  // Nunca lista municípios soltos: vazio mostra recentes e as cidades com mais ocorrências.
+  const RECENT_CITIES_KEY = "radarbr_recent_cities";
+  const SUGGEST_ICONS = {
+    city: `<svg class="search-suggest__ico" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M10 17.5s5.5-4.7 5.5-9.2a5.5 5.5 0 1 0-11 0c0 4.5 5.5 9.2 5.5 9.2z" stroke="currentColor" stroke-width="1.7"/><circle cx="10" cy="8.3" r="2" stroke="currentColor" stroke-width="1.6"/></svg>`,
+    bairro: `<svg class="search-suggest__ico" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M4 5.5l4-1.5 4 1.5 4-1.5v10.5l-4 1.5-4-1.5-4 1.5V5.5z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M8 4v10.5M12 5.5V16" stroke="currentColor" stroke-width="1.6"/></svg>`,
+    occ: `<svg class="search-suggest__ico" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M4 5h12M4 10h12M4 15h8" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>`,
+  };
+  const search = { open: false, options: [], highlighted: 0, remote: [], totals: null, top: [], timer: null };
+
+  function getRecentCities() {
+    try {
+      const list = JSON.parse(localStorage.getItem(RECENT_CITIES_KEY) || "[]");
+      return Array.isArray(list) ? list.slice(0, 4) : [];
+    } catch {
+      return [];
+    }
+  }
+
+  function rememberCity(c) {
+    if (!c?.slug || c.national) return;
+    const entry = { slug: c.slug, nome: c.nome, uf: c.uf };
+    const next = [entry, ...getRecentCities().filter((x) => x.slug !== c.slug)].slice(0, 6);
+    try { localStorage.setItem(RECENT_CITIES_KEY, JSON.stringify(next)); } catch {}
+  }
+
+  // Totais dos últimos 7 dias por cidade (uma chamada, em cache no Worker): ranking e "mais ocorrências"
+  async function ensureSearchTotals() {
+    if (search.totals || !state.usingApi) return;
+    search.totals = new Map();
+    const ov = await fetchJsonSafe(`${API_BASE}/api/overview?days=7`);
+    const rows = Array.isArray(ov?.cidades) ? ov.cidades : [];
+    for (const r of rows) search.totals.set(r.city_slug, Number(r.total) || 0);
+    search.top = rows
+      .map((r) => ({ slug: r.city_slug, nome: r.nome, uf: r.uf, total: Number(r.total) || 0 }))
+      .sort((a, b) => b.total - a.total)
+      .slice(0, 5);
+    if (search.open) renderSearchSuggest();
+  }
+
+  function highlightMatch(text, q) {
+    const safe = escapeHtml(text);
+    if (!q) return safe;
+    // Só tira acento e caixa (sem juntar espaços), para os índices baterem com o texto original
+    const folded = String(text).toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
+    const idx = folded.length === text.length ? folded.indexOf(q) : -1;
+    if (idx < 0) return safe;
+    return `${escapeHtml(text.slice(0, idx))}<mark>${escapeHtml(text.slice(idx, idx + q.length))}</mark>${escapeHtml(text.slice(idx + q.length))}`;
+  }
+
+  // 0 = começa com o texto, 1 = alguma palavra começa com ele, 2 = aparece no meio
+  function matchRank(name, q) {
+    const n = normalizeText(name);
+    if (n.startsWith(q)) return 0;
+    return n.includes(` ${q}`) ? 1 : 2;
+  }
+
+  function cityMeta(c) {
+    const total = search.totals?.get(c.slug);
+    if (total) return `${total.toLocaleString("pt-BR")} em 7 dias`;
+    return c.capital ? `Capital · ${c.uf}` : c.uf || "";
+  }
+
+  function buildSearchOptions() {
+    const raw = (el.reportSearchInput?.value || "").trim();
+    const q = normalizeText(raw);
+    const options = [];
+    if (!q) {
+      const recent = getRecentCities().filter((c) => c.slug !== state.currentCitySlug);
+      if (recent.length) {
+        options.push({ group: "Recentes" });
+        for (const c of recent) options.push({ type: "city", city: c, label: `${c.nome} — ${c.uf}`, meta: cityMeta(c) });
+      }
+      if (search.top.length) {
+        options.push({ group: "Mais ocorrências nos últimos 7 dias" });
+        for (const c of search.top) {
+          options.push({ type: "city", city: c, label: `${c.nome} — ${c.uf}`, meta: `${c.total.toLocaleString("pt-BR")} ocorrências` });
+        }
+      }
+      return options;
+    }
+
+    // Cidades: começa com o texto > tem ocorrências > mais populosa
+    if (q.length >= 2) {
+      const bySlug = new Map();
+      for (const c of [...state.cities, ...search.remote]) {
+        if (c?.slug && !c.national && !bySlug.has(c.slug) && normalizeText(c.nome || "").includes(q)) bySlug.set(c.slug, c);
+      }
+      const cities = [...bySlug.values()]
+        .sort((a, b) => {
+          const ra = matchRank(a.nome, q);
+          const rb = matchRank(b.nome, q);
+          if (ra !== rb) return ra - rb;
+          const ta = search.totals?.get(a.slug) || 0;
+          const tb = search.totals?.get(b.slug) || 0;
+          if ((ta > 0) !== (tb > 0)) return tb - ta;
+          return (Number(b.populacao) || 0) - (Number(a.populacao) || 0);
+        })
+        .slice(0, 5);
+      if (cities.length) {
+        options.push({ group: "Cidades" });
+        for (const c of cities) {
+          options.push({ type: "city", city: c, label: `${c.nome} — ${c.uf}`, meta: cityMeta(c), q });
+        }
+      }
+    }
+
+    // Bairros da cidade aberta
+    const bairros = state.cityMeta?.national ? {} : state.cityGeo?.bairros || {};
+    const hits = Object.entries(bairros)
+      .map(([key, info]) => ({ key, nome: info?.nome || key }))
+      .filter((b) => normalizeText(b.nome).includes(q))
+      .sort((a, b) => matchRank(a.nome, q) - matchRank(b.nome, q) || a.nome.localeCompare(b.nome, "pt-BR"))
+      .slice(0, 5);
+    if (hits.length) {
+      options.push({ group: `Bairros de ${state.cityMeta?.nome || "cidade atual"}` });
+      for (const b of hits) options.push({ type: "bairro", key: b.key, label: b.nome, q });
+    }
+
+    // Ocorrências: o feed já está filtrado pelo texto
+    const count = getReportItems().length;
+    options.push({ group: "Ocorrências" });
+    options.push({
+      type: "occ",
+      label: count ? `Ver ${count.toLocaleString("pt-BR")} ${count === 1 ? "ocorrência" : "ocorrências"} com “${raw}”` : `Nenhuma ocorrência com “${raw}” aqui`,
+      meta: state.cityMeta?.nome || "",
+    });
+    return options;
+  }
+
+  function renderSearchSuggest() {
+    if (!el.searchSuggest) return;
+    search.options = buildSearchOptions();
+    const selectable = search.options.filter((o) => o.type);
+    search.highlighted = Math.max(0, Math.min(search.highlighted, selectable.length - 1));
+    if (!search.options.length) {
+      el.searchSuggest.innerHTML = `<div class="search-suggest__empty">Digite o nome de uma cidade, bairro ou assunto.</div>`;
+    } else {
+      let idx = -1;
+      el.searchSuggest.innerHTML = search.options
+        .map((o) => {
+          if (!o.type) return `<div class="search-suggest__group">${escapeHtml(o.group)}</div>`;
+          idx += 1;
+          return `<button type="button" class="search-suggest__opt ${idx === search.highlighted ? "is-highlighted" : ""}" role="option" data-suggest-idx="${idx}">
+              ${SUGGEST_ICONS[o.type]}
+              <span class="search-suggest__name">${highlightMatch(o.label, o.q)}</span>
+              ${o.meta ? `<span class="search-suggest__meta">${escapeHtml(o.meta)}</span>` : ""}
+            </button>`;
+        })
+        .join("");
+      el.searchSuggest.querySelectorAll("[data-suggest-idx]").forEach((btn) => {
+        btn.addEventListener("mousedown", (e) => e.preventDefault()); // não tira o foco do campo
+        btn.addEventListener("click", () => chooseSuggestion(selectable[Number(btn.dataset.suggestIdx)]));
+      });
+    }
+    el.searchSuggest.hidden = false;
+    el.reportSearchInput?.setAttribute("aria-expanded", "true");
+    search.open = true;
+  }
+
+  function closeSearchSuggest() {
+    if (!el.searchSuggest) return;
+    el.searchSuggest.hidden = true;
+    el.reportSearchInput?.setAttribute("aria-expanded", "false");
+    search.open = false;
+  }
+
+  function clearSearchQuery() {
+    if (el.reportSearchInput) el.reportSearchInput.value = "";
+    if (el.clearReportSearchBtn) el.clearReportSearchBtn.hidden = true;
+    state.query = "";
+  }
+
+  function chooseSuggestion(opt) {
+    if (!opt) return;
+    if (opt.type === "city") {
+      closeSearchSuggest();
+      clearSearchQuery();
+      rememberCity(opt.city);
+      if (opt.city.slug !== state.currentCitySlug) {
+        if (!state.cities.some((x) => x.slug === opt.city.slug)) {
+          state.cities = sortCitiesByPopulation([...state.cities, opt.city]);
+        }
+        state.selectedBairro = "";
+        state.selectedBairroLabel = "";
+        state.focusedTypes.clear();
+        state.noneSelected = false;
+        syncBairroUrlParam();
+        loadCityData(opt.city.slug, { silent: false, fit: true });
+      } else {
+        refreshRadarViews();
+      }
+    } else if (opt.type === "bairro") {
+      closeSearchSuggest();
+      clearSearchQuery();
+      selectBairro(opt.key, opt.label);
+      refreshRadarViews();
+    } else {
+      closeSearchSuggest();
+      el.reportSearchInput?.blur();
+    }
+  }
+
+  function scheduleRemoteCitySearch() {
+    const q = (el.reportSearchInput?.value || "").trim();
+    clearTimeout(search.timer);
+    if (!state.usingApi || q.length < 2) return;
+    search.timer = setTimeout(async () => {
+      const resp = await fetchJsonSafe(`${API_BASE}/api/cities?q=${encodeURIComponent(q)}&limit=20`);
+      if (Array.isArray(resp?.cidades)) {
+        search.remote = resp.cidades;
+        if (search.open) renderSearchSuggest();
+      }
+    }, 220);
+  }
+
+  // Botão da cidade no cabeçalho: abre a busca (no celular, o painel de relatos) em vez de uma lista de municípios
+  function focusUnifiedSearch() {
+    if (!window.matchMedia("(min-width: 860px)").matches) {
+      switchMobileTab("relatorios");
+    } else if (state.leftPanelCollapsed) {
+      state.leftPanelCollapsed = false;
+      try { localStorage.setItem("radarbr_left_collapsed", "0"); } catch {}
+      applyPanelLayoutState();
+    }
+    setTimeout(() => {
+      el.reportSearchInput?.focus();
+      ensureSearchTotals();
+      renderSearchSuggest();
+    }, 60);
+  }
+
   // ==================== UNIFIED LEFT SIDEBAR RENDERING ====================
   function updateStatusPills() {
     const timestamps = DOMAINS.map((d) => getFeedMetaByKind(d.kind)?.atualizado_em);
@@ -3337,9 +3572,10 @@
   }
 
   function bindEvents() {
+    // A cidade no cabeçalho é só um atalho para a busca unificada (sem lista de municípios)
     el.cityComboTrigger.addEventListener("click", () => {
-      if (state.cityComboOpen) closeCityCombo();
-      else openCityCombo();
+      closeCityCombo();
+      focusUnifiedSearch();
     });
 
     let citySearchTimer = null;
@@ -3403,17 +3639,47 @@
       loadCityData(state.currentCitySlug, { silent: false, fit: false });
     });
 
-    // Unified search box inside left sidebar
+    // Unified search box inside left sidebar: filtra o feed e sugere cidades/bairros
     el.reportSearchInput.addEventListener("input", () => {
       state.query = el.reportSearchInput.value;
       el.clearReportSearchBtn.hidden = !state.query;
       refreshRadarViews();
+      search.highlighted = 0;
+      renderSearchSuggest();
+      scheduleRemoteCitySearch();
+    });
+    el.reportSearchInput.addEventListener("focus", () => {
+      ensureSearchTotals();
+      renderSearchSuggest();
+    });
+    el.reportSearchInput.addEventListener("keydown", (e) => {
+      const selectable = search.options.filter((o) => o.type);
+      if (e.key === "ArrowDown" && selectable.length) {
+        e.preventDefault();
+        if (!search.open) renderSearchSuggest();
+        search.highlighted = Math.min(search.highlighted + 1, selectable.length - 1);
+        renderSearchSuggest();
+      } else if (e.key === "ArrowUp" && selectable.length) {
+        e.preventDefault();
+        search.highlighted = Math.max(search.highlighted - 1, 0);
+        renderSearchSuggest();
+      } else if (e.key === "Enter") {
+        e.preventDefault();
+        if (search.open && selectable[search.highlighted]) chooseSuggestion(selectable[search.highlighted]);
+        else closeSearchSuggest();
+      } else if (e.key === "Escape") {
+        closeSearchSuggest();
+      }
+    });
+    document.addEventListener("click", (e) => {
+      if (search.open && el.unifiedSearch && !el.unifiedSearch.contains(e.target)) closeSearchSuggest();
     });
     el.clearReportSearchBtn.addEventListener("click", () => {
-      el.reportSearchInput.value = "";
-      state.query = "";
-      el.clearReportSearchBtn.hidden = true;
+      clearSearchQuery();
       refreshRadarViews();
+      search.highlighted = 0;
+      el.reportSearchInput.focus();
+      renderSearchSuggest();
     });
 
     el.dateFromInput.addEventListener("change", (e) => {
