@@ -151,6 +151,29 @@ jobs:
             --min-pop 100000 \
             --worker-name "gha-inmet-alertas"
 
+  # Cortes de água/luz direto das concessionárias (sem LLM): área afetada -> cidade e bairros afetados
+  ingest-concessionarias:
+    if: ${{ inputs.cidade == '' && (github.event_name != 'workflow_dispatch' || inputs.escopo == 'all' || inputs.escopo == 'servicos') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - name: Checkout repositório
+        uses: actions/checkout@v4
+
+      - name: Configurar Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Executar coleta das concessionárias (Sanepar)
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: |
+          python scripts/ingest_utility_outages.py \
+            --min-pop 100000 \
+            --worker-name "gha-concessionarias"
+
   # Agrupamento de casos: várias matérias do mesmo fato -> uma ocorrência com todas as fontes (reversível)
   agrupar-casos:
     needs: [ingest-fatias]
