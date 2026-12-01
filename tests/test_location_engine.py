@@ -74,6 +74,17 @@ class FindNeighborhoodTests(unittest.TestCase):
             "Vila Operária",
         )
 
+    def test_abbreviations(self) -> None:
+        self.assertEqual(find_neighborhood(ENTRIES, "Homem é baleado no Jd. Alvorada")[0], "Jardim Alvorada")
+        self.assertEqual(find_neighborhood(ENTRIES, "Furto em residência na Vl Operária")[0], "Vila Operária")
+
+    def test_one_typo_in_long_name(self) -> None:
+        self.assertEqual(find_neighborhood(ENTRIES, "Tiroteio no Jardim Alvorda assusta moradores")[0], "Jardim Alvorada")
+
+    def test_short_name_typo_is_not_accepted(self) -> None:
+        # "Zona 8" não existe no dicionário: não pode virar "Zona 7" por 1 letra de diferença
+        self.assertIsNone(find_neighborhood(ENTRIES, "Assalto na Zona 8"))
+
     def test_generic_centro_de_is_ignored(self) -> None:
         self.assertIsNone(find_neighborhood(ENTRIES, "Detento foge do Centro de Detenção Provisória"))
         self.assertEqual(find_neighborhood(ENTRIES, "Assalto a farmácia no Centro")[0], "Centro")

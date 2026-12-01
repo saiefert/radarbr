@@ -42,6 +42,47 @@ _GENERIC_FOLLOWERS = re.compile(r"^\s+(?:de|da|do|das|dos)\s", re.I)
 _GENERIC_NAMES = {"centro", "industrial", "aeroporto", "universitario", "rodoviaria", "comercial", "cidade"}
 
 
+def bounded_edit_distance(a: str, b: str, limit: int = 1) -> int:
+    """Damerau-Levenshtein (transposição conta 1), interrompido ao passar de `limit`."""
+    if abs(len(a) - len(b)) > limit:
+        return limit + 1
+    prev2: list[int] = []
+    prev = list(range(len(b) + 1))
+    for i, ca in enumerate(a, 1):
+        cur = [i] + [0] * len(b)
+        row_min = cur[0]
+        for j, cb in enumerate(b, 1):
+            cost = 0 if ca == cb else 1
+            cur[j] = min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + cost)
+            if i > 1 and j > 1 and ca == b[j - 2] and a[i - 2] == cb:
+                cur[j] = min(cur[j], prev2[j - 2] + 1)
+            row_min = min(row_min, cur[j])
+        if row_min > limit:
+            return limit + 1
+        prev2, prev = prev, cur
+    return prev[-1]
+
+
+# Abreviações de tipo de bairro no noticiário -> forma do dicionário ("Jd. Alvorada" -> "Jardim Alvorada")
+_NB_ABBREV = [
+    (re.compile(r"\bJd\.?(?=\s)", re.I), "Jardim"),
+    (re.compile(r"\bVl\.?(?=\s)", re.I), "Vila"),
+    (re.compile(r"\bPq\.?(?=\s)", re.I), "Parque"),
+    (re.compile(r"\bRes\.(?=\s)", re.I), "Residencial"),
+    (re.compile(r"\bConj\.?(?=\s)", re.I), "Conjunto"),
+    (re.compile(r"\bCj\.?(?=\s)", re.I), "Conjunto"),
+    (re.compile(r"\bSt\.(?=\s)", re.I), "Setor"),
+    (re.compile(r"\bN[úu]c\.?(?=\s)", re.I), "Núcleo"),
+    (re.compile(r"\bCh\.(?=\s)", re.I), "Chácara"),
+]
+
+
+def expand_abbreviations(text: str) -> str:
+    for pattern, full in _NB_ABBREV:
+        text = pattern.sub(full, text)
+    return text
+
+
 def _fold(text: str) -> str:
     """Minúsculas sem acento, mantendo o comprimento (os índices batem com o texto original)."""
     out = []
@@ -89,6 +130,7 @@ def find_neighborhood(
     do mais longo ao mais curto (o geocodificador já ordena assim). Título e resumo aceitam o nome em
     qualquer caixa; no corpo, só com inicial maiúscula e fora de expressões genéricas."""
     entries = [e for e in entries if len(e[0]) >= 4]
+    title, summary, body = expand_abbreviations(title), expand_abbreviations(summary), expand_abbreviations(body)
     for text, strict in ((title, False), (summary, False), (body, True)):
         if not text:
             continue
@@ -113,5 +155,22 @@ def find_neighborhood(
                     first = original[idx + 1]
                     if not first.isupper() and not first.isdigit():
                         continue
+                return disp, lat, lng
+    return _fuzzy_neighborhood(entries, f"{title} {summary}")
+
+
+def _fuzzy_neighborhood(
+    entries: list[tuple[str, str, float, float]], text: str
+) -> tuple[str, float, float] | None:
+    """Último recurso (só título + resumo): 1 letra de diferença em nomes de 8+ letras
+    ("Jardim Alvorda" -> "Jardim Alvorada"). Nomes curtos ficam de fora: erro de 1 letra vira outro bairro."""
+    tokens = _fold(text).split()
+    for norm_name, disp, lat, lng in entries:
+        if len(norm_name) < 8:
+            continue
+        n_words = len(norm_name.split())
+        for i in range(len(tokens) - n_words + 1):
+            window = " ".join(t.strip(".,;:!?()\"'") for t in tokens[i:i + n_words])
+            if window != norm_name and bounded_edit_distance(window, norm_name, 1) <= 1:
                 return disp, lat, lng
     return None
