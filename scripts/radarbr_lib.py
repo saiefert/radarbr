@@ -1050,7 +1050,8 @@ def _extract_json_block(text: str) -> dict[str, Any] | None:
 PROVIDERS = ("groq", "workers_ai", "gemini")
 # Groq (console, dez/2026): 200K tokens/dia POR MODELO em gpt-oss-20b, gpt-oss-120b e qwen3.8-27b = 600K; 95% disso.
 # Workers AI: 10 mil neurons/dia zeram às 00:00 UTC; na prática davam 429 perto de 290K tokens.
-DEFAULT_DAILY_TOKENS = {"groq": 570_000, "workers_ai": 280_000, "gemini": 300_000}
+# Gemini: 1.000 requisições/dia (2 x 500) a ~1,4K tokens por lote; 1,4M deixa folga para lotes maiores.
+DEFAULT_DAILY_TOKENS = {"groq": 570_000, "workers_ai": 280_000, "gemini": 1_400_000}
 BUDGET_ENV = {
     "groq": "LLM_DAILY_TOKEN_BUDGET_GROQ",
     "workers_ai": "LLM_DAILY_TOKEN_BUDGET_WORKERS_AI",
@@ -1161,7 +1162,9 @@ def _extract_cf_text(result: Any) -> str:
 # do Gemini acompanham a versão atual, e cada falha fica registrada em `errors` para não passar em silêncio.
 # Ordem definida pelo eval (scripts/run_cluster_eval.py --groq-models ... --repeat 3): gpt-oss-20b teve o melhor F1 e 0 fusões erradas
 DEFAULT_GROQ_MODELS = ("openai/gpt-oss-20b", "openai/gpt-oss-120b", "qwen/qwen3.8-27b")
-DEFAULT_GEMINI_MODELS = ("gemini-flash-lite-latest", "gemini-3.5-flash-lite", "gemini-flash-latest")
+# AI Studio (dez/2026): o limite é por REQUISIÇÕES/dia por modelo. 3.5 e 3.1 Flash Lite: 15 RPM e 500 RPD cada;
+# os Flash "cheios" só 5 RPM e 20 RPD. O alias flash-lite-latest aponta para o 3.5 (mesma cota), por isso saiu.
+DEFAULT_GEMINI_MODELS = ("gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-flash-latest")
 
 
 def _model_list(override: str, defaults: tuple[str, ...]) -> list[str]:
