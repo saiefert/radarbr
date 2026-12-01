@@ -42,29 +42,15 @@
       </span>
     </a>
 
-    <!-- Searchable City Selector (scales cleanly from 28 to 5,570 municipalities) -->
+    <!-- Cidade atual (a troca de cidade é feita pela busca unificada da barra lateral) -->
     <div class="city-bar">
       <div class="city-combo" id="cityCombo">
-        <button type="button" class="city-combo__trigger" id="cityComboTrigger" aria-haspopup="listbox" aria-expanded="false" aria-label="Selecionar cidade">
+        <div class="city-combo__trigger city-combo__trigger--static" role="status" aria-live="polite" aria-label="Cidade atual">
           <svg class="ico city-combo__pin" viewBox="0 0 20 20" fill="none" aria-hidden="true">
             <path d="M10 17.5s5.5-4.7 5.5-9.2a5.5 5.5 0 1 0-11 0c0 4.5 5.5 9.2 5.5 9.2z" stroke="currentColor" stroke-width="1.7"/>
             <circle cx="10" cy="8.3" r="2" stroke="currentColor" stroke-width="1.6"/>
           </svg>
           <span class="city-combo__value" id="cityComboValue">Campo Grande — MS</span>
-          <svg class="ico city-combo__chev" viewBox="0 0 20 20" fill="none" aria-hidden="true">
-            <path d="M5.5 7.75L10 12.25l4.5-4.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
-          </svg>
-        </button>
-
-        <div class="city-combo__popover" id="cityComboPopover" hidden>
-          <div class="city-combo__search">
-            <svg class="ico" viewBox="0 0 20 20" fill="none" aria-hidden="true">
-              <circle cx="9" cy="9" r="5.8" stroke="currentColor" stroke-width="1.7"/>
-              <path d="M13.5 13.5L17 17" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
-            </svg>
-            <input id="citySearchInput" type="search" placeholder="Buscar cidade ou UF…" autocomplete="off" aria-label="Filtrar cidades">
-          </div>
-          <div class="city-combo__list" id="cityComboList" role="listbox" aria-label="Cidades disponíveis"></div>
         </div>
       </div>
 

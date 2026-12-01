@@ -354,9 +354,6 @@
     basemap: "clean",
     usingApi: Boolean(API_BASE),
 
-    cityComboOpen: false,
-    citySearchQuery: "",
-    cityHighlightedIndex: 0,
 
     showPointsLayer: true,
     showBairrosLayer: false,
@@ -407,12 +404,7 @@
   let officialPolygonIndex = [];
 
   const el = {
-    cityCombo: document.getElementById("cityCombo"),
-    cityComboTrigger: document.getElementById("cityComboTrigger"),
     cityComboValue: document.getElementById("cityComboValue"),
-    cityComboPopover: document.getElementById("cityComboPopover"),
-    citySearchInput: document.getElementById("citySearchInput"),
-    cityComboList: document.getElementById("cityComboList"),
 
     refreshFeedBtn: document.getElementById("refreshFeedBtn"),
     feedStatus: document.getElementById("feedStatus"),
@@ -2109,82 +2101,6 @@
     setTimeout(() => target.marker.openPopup(), 420);
   }
 
-  // ==================== CITY SEARCH COMBOBOX ====================
-  function getFilteredCityOptions() {
-    const q = normalizeText(state.citySearchQuery);
-    if (!q) return state.cities;
-    return state.cities.filter((c) => {
-      const hay = normalizeText(`${c.nome} ${c.uf} ${c.rotulo || ""} ${c.regiao || ""}`);
-      return hay.includes(q);
-    });
-  }
-
-  function openCityCombo() {
-    state.cityComboOpen = true;
-    state.citySearchQuery = "";
-    state.cityHighlightedIndex = 0;
-    el.cityComboPopover.hidden = false;
-    el.cityComboTrigger.setAttribute("aria-expanded", "true");
-    el.citySearchInput.value = "";
-    renderCityComboList();
-    setTimeout(() => el.citySearchInput.focus(), 10);
-  }
-
-  function closeCityCombo() {
-    if (!state.cityComboOpen) return;
-    state.cityComboOpen = false;
-    el.cityComboPopover.hidden = true;
-    el.cityComboTrigger.setAttribute("aria-expanded", "false");
-  }
-
-  function renderCityComboList() {
-    const matches = getFilteredCityOptions();
-    const maxShow = 40;
-    const sliced = matches.slice(0, maxShow);
-    state.cityHighlightedIndex = Math.max(0, Math.min(state.cityHighlightedIndex, Math.max(sliced.length - 1, 0)));
-
-    if (!sliced.length) {
-      el.cityComboList.innerHTML = `<div class="city-combo__empty">Nenhuma cidade encontrada para "${escapeHtml(state.citySearchQuery)}"</div>`;
-      return;
-    }
-
-    const rowsHtml = sliced
-      .map((c, idx) => {
-        const active = c.slug === state.currentCitySlug;
-        const highlighted = idx === state.cityHighlightedIndex;
-        const badge = c.national ? "Nacional" : c.capital ? "Capital" : c.uf || "";
-        return `
-          <button type="button" class="city-combo__opt ${active ? "is-selected" : ""} ${highlighted ? "is-highlighted" : ""}" data-city-slug="${escapeHtml(c.slug)}" role="option" aria-selected="${active}">
-            <span class="city-combo__opt-name">${escapeHtml(c.rotulo || `${c.nome} — ${c.uf}`)}</span>
-            ${badge ? `<span class="city-combo__opt-tag">${escapeHtml(badge)}</span>` : ""}
-          </button>
-        `;
-      })
-      .join("");
-
-    const moreHtml =
-      matches.length > maxShow
-        ? `<div class="city-combo__more">Mostrando ${maxShow} de ${matches.length} cidades — digite para refinar</div>`
-        : "";
-
-    el.cityComboList.innerHTML = rowsHtml + moreHtml;
-
-    el.cityComboList.querySelectorAll("[data-city-slug]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const slug = btn.dataset.citySlug;
-        closeCityCombo();
-        if (slug && slug !== state.currentCitySlug) {
-          state.selectedBairro = "";
-          state.selectedBairroLabel = "";
-          state.focusedTypes.clear();
-          state.noneSelected = false;
-          syncBairroUrlParam();
-          loadCityData(slug, { silent: false, fit: true });
-        }
-      });
-    });
-  }
-
   // ==================== UNIFIED SEARCH (cidade, bairro, ocorrência) ====================
   // Um campo só: digitar filtra o feed (como antes) e abre sugestões de cidades e bairros.
   // Nunca lista municípios soltos: vazio mostra recentes e as cidades com mais ocorrências.
@@ -2400,22 +2316,6 @@
         if (search.open) renderSearchSuggest();
       }
     }, 220);
-  }
-
-  // Botão da cidade no cabeçalho: abre a busca (no celular, o painel de relatos) em vez de uma lista de municípios
-  function focusUnifiedSearch() {
-    if (!window.matchMedia("(min-width: 860px)").matches) {
-      switchMobileTab("relatorios");
-    } else if (state.leftPanelCollapsed) {
-      state.leftPanelCollapsed = false;
-      try { localStorage.setItem("radarbr_left_collapsed", "0"); } catch {}
-      applyPanelLayoutState();
-    }
-    setTimeout(() => {
-      el.reportSearchInput?.focus();
-      ensureSearchTotals();
-      renderSearchSuggest();
-    }, 60);
   }
 
   // ==================== UNIFIED LEFT SIDEBAR RENDERING ====================
@@ -3572,69 +3472,6 @@
   }
 
   function bindEvents() {
-    // A cidade no cabeçalho é só um atalho para a busca unificada (sem lista de municípios)
-    el.cityComboTrigger.addEventListener("click", () => {
-      closeCityCombo();
-      focusUnifiedSearch();
-    });
-
-    let citySearchTimer = null;
-    el.citySearchInput.addEventListener("input", () => {
-      state.citySearchQuery = el.citySearchInput.value;
-      state.cityHighlightedIndex = 0;
-      renderCityComboList();
-
-      // Remote search across all 5,570 municipalities when API is connected
-      const q = state.citySearchQuery.trim();
-      clearTimeout(citySearchTimer);
-      if (state.usingApi && q.length >= 2) {
-        citySearchTimer = setTimeout(async () => {
-          const resp = await fetchJsonSafe(`${API_BASE}/api/cities?q=${encodeURIComponent(q)}&limit=40`);
-          if (resp && Array.isArray(resp.cidades) && resp.cidades.length) {
-            const bySlug = new Map(state.cities.map((c) => [c.slug, c]));
-            for (const c of resp.cidades) {
-              if (c?.slug && !bySlug.has(c.slug)) bySlug.set(c.slug, c);
-            }
-            state.cities = sortCitiesByPopulation([...bySlug.values()]);
-            if (state.cityComboOpen) renderCityComboList();
-          }
-        }, 220);
-      }
-    });
-
-    el.citySearchInput.addEventListener("keydown", (e) => {
-      const matches = getFilteredCityOptions().slice(0, 40);
-      if (e.key === "ArrowDown") {
-        e.preventDefault();
-        state.cityHighlightedIndex = Math.min(state.cityHighlightedIndex + 1, Math.max(matches.length - 1, 0));
-        renderCityComboList();
-      } else if (e.key === "ArrowUp") {
-        e.preventDefault();
-        state.cityHighlightedIndex = Math.max(state.cityHighlightedIndex - 1, 0);
-        renderCityComboList();
-      } else if (e.key === "Enter" && matches[state.cityHighlightedIndex]) {
-        e.preventDefault();
-        const chosen = matches[state.cityHighlightedIndex];
-        closeCityCombo();
-        if (chosen.slug !== state.currentCitySlug) {
-          state.selectedBairro = "";
-          state.selectedBairroLabel = "";
-          state.focusedTypes.clear();
-          state.noneSelected = false;
-          syncBairroUrlParam();
-          loadCityData(chosen.slug, { silent: false, fit: true });
-        }
-      } else if (e.key === "Escape") {
-        closeCityCombo();
-      }
-    });
-
-    document.addEventListener("click", (e) => {
-      if (state.cityComboOpen && el.cityCombo && !el.cityCombo.contains(e.target)) {
-        closeCityCombo();
-      }
-    });
-
     el.refreshFeedBtn.addEventListener("click", () => {
       loadCityData(state.currentCitySlug, { silent: false, fit: false });
     });
@@ -3760,10 +3597,6 @@
 
     window.addEventListener("keydown", (e) => {
       if (e.key === "Escape") {
-        if (state.cityComboOpen) {
-          closeCityCombo();
-          return;
-        }
         if (el.statusModal && !el.statusModal.hidden) {
           closeStatusModal();
         }

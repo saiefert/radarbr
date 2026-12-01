@@ -155,7 +155,8 @@ body[data-tab="relatorios"] .app-header {
   text-align: left;
   transition: border-color 0.13s, background 0.13s;
 }
-.city-combo__trigger:hover { border-color: var(--border-strong); background: #fff; }
+/* Só mostra a cidade atual: a troca é pela busca unificada */
+.city-combo__trigger--static { cursor: default; }
 
 body[data-tab="relatorios"] .city-combo__trigger {
   height: 36px;
@@ -174,94 +175,6 @@ body[data-tab="relatorios"] .city-combo__trigger {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-.city-combo__chev { color: var(--ink-subtle); }
-
-.city-combo__popover {
-  position: absolute;
-  top: calc(100% + 6px);
-  left: 0;
-  right: 0;
-  min-width: 260px;
-  z-index: 120;
-  background: var(--surface);
-  border: 1px solid var(--border-strong);
-  border-radius: 12px;
-  box-shadow: var(--shadow-md);
-  overflow: hidden;
-  display: flex;
-  flex-direction: column;
-}
-
-.city-combo__search {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 10px;
-  border-bottom: 1px solid var(--border);
-  background: var(--bg);
-}
-.city-combo__search .ico { width: 14px; height: 14px; color: var(--ink-subtle); }
-.city-combo__search input {
-  width: 100%;
-  border: 0;
-  background: transparent;
-  outline: none;
-  font-size: 12.5px;
-}
-
-.city-combo__list {
-  max-height: 280px;
-  overflow-y: auto;
-  padding: 4px;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.city-combo__opt {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 7px 9px;
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
-  text-align: left;
-  font-size: 12.5px;
-  font-weight: 600;
-  color: var(--ink);
-}
-.city-combo__opt:hover,
-.city-combo__opt.is-highlighted { background: var(--surface-soft); }
-.city-combo__opt.is-selected { background: var(--ink); color: #fff; }
-.city-combo__opt-name {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.city-combo__opt-tag {
-  flex: none;
-  font-size: 10px;
-  font-weight: 700;
-  padding: 1px 6px;
-  border-radius: var(--radius-pill);
-  background: rgba(15, 23, 42, 0.07);
-  color: var(--ink-muted);
-}
-.city-combo__opt.is-selected .city-combo__opt-tag {
-  background: rgba(255, 255, 255, 0.18);
-  color: #e2e8f0;
-}
-.city-combo__empty,
-.city-combo__more {
-  padding: 9px;
-  text-align: center;
-  font-size: 11px;
-  color: var(--ink-subtle);
 }
 
 .icon-pill-btn {
