@@ -37,6 +37,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+from category_rules import decisive_classify_item
 from location_engine import extract_address
 from radarbr_lib import (
     DEFAULT_USER_AGENT,
@@ -649,6 +650,11 @@ def main() -> int:
     parser.add_argument("--no-llm", action="store_true", help="Usa apenas classificador heurístico local.")
     parser.add_argument("--no-osm", action="store_true", help="Desliga consultas ao Nominatim/OSM.")
     parser.add_argument(
+        "--sem-funil-regras",
+        action="store_true",
+        help="Manda tudo para a LLM (desliga o classificador por nota; comparação antes/depois).",
+    )
+    parser.add_argument(
         "--sem-motor-local",
         action="store_true",
         help="Desliga o motor local de rua/bairro (comparação antes/depois).",
@@ -801,6 +807,7 @@ def main() -> int:
         "sem_ia_orcamento": 0,
         "fora_da_cidade": 0,
         "ruas_motor_local": 0,
+        "itens_regra": 0,
         "precisao": {},
         "erros": [],
     }
@@ -944,21 +951,45 @@ def main() -> int:
 
         city_label = f"{city['nome']} - {city['uf']}" if city else "Brasil (Nacional PF/PRF)"
 
-        # Classificação em lotes
-        for i in range(0, len(candidates), args.batch_size):
-            batch = candidates[i : i + args.batch_size]
-            allow_llm = classifier.enabled and (stats["itens_llm"] < args.max_llm)
-            if allow_llm:
-                classified, used_llm = classifier.classify_batch(batch, city_label, target_escopo, default_esfera)
-                if used_llm:
-                    stats["itens_llm"] += len(batch)
-            else:
-                from radarbr_lib import heuristic_classify_item
-                if classifier.budget_limited:
-                    stats["sem_ia_orcamento"] += len(batch)  # fatia do dia esgotada: heurística (visível na telemetria)
-                classified = [heuristic_classify_item(it, target_escopo, default_esfera) for it in batch]
+        # Funil de categorias: o que o classificador por nota decide com confiança não vai para a LLM
+        decided: list[tuple[dict[str, Any], dict[str, Any]]] = []
+        to_llm = candidates
+        if not args.sem_funil_regras:
+            to_llm = []
+            for it in candidates:
+                cls_rule = decisive_classify_item(it, target_escopo, default_esfera)
+                if cls_rule:
+                    decided.append((it, cls_rule))
+                else:
+                    to_llm.append(it)
+            stats["itens_regra"] += len(decided)
 
-            for raw_it, cls in zip(batch, classified):
+        def classified_batches(
+            decided: list[tuple[dict[str, Any], dict[str, Any]]] = decided,
+            to_llm: list[dict[str, Any]] = to_llm,
+            city_label: str = city_label,
+            target_escopo: str = target_escopo,
+            default_esfera: str = default_esfera,
+        ):
+            if decided:
+                yield decided
+            # Classificação em lotes (só o que a regra não decidiu)
+            for i in range(0, len(to_llm), args.batch_size):
+                batch = to_llm[i : i + args.batch_size]
+                allow_llm = classifier.enabled and (stats["itens_llm"] < args.max_llm)
+                if allow_llm:
+                    classified, used_llm = classifier.classify_batch(batch, city_label, target_escopo, default_esfera)
+                    if used_llm:
+                        stats["itens_llm"] += len(batch)
+                else:
+                    from radarbr_lib import heuristic_classify_item
+                    if classifier.budget_limited:
+                        stats["sem_ia_orcamento"] += len(batch)  # fatia do dia esgotada: heurística (visível na telemetria)
+                    classified = [heuristic_classify_item(it, target_escopo, default_esfera) for it in batch]
+                yield list(zip(batch, classified))
+
+        for pairs in classified_batches():
+            for raw_it, cls in pairs:
                 if not cls.get("relevant", True):
                     stats["descartados"] += 1
                     continue
@@ -1085,7 +1116,7 @@ def main() -> int:
             f"[DRY-RUN] lidos={stats['itens_lidos']} | llm={stats['itens_llm']} | "
             f"novos={stats['novos']} | agrupados={stats['fontes_agrupadas']} | "
             f"duplicados={stats['duplicados']} | descartados={stats['descartados']} | fora_da_cidade={stats['fora_da_cidade']} | "
-            f"locais_extraidos={stats['locais_extraidos']} | ruas_motor_local={stats['ruas_motor_local']} | "
+            f"itens_regra={stats['itens_regra']} | locais_extraidos={stats['locais_extraidos']} | ruas_motor_local={stats['ruas_motor_local']} | "
             f"precisao={stats['precisao']} | erros={len(stats['erros'])}"
         )
         for sample in occ_rows[:8]:
@@ -1144,7 +1175,7 @@ def main() -> int:
     print(
         f"Concluído [{final_status}] | lidos={stats['itens_lidos']} | llm={stats['itens_llm']} | "
         f"novos={stats['novos']} | duplicados={stats['duplicados']} | descartados={stats['descartados']} | "
-        f"fora_da_cidade={stats['fora_da_cidade']} | tokens_groq={classifier.tokens_groq} | tokens_workers_ai={classifier.tokens_workers_ai} | "
+        f"fora_da_cidade={stats['fora_da_cidade']} | itens_regra={stats['itens_regra']} | tokens_groq={classifier.tokens_groq} | tokens_workers_ai={classifier.tokens_workers_ai} | "
         f"tokens_gemini={classifier.tokens_gemini} | sem_ia_orcamento={stats['sem_ia_orcamento']} | "
         f"schema_violations={classifier.schema_violations} | injection_signals={classifier.injection_signals} | "
         f"google_geo={geocoder.google_calls_used} | erros={len(stats['erros'])}"
@@ -1156,6 +1187,8 @@ def main() -> int:
 
 def run_notes(stats: dict[str, Any], classifier: "LLMClassifier") -> list[str]:
     notes = stats["erros"][:20] + [f"llm {e}" for e in classifier.errors[:8]]
+    if stats.get("itens_regra"):
+        notes.append(f"funil: {stats['itens_regra']} itens classificados pela regra (sem LLM)")
     if stats.get("fora_da_cidade"):
         notes.append(f"fora_da_cidade: {stats['fora_da_cidade']} itens da busca sem citar a cidade (descartados)")
     if stats.get("sem_ia_orcamento"):
