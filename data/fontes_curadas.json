@@ -214,8 +214,7 @@
       "rss_diretos": [
         {"nome": "Midiamax Polícia — RSS", "url": "https://midiamax.com.br/policia/feed/", "target_escopo": "crime"},
         {"nome": "JD1 Notícias — RSS", "url": "https://www.jd1noticias.com/rss/", "target_escopo": "mixed"},
-        {"nome": "O Estado Online MS — RSS", "url": "https://oestadoonline.com.br/feed/", "target_escopo": "mixed"},
-        {"nome": "Primeira Página MS — RSS", "url": "https://primeirapagina.com.br/feed/", "target_escopo": "mixed"}
+        {"nome": "O Estado Online MS — RSS", "url": "https://oestadoonline.com.br/feed/", "target_escopo": "mixed"}
       ]
     },
     "maringa-pr": {

@@ -680,6 +680,32 @@ class TestServicosSourcesAndWorkerRouting(unittest.TestCase):
         self.assertEqual(rows["https://g1.globo.com/rss/g1/rs/rio-grande-do-sul/"]["city_slug"], "porto-alegre-rs")
         self.assertNotIn("https://g1.globo.com/rss/g1/pa/para/", rows)  # UF sem cidade coberta: sem fonte
 
+    def test_two_state_paper_sends_each_story_to_the_cited_city(self) -> None:
+        # Primeira Página: um feed para MS e MT. "MT autoriza contrato... em Várzea Grande" ia para Campo Grande.
+        import seed_cities_and_sources as seed
+        covered = [
+            {"slug": "campo-grande-ms", "nome": "Campo Grande", "uf": "MS", "populacao": 900_000},
+            {"slug": "cuiaba-mt", "nome": "Cuiabá", "uf": "MT", "populacao": 650_000},
+            {"slug": "varzea-grande-mt", "nome": "Várzea Grande", "uf": "MT", "populacao": 300_000},
+            {"slug": "maringa-pr", "nome": "Maringá", "uf": "PR", "populacao": 400_000},
+        ]
+        (src,) = seed.build_multi_uf_sources(covered, {})
+        self.assertEqual(src["city_slug"], "campo-grande-ms")
+        self.assertEqual(src["config_json"]["cidades"], ["campo-grande-ms", "cuiaba-mt", "varzea-grande-mt"])
+        self.assertTrue(src["config_json"]["exige_citacao"])
+        cities = {c["slug"]: c for c in covered}
+        resolve = lambda text: ingest_worker.resolve_direct_feed_city(  # noqa: E731
+            src, cities["campo-grande-ms"], text, cities, lambda _slug: []
+        )
+        self.assertEqual(
+            resolve("MT autoriza contrato de R$ 15,8 milhões em meio à crise da água em Várzea Grande")["slug"],
+            "varzea-grande-mt",
+        )
+        self.assertIsNone(resolve("Na prisão em MT, ex-presidente do TCE tinha a chave da cela"))
+        # A fonte curada de Campo Grande não pode recriar o feed sem a lista de cidades
+        curated = seed.load_curated_sources()["campo-grande-ms"]
+        self.assertNotIn(src["url"], [r["url"] for r in curated.get("rss_diretos") or []])
+
     def test_direct_mixed_rss_joins_servicos_and_clima_runs(self) -> None:
         rss_mixed = {"escopo": "local", "tipo_coleta": "rss", "config_json": {"target_escopo": "mixed"}}
         gnews_mixed = {"escopo": "local", "tipo_coleta": "gnews_rss", "config_json": {"target_escopo": "mixed"}}

@@ -565,6 +565,37 @@ def build_g1_sources(
     return rows
 
 
+# Jornais com um feed só para mais de um estado: ligados às cidades cobertas de todas as UFs, com citação
+# obrigatória. Ex.: o Primeira Página tem seções de MS e de MT, mas elas não publicam feed (só /feed/ geral);
+# como fonte curada de Campo Grande, "MT autoriza contrato... em Várzea Grande" ia para Campo Grande.
+MULTI_UF_FEEDS = [
+    # (nome, url do feed, UFs, cidade da fonte = fatia da coleta)
+    ("Primeira Página (MS e MT) — RSS", "https://primeirapagina.com.br/feed/", ("MS", "MT"), "campo-grande-ms"),
+]
+
+
+def build_multi_uf_sources(covered: list[dict[str, Any]], existing_active: dict[str, bool]) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    ranked = sorted(covered, key=lambda c: -int(c.get("populacao") or 0))
+    for nome, url, ufs, home_slug in MULTI_UF_FEEDS:
+        slugs = [c["slug"] for c in ranked if c["uf"] in ufs]
+        if home_slug not in slugs:
+            continue
+        rows.append({
+            "city_slug": home_slug,
+            "nome": nome,
+            "escopo": "local",
+            "tipo_coleta": "rss",
+            "url": url,
+            "config_json": {
+                "target_escopo": "mixed", "esfera": "municipal", "origem": "midia", "catalogo": "multi_uf",
+                "cidades": slugs, "exige_citacao": True,
+            },
+            "ativa": existing_active.get(url, True),
+        })
+    return rows
+
+
 LOCAL_FEEDS_FILE = ROOT_DIR / "data" / "feeds_locais.json"
 HOURLY_EXTRA_SLUGS = {"maringa-pr"}
 
@@ -638,7 +669,8 @@ def main() -> int:
     parser.add_argument(
         "--g1",
         action="store_true",
-        help="Cadastra/atualiza as editorias do g1 (estaduais + regionais) ligadas às cidades cobertas de cada UF.",
+        help="Cadastra/atualiza as editorias do g1 (estaduais + regionais) e os jornais de mais de um estado "
+        "(MULTI_UF_FEEDS), ligados às cidades cobertas de cada UF.",
     )
     parser.add_argument(
         "--ativar",
@@ -656,6 +688,7 @@ def main() -> int:
         covered = [c for c in cities if c["slug"] in covered_slugs]
         existing = {r["url"]: bool(r["ativa"]) for r in src_rows if "g1.globo.com/rss/g1/" in r["url"]}
         rows = build_g1_sources(covered, existing, args.ativar)
+        rows += build_multi_uf_sources(covered, {r["url"]: bool(r["ativa"]) for r in src_rows})
         for r in rows:
             n = len(r["config_json"]["cidades"])
             print(f"  {'ativa  ' if r['ativa'] else 'pausada'} | {r['nome']} | {r['city_slug']} | {n} cidade(s)")
