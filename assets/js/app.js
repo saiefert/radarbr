@@ -395,6 +395,7 @@
   let baseLayers = {};
   let currentBaseLayer = null;
   let neighborhoodLayer = null;
+  const BAIRRO_LABEL_PANE = "bairroLabels";
   let neighborhoodLabelLayer = null;
   let selectedBairroLayer = null;
   let overviewLayer = null;
@@ -1484,6 +1485,10 @@
     };
 
     currentBaseLayer = baseLayers.clean.addTo(map);
+    // Etiquetas de bairro ficam numa camada própria ENTRE os polígonos (400) e os pinos (600):
+    // os pinos de notícia sempre ficam por cima, qualquer que seja o zIndexOffset
+    map.createPane(BAIRRO_LABEL_PANE);
+    map.getPane(BAIRRO_LABEL_PANE).style.zIndex = "450";
     neighborhoodLayer = L.layerGroup().addTo(map);
     selectedBairroLayer = L.layerGroup().addTo(map);
     neighborhoodLabelLayer = L.layerGroup().addTo(map);
@@ -1828,7 +1833,7 @@
           html: `<button type="button" class="bairro-map-badge"><span>${escapeHtml(label)}</span><strong>${count}</strong></button>`,
           iconSize: [0, 0],
         });
-        const badgeMarker = L.marker(center, { icon: badgeIcon, zIndexOffset: 120 }).addTo(neighborhoodLabelLayer);
+        const badgeMarker = L.marker(center, { icon: badgeIcon, pane: BAIRRO_LABEL_PANE }).addTo(neighborhoodLabelLayer);
         badgeMarker.on("click", (ev) => {
           L.DomEvent.stopPropagation(ev);
           selectBairro(key, label, { fly: false });
@@ -1894,7 +1899,7 @@
           html: `<button type="button" class="bairro-map-badge is-selected" title="Clique para desselecionar"><span>${escapeHtml(selLabel)}</span><strong>${selCount}</strong></button>`,
           iconSize: [0, 0],
         });
-        L.marker(bCenter, { icon: badgeIcon, zIndexOffset: 290 })
+        L.marker(bCenter, { icon: badgeIcon, pane: BAIRRO_LABEL_PANE, zIndexOffset: 10 })
           .on("click", (ev) => {
             L.DomEvent.stopPropagation(ev);
             selectBairro("", "", { fly: false });
