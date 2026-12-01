@@ -166,6 +166,9 @@
       <!-- Map top-center banner when a neighborhood is focused -->
       <div class="map-bairro-banner" id="mapBairroBanner" hidden></div>
 
+      <!-- Legenda flutuante (app.js): tipos da camada ativa, precisão do local e destaques -->
+      <aside class="map-legend" id="mapLegend" aria-label="Legenda do mapa"></aside>
+
       <!-- Mobile floating update pill -->
       <button type="button" class="mobile-status-strip" id="mobileStatusStrip" title="Ver status dos robôs">
         <span class="feed-pill__dot"></span>
@@ -205,8 +208,6 @@
           <span>Enquadrar</span>
         </button>
 
-        <!-- Rendered by app.js: shows only the active layer (Crimes, Trânsito, Eventos, Serviços or Clima) -->
-        <span class="map-legend-inline" id="mapLegend"></span>
       </div>
     </section>
   </main>
