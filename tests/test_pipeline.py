@@ -271,6 +271,22 @@ class TestLLMClassifierFallbackChain(unittest.TestCase):
                 sb.post("/rest/v1/t", {"a": 1})  # escrita não repete: poderia duplicar
         m_open.assert_called_once()
 
+    def test_groq_daily_quota_skips_to_next_model_without_waiting(self) -> None:
+        clf = lib.LLMClassifier(groq_key="fake-groq")
+        clf.groq_models = ["m1", "m2"]
+        daily = lib.urllib.error.HTTPError("https://api.groq.com", 429, "Too Many Requests", {"retry-after": "7200"}, None)
+        ok = unittest.mock.MagicMock()
+        ok.__enter__.return_value.read.return_value = json.dumps(
+            {"choices": [{"message": {"content": '{"items": []}'}}], "usage": {"total_tokens": 10}}
+        ).encode()
+        with patch.object(lib.urllib.request, "urlopen", side_effect=[daily, ok]) as m_open, \
+             patch.object(lib.time, "sleep") as m_sleep:
+            self.assertEqual(clf._call_groq("payload"), {"items": []})
+        self.assertEqual(m_open.call_count, 2)
+        m_sleep.assert_not_called()
+        self.assertEqual(clf.provider_used, "groq:m2")
+        self.assertGreater(clf._groq_cooldown_until["m1"], lib.time.time() + 3000)
+
     def test_groq_model_cools_down_after_exhausting_its_wait(self) -> None:
         clf = lib.LLMClassifier(groq_key="fake-groq")
         clf.groq_models = ["m1"]

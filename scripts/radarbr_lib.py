@@ -1048,7 +1048,9 @@ def _extract_json_block(text: str) -> dict[str, Any] | None:
 #   (orçamento diário x peso da camada) / execuções por dia / execuções em paralelo,
 # limitada ao que ainda resta nas últimas 24 h segundo a telemetria (ingestion_runs).
 PROVIDERS = ("groq", "workers_ai", "gemini")
-DEFAULT_DAILY_TOKENS = {"groq": 350_000, "workers_ai": 420_000, "gemini": 300_000}
+# Groq (console, dez/2026): 200K tokens/dia POR MODELO em gpt-oss-20b, gpt-oss-120b e qwen3.8-27b = 600K; 95% disso.
+# Workers AI: 10 mil neurons/dia zeram às 00:00 UTC; na prática davam 429 perto de 290K tokens.
+DEFAULT_DAILY_TOKENS = {"groq": 570_000, "workers_ai": 280_000, "gemini": 300_000}
 BUDGET_ENV = {
     "groq": "LLM_DAILY_TOKEN_BUDGET_GROQ",
     "workers_ai": "LLM_DAILY_TOKEN_BUDGET_WORKERS_AI",
@@ -1420,6 +1422,14 @@ class LLMClassifier:
                     if exc.code in (401, 403):
                         self.groq_exhausted = True
                         return None
+                    if exc.code == 429 and _retry_after_seconds(exc, default=0.0, cap=86_400.0) > self.rate_limit_max_wait:
+                        # Cota do DIA do modelo esgotada (retry-after de horas): esperar não adianta. Fica de fora
+                        # pelo tempo indicado (até 1 h, depois testa de novo) e o lote vai direto ao próximo modelo.
+                        self._log_error(f"groq:{model}:cota_diaria")
+                        self._groq_cooldown_until[model] = time.time() + min(
+                            _retry_after_seconds(exc, default=0.0, cap=86_400.0), 3600.0
+                        )
+                        break
                     if exc.code == 429 and attempt < self.rate_limit_retries:
                         # Plano gratuito: limite de tokens por MINUTO. Esperar e insistir no mesmo modelo evita
                         # que cada bloco seja respondido por um modelo diferente (resultado instável).
