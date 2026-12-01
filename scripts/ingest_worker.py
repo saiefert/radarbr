@@ -27,10 +27,12 @@ import gzip
 import json
 import re
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
+import zlib
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -72,11 +74,48 @@ def _child_text(elem: ET.Element, *names: str) -> str:
     return ""
 
 
+GNEWS_MIN_INTERVAL = 1.2  # s entre buscas no Google News: em rajada ele responde 429
+GNEWS_RETRIES = 2
+_last_gnews_at = 0.0
+
+
+def is_rate_limited(exc: BaseException) -> bool:
+    return isinstance(exc, urllib.error.HTTPError) and exc.code in (429, 503)
+
+
 def fetch_feed(
     url: str,
     etag: str | None = None,
     last_modified: str | None = None,
     timeout: int = 20,
+) -> tuple[int, bytes, str | None, str | None]:
+    """Busca o feed; no Google News espaça as requisições e repete 429/503 respeitando o Retry-After."""
+    global _last_gnews_at
+    is_gnews = "news.google.com" in url
+    for attempt in range(GNEWS_RETRIES + 1 if is_gnews else 1):
+        if is_gnews:
+            wait = GNEWS_MIN_INTERVAL - (time.monotonic() - _last_gnews_at)
+            if wait > 0:
+                time.sleep(wait)
+            _last_gnews_at = time.monotonic()
+        try:
+            return _fetch_feed_once(url, etag, last_modified, timeout)
+        except urllib.error.HTTPError as exc:
+            if not is_gnews or not is_rate_limited(exc) or attempt >= GNEWS_RETRIES:
+                raise
+            try:
+                retry_after = float(exc.headers.get("Retry-After") or 0)
+            except (TypeError, ValueError):
+                retry_after = 0.0
+            time.sleep(min(30.0, retry_after or 8.0 * (attempt + 1)))
+    raise RuntimeError("fetch_feed: tentativas esgotadas")  # inalcançável
+
+
+def _fetch_feed_once(
+    url: str,
+    etag: str | None,
+    last_modified: str | None,
+    timeout: int,
 ) -> tuple[int, bytes, str | None, str | None]:
     headers = {
         "User-Agent": DEFAULT_USER_AGENT,
@@ -231,6 +270,15 @@ class PublisherArticleResolver:
                 if cand.get("texto") and self._same_article(item.get("titulo", ""), cand["titulo"]):
                     return cand["texto"]
         return ""
+
+
+def source_in_rotation(src: dict[str, Any], hour_utc: int) -> bool:
+    """Fontes com `rotacao_horas: N` (cidades populosas não-capitais) entram 1 hora a cada N, em grupos
+    estáveis por cidade: espalha as ~2.600 buscas no Google News em vez de disparar todas a cada hora."""
+    n = int((src.get("config_json") or {}).get("rotacao_horas") or 1)
+    if n <= 1:
+        return True
+    return zlib.crc32(str(src.get("city_slug") or "").encode("utf-8")) % n == hour_utc % n
 
 
 def source_matches_scope(src: dict[str, Any], wanted_escopo: str) -> bool:
@@ -581,6 +629,15 @@ def main() -> int:
         s for s in raw_sources
         if source_matches_scope(s, args.escopo) and int(s.get("falhas_consecutivas") or 0) < 12
     ]
+    # Rodízio só na coleta horária: eventos rodam 2x/dia (sempre nas mesmas horas) e coleta manual de uma
+    # cidade deve trazer tudo
+    if not args.cidade and args.escopo not in ("evento", "pf", "all"):
+        hour_utc = datetime.now(timezone.utc).hour
+        skipped = len(sources)
+        sources = [s for s in sources if source_in_rotation(s, hour_utc)]
+        skipped -= len(sources)
+        if skipped:
+            print(f"Rodízio: {skipped} fontes de cidades populosas ficam para as próximas horas.")
     # Atualiza fontes respeitando ordem: Capitais mais populosas -> Cidades mais populosas -> PF/Nacional
     sources.sort(key=lambda s: (city_rank.get(s.get("city_slug") or "", 999999), int(s.get("id") or 0)))
 
@@ -657,10 +714,18 @@ def main() -> int:
         else ""
     )
 
+    gnews_blocked_streak = 0
+    gnews_skipped = 0
     for src in sources:
         src_id = src["id"]
         src_url = src["url"]
         src_name = src["nome"]
+        # Google News bloqueou este IP: o resto fica para a próxima hora (não gasta o tempo do job)
+        if gnews_blocked_streak >= 5 and "news.google.com" in src_url:
+            gnews_skipped += 1
+            if gnews_skipped == 1:
+                stats["erros"].append("google_news: 5 bloqueios (429) seguidos; buscas restantes adiadas para a proxima hora")
+            continue
         city_slug = src.get("city_slug")
         city = cities_by_slug.get(city_slug) if city_slug else None
         tz_name = city["timezone"] if city else "America/Sao_Paulo"
@@ -696,11 +761,17 @@ def main() -> int:
 
             items = parse_rss_or_atom(xml_bytes, src_name, tz_name, limit=args.max_per_source)
             stats["itens_lidos"] += len(items)
+            if "news.google.com" in src_url:
+                gnews_blocked_streak = 0
         except Exception as exc:
             err_msg = f"{src_name}: {str(exc)[:180]}"
             stats["erros"].append(err_msg)
+            rate_limited = is_rate_limited(exc)
+            if rate_limited and "news.google.com" in src_url:
+                gnews_blocked_streak += 1
             if not args.dry_run:
-                fails = int(src.get("falhas_consecutivas") or 0) + 1
+                # Bloqueio por excesso de requisições não é defeito da fonte: não conta para desativá-la
+                fails = int(src.get("falhas_consecutivas") or 0) + (0 if rate_limited else 1)
                 try:
                     sb.patch(
                         f"/rest/v1/sources?id=eq.{src_id}",

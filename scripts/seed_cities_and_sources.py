@@ -27,11 +27,12 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 import urllib.parse
 from typing import Any
 
-from radarbr_lib import ROOT_DIR, SupabaseClient, get_env, load_local_dev_vars
+from radarbr_lib import ROOT_DIR, SupabaseClient, get_env, load_local_dev_vars, normalize_text
 
 
 CURATED_SOURCES_FILE = ROOT_DIR / "data" / "fontes_curadas.json"
@@ -86,8 +87,9 @@ def build_utility_source(c: dict[str, Any], utilities: dict[str, Any]) -> dict[s
     names = utilities_for_city(c["slug"], c["uf"], utilities)
     if not names:
         return None
+    place = c.get("query_place") or f'"{c["nome"]}"'
     q = (
-        f'"{c["nome"]}" ({_or_terms(names)}) '
+        f'{place} ({_or_terms(names)}) '
         '(desligamento OR "desligamento programado" OR "falta de energia" OR "sem energia" OR "falta de água" '
         'OR "sem água" OR manutenção OR interrupção OR abastecimento) when:3d'
     )
@@ -258,7 +260,7 @@ def build_sources_for_city(c: dict[str, Any]) -> list[dict[str, Any]]:
     uf = c["uf"]
     pc = c["pc"]
     pm = c["pm"]
-    place = f'"{nome}"'
+    place = c.get("query_place") or f'"{nome}"'
 
     sources = [
         {
@@ -408,6 +410,81 @@ EXTRA_LOCAL_SOURCES: list[dict[str, Any]] = [
 ]
 
 
+POPULOUS_ROTATION_HOURS = 3
+
+UF_NAMES = {
+    "AC": "Acre", "AL": "Alagoas", "AM": "Amazonas", "AP": "Amapá", "BA": "Bahia", "CE": "Ceará",
+    "DF": "Distrito Federal", "ES": "Espírito Santo", "GO": "Goiás", "MA": "Maranhão", "MG": "Minas Gerais",
+    "MS": "Mato Grosso do Sul", "MT": "Mato Grosso", "PA": "Pará", "PB": "Paraíba", "PE": "Pernambuco",
+    "PI": "Piauí", "PR": "Paraná", "RJ": "Rio de Janeiro", "RN": "Rio Grande do Norte", "RO": "Rondônia",
+    "RR": "Roraima", "RS": "Rio Grande do Sul", "SC": "Santa Catarina", "SE": "Sergipe", "SP": "São Paulo",
+    "TO": "Tocantins",
+}
+
+
+# Nomes de cidade que também são palavras comuns no noticiário ("serra", "salto alto", "pista formosa")
+COMMON_WORD_CITY_NAMES = {"serra", "salto", "formosa", "alvorada", "paulista", "trindade", "barreiras", "passos"}
+
+
+def ambiguous_city_slugs(all_cities: list[dict[str, Any]], targets: list[dict[str, Any]]) -> set[str]:
+    """Cidades em que a busca precisa citar o estado junto:
+    - outro município com >= 10% da população tem o mesmo nome ou o contém inteiro
+      (Cascavel-PR e Cascavel-CE; São José-SC → São José dos Campos; Serra → Serra Talhada),
+      mas não Londrina → Nova Londrina nem Santo André-SP → Santo André-PB;
+    - o nome é uma palavra comum (COMMON_WORD_CITY_NAMES)."""
+    names = {c["slug"]: (normalize_text(c["nome"]), int(c.get("populacao") or 0)) for c in all_cities}
+    out: set[str] = set()
+    for t in targets:
+        n = normalize_text(t["nome"])
+        pop = int(t.get("populacao") or 0)
+        pattern = re.compile(rf"\b{re.escape(n)}\b")
+        for slug, (other, other_pop) in names.items():
+            if slug == t["slug"] or not pattern.search(other):
+                continue
+            if other_pop >= pop * 0.10:
+                out.add(t["slug"])
+                break
+        if n in COMMON_WORD_CITY_NAMES:
+            out.add(t["slug"])
+    return out
+
+
+def qualified_place(nome: str, uf: str) -> str:
+    """Nome + estado por extenso, ou "Nome UF" como frase (Google News ignora a pontuação de "Nome/UF")."""
+    return f'("{nome}" ("{UF_NAMES.get(uf, uf)}" OR "{nome} {uf}"))'
+
+
+def build_populous_city_sources(
+    sb: SupabaseClient, min_pop: int, utilities: dict[str, Any]
+) -> tuple[list[dict[str, Any]], int]:
+    """Fontes para os municípios com população >= min_pop fora do catálogo (já cadastrados em public.cities
+    por seed_brazil_municipalities.py). Mesmos modelos de busca das capitais, com PC/PM da UF; sem G1
+    (o feed é estadual e a URL de fonte é única) e em rodízio de POPULOUS_ROTATION_HOURS horas."""
+    by_uf = {c["uf"]: c for c in CITIES_CATALOG if c["capital"]}
+    catalog_slugs = {c["slug"] for c in CITIES_CATALOG}
+    all_cities = sb.get_all("/rest/v1/cities?select=slug,nome,uf,populacao&ativa=eq.true", order="slug")
+    targets = [
+        r for r in all_cities
+        if int(r.get("populacao") or 0) >= min_pop and r["slug"] not in catalog_slugs and r["uf"] in by_uf
+    ]
+    ambiguous = ambiguous_city_slugs(all_cities, targets)
+    print(f"Nomes ambíguos (busca exige o estado): {len(ambiguous)}")
+    sources: list[dict[str, Any]] = []
+    for r in targets:
+        state = by_uf[r["uf"]]
+        c = {"slug": r["slug"], "nome": r["nome"], "uf": r["uf"], "pc": state["pc"], "pm": state["pm"]}
+        if r["slug"] in ambiguous:
+            c["query_place"] = qualified_place(r["nome"], r["uf"])
+        city_sources = build_sources_for_city(c)
+        utility_src = build_utility_source(c, utilities)
+        if utility_src:
+            city_sources.append(utility_src)
+        for src in city_sources:
+            src["config_json"] = {**src["config_json"], "rotacao_horas": POPULOUS_ROTATION_HOURS}
+        sources.extend(city_sources)
+    return sources, len(targets)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Seed das 27 capitais + Maringá e fontes de coleta no Supabase.")
     parser.add_argument("--dry-run", action="store_true", help="Apenas valida e exibe resumo sem gravar.")
@@ -417,7 +494,27 @@ def main() -> int:
         default="",
         help="Lista opcional de slugs separados por vírgula para manter ativa=true (vazio ativa todas as 28).",
     )
+    parser.add_argument(
+        "--populosas",
+        type=int,
+        default=0,
+        metavar="MIN_POP",
+        help="Cadastra só as fontes dos municípios com população >= MIN_POP (ex.: 100000), sem tocar no catálogo.",
+    )
     args = parser.parse_args()
+
+    if args.populosas:
+        dev_vars = load_local_dev_vars()
+        sb = SupabaseClient(get_env("SUPABASE_URL", dev_vars), get_env("SUPABASE_SERVICE_ROLE_KEY", dev_vars))
+        rows, n_cities = build_populous_city_sources(sb, args.populosas, load_utilities())
+        print(f"Municípios com população >= {args.populosas:,} fora do catálogo: {n_cities} | fontes: {len(rows)}")
+        if args.dry_run:
+            for r in rows[:9]:
+                print(f"  - {r['nome']}  [{r['config_json'].get('target_escopo')}]")
+            print("Modo --dry-run concluído (nenhum dado enviado).")
+            return 0
+        print(f"Seed concluído! Upserts: sources={sb.upsert('sources', 'url', rows)}.")
+        return 0
 
     only_active = {s.strip().lower() for s in args.only_activate.split(",") if s.strip()}
     curated_map = load_curated_sources()
