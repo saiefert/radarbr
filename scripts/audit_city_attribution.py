@@ -12,6 +12,7 @@ Sem evidência de outro lugar a ocorrência fica (portais locais nem sempre repe
 Uso:
   python scripts/audit_city_attribution.py                 # só gera o CSV (nada é alterado)
   python scripts/audit_city_attribution.py --csv saida.csv
+  python scripts/audit_city_attribution.py --apply saida.csv   # aplica a lista (salva backup em backups/)
 """
 
 from __future__ import annotations
@@ -23,8 +24,20 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from ingest_worker import text_mentions_city
-from radarbr_lib import LayeredGeocoder, SupabaseClient, get_env, load_local_dev_vars, normalize_text
+import json
+import urllib.parse
+from datetime import datetime, timezone
+
+from ingest_worker import build_dedup_fingerprint, text_mentions_city
+from radarbr_lib import (
+    ROOT_DIR,
+    LayeredGeocoder,
+    SupabaseClient,
+    deterministic_jitter,
+    get_env,
+    load_local_dev_vars,
+    normalize_text,
+)
 
 UF_NAMES = {
     "AC": "Acre", "AL": "Alagoas", "AM": "Amazonas", "AP": "Amapá", "BA": "Bahia", "CE": "Ceará",
@@ -114,13 +127,105 @@ def other_state_cited(text: str, current_uf: str) -> str | None:
     return None
 
 
+def _title_key(titulo: str) -> str:
+    return normalize_text(titulo or "")[:80]
+
+
+def apply_cleanup(sb: SupabaseClient, csv_path: Path) -> int:
+    """Aplica a lista: move (ou funde com a mesma matéria já existente no destino) e apaga.
+    Antes, grava em backups/ todas as ocorrências e fontes afetadas, como estavam."""
+    with csv_path.open(encoding="utf-8-sig") as f:
+        plan = list(csv.DictReader(f, delimiter=";"))
+    ids = [r["id"] for r in plan]
+    occ: dict[str, dict[str, Any]] = {}
+    sources: list[dict[str, Any]] = []
+    for i in range(0, len(ids), 80):
+        chunk = ",".join(urllib.parse.quote(x, safe="") for x in ids[i : i + 80])
+        for o in sb.get_all(f"/rest/v1/occurrences?select=*&id=in.({chunk})", order="id"):
+            occ[o["id"]] = o
+        sources += sb.get_all(f"/rest/v1/occurrence_sources?select=*&occurrence_id=in.({chunk})", order="id")
+
+    backup_dir = ROOT_DIR / "backups"
+    backup_dir.mkdir(exist_ok=True)
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    backup = backup_dir / f"limpeza-cidades-{stamp}.json"
+    backup.write_text(json.dumps({"plano": plan, "occurrences": list(occ.values()), "occurrence_sources": sources},
+                                 ensure_ascii=False, default=str), encoding="utf-8")
+    print(f"Backup: {backup} ({len(occ)} ocorrências, {len(sources)} fontes)")
+
+    cities = {c["slug"]: c for c in sb.get_all("/rest/v1/cities?select=slug,nome,uf,lat,lng", order="slug")}
+    sources_by_occ: dict[str, list[dict[str, Any]]] = {}
+    for s in sources:
+        sources_by_occ.setdefault(s["occurrence_id"], []).append(s)
+    dest_titles: dict[str, dict[tuple[str, str], str]] = {}
+    moved = merged = 0
+    to_delete: list[str] = []
+    for r in plan:
+        o = occ.get(r["id"])
+        if not o:
+            continue
+        if r["acao"] == "apagar":
+            to_delete.append(o["id"])
+            continue
+        dest = r["destino"]
+        if dest not in cities:
+            continue
+        if dest not in dest_titles:
+            rows = sb.get_all(
+                f"/rest/v1/occurrences?select=id,escopo,titulo&city_slug=eq.{urllib.parse.quote(dest)}", order="id"
+            )
+            dest_titles[dest] = {(x["escopo"], _title_key(x["titulo"])): x["id"] for x in rows}
+        key = (o["escopo"], _title_key(o["titulo"]))
+        existing = dest_titles[dest].get(key)
+        if existing and existing != o["id"]:
+            # A mesma matéria já existe no destino: junta as fontes nela e apaga a cópia
+            extra = [{"occurrence_id": existing, "fonte": s.get("fonte") or "Fonte", "link": s["link"],
+                      "origem": s.get("origem") or "midia", "publicado_em": s.get("publicado_em"),
+                      "titulo": s.get("titulo")} for s in sources_by_occ.get(o["id"], []) if s.get("link")]
+            if o.get("link_principal"):
+                extra.append({"occurrence_id": existing, "fonte": (o.get("fonte_principal") or "Fonte")[:140],
+                              "link": o["link_principal"][:600], "origem": o.get("origem") or "midia",
+                              "publicado_em": o.get("data_hora_utc"), "titulo": (o.get("titulo") or "")[:280]})
+            if extra:
+                sb.upsert("occurrence_sources", "occurrence_id,link", extra, ignore_duplicates=True)
+            to_delete.append(o["id"])
+            merged += 1
+            continue
+        c = cities[dest]
+        dlat, dlng = deterministic_jitter(o["id"], 0.01)
+        sb.patch(f"/rest/v1/occurrences?id=eq.{urllib.parse.quote(o['id'], safe='')}", {
+            "city_slug": dest,
+            "cidade_nome": c["nome"],
+            "uf": c["uf"],
+            "bairro": "",
+            "lat": round(float(c["lat"]) + dlat, 6),
+            "lng": round(float(c["lng"]) + dlng, 6),
+            "precisao": "cidade",
+            "geo_fonte": "manual",
+            "dedup_fingerprint": build_dedup_fingerprint(
+                dest, o["escopo"], o.get("data_local") or "", o.get("tipo") or "", "", o.get("titulo") or ""
+            ),
+        })
+        dest_titles[dest][key] = o["id"]
+        moved += 1
+
+    for i in range(0, len(to_delete), 80):
+        chunk = ",".join(urllib.parse.quote(x, safe="") for x in to_delete[i : i + 80])
+        sb.request(f"/rest/v1/occurrences?id=in.({chunk})", method="DELETE", prefer="return=minimal")
+    print(f"Movidas: {moved} | fundidas no destino: {merged} | apagadas: {len(to_delete) - merged}")
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Lista ocorrências gravadas na cidade errada (somente leitura).")
     parser.add_argument("--csv", default="auditoria_cidades.csv", help="Arquivo de saída.")
+    parser.add_argument("--apply", default="", metavar="CSV", help="Aplica a lista revisada (move/funde/apaga).")
     args = parser.parse_args()
 
     dev_vars = load_local_dev_vars()
     sb = SupabaseClient(get_env("SUPABASE_URL", dev_vars), get_env("SUPABASE_SERVICE_ROLE_KEY", dev_vars))
+    if args.apply:
+        return apply_cleanup(sb, Path(args.apply))
     geocoder = LayeredGeocoder(sb, enable_osm=False, dry_run=True)
     cities = sb.get_all("/rest/v1/cities?select=slug,nome,uf,capital,populacao&ativa=eq.true", order="slug")
     for c in cities:

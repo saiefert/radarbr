@@ -22,3 +22,6 @@ venv/
 # OS / Editor
 .DS_Store
 Thumbs.db
+
+# Backups locais de limpezas no banco (podem conter dados de ocorrências)
+backups/
