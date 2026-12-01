@@ -119,9 +119,12 @@ def merge_group(sb: SupabaseClient, group_rows: list[dict[str, Any]], metodo: st
                     "origem": s.get("origem") or "midia", "publicado_em": s.get("publicado_em"),
                     "titulo": s.get("titulo") or (r.get("titulo") or "")[:280],
                 })
+        # O CHECK da tabela só aceita llm/heuristica/manual; a variante ("llm-pares") vai no motivo
+        metodo_db = "llm" if metodo.startswith("llm") else metodo if metodo in ("heuristica", "manual") else "heuristica"
+        detalhe = f"[{metodo}] " if metodo != metodo_db else ""
         audits.append({
-            "canonical_id": canon["id"], "merged_id": r["id"], "metodo": metodo,
-            "confianca": None, "motivo": (motivo or "")[:300],
+            "canonical_id": canon["id"], "merged_id": r["id"], "metodo": metodo_db,
+            "confianca": None, "motivo": (detalhe + (motivo or ""))[:300],
             "snapshot_json": {"occurrence": r, "sources": src_by_occ.get(r["id"], [])},
         })
 
