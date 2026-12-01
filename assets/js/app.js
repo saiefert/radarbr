@@ -3244,7 +3244,7 @@
     el.weatherModal.hidden = true;
   }
 
-  // Legenda flutuante: tipos da camada ativa (com contagem), precisão do local e destaques do mapa
+  // Legenda flutuante: precisão do local dos pinos da camada ativa (com contagem)
   const LEGEND_OPEN_KEY = "radarbr_legend_open";
 
   function isLegendOpen() {
@@ -3288,7 +3288,6 @@
     el.mapLegend.hidden = false;
 
     const dom = getActiveDomain();
-    const isForward = FORWARD_KINDS.has(dom.kind);
     const open = isLegendOpen();
     const chevron = `<svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="${open ? "M5.5 12.5L10 8l4.5 4.5" : "M5.5 8L10 12.5 14.5 8"}" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
     const head = `
@@ -3303,86 +3302,27 @@
       return;
     }
 
-    const items = state.showPointsLayer ? getReportItems({ ignoreBairro: true }) : [];
-    const byType = new Map();
+    if (!state.showPointsLayer) {
+      el.mapLegend.innerHTML = `${head}<div class="map-legend__body"><p class="map-legend__empty">Pinos ocultos: ligue "Pontos" no canto do mapa.</p></div>`;
+      return;
+    }
     const prec = { rua: 0, bairro: 0, cidade: 0 };
-    let live = 0;
-    let outside = 0;
-    for (const it of items) {
-      const meta = getTypeMeta(it.kind, it.tipo);
-      const entry = byType.get(meta.id) || { meta, n: 0 };
-      entry.n++;
-      byType.set(meta.id, entry);
-      prec[it.precisao in prec ? it.precisao : "bairro"]++;
-      if (isForward ? isEventActiveNow(it) : isEventRecent(it)) live++;
-      if (state.selectedBairro && it.bairroNorm !== state.selectedBairro) outside++;
-    }
-
-    const types = [...byType.values()].sort((a, b) => b.n - a.n);
-    const typesHtml = !state.showPointsLayer
-      ? `<p class="map-legend__empty">Pinos ocultos: ligue "Pontos" no canto do mapa.</p>`
-      : types.length
-      ? `<ul class="map-legend__grid">${types
-          .map(
-            (t) =>
-              `<li>${legendPin(t.meta.color, t.meta.icon, "radar-pin--mini")}<span>${escapeHtml(t.meta.label)}</span><b>${t.n}</b></li>`
-          )
-          .join("")}</ul>`
-      : `<p class="map-legend__empty">Nenhum pino no período escolhido.</p>`;
-
-    const precHtml = `<ul class="map-legend__list">
-      ${legendRow(legendPin(dom.color, dom.icon), "Local exato", "Rua, endereço ou local citado na notícia", prec.rua)}
-      ${legendRow(legendPin(dom.color, dom.icon, "radar-pin--approx"), "Bairro aproximado", "Algum ponto do bairro citado, não o endereço", prec.bairro)}
-      ${legendRow(
-        legendPin(dom.color, dom.icon, "radar-pin--approx radar-pin--cidade"),
-        "Só a cidade",
-        "A notícia não diz o bairro: o pino fica perto do centro e não indica o bairro onde cai",
-        prec.cidade
-      )}
-    </ul>`;
-
-    const marks = [];
-    if (state.showPointsLayer) {
-      marks.push(
-        legendRow(
-          legendPin(dom.color, dom.icon, isForward ? "radar-pin--active" : "radar-pin--recent"),
-          isForward ? escapeHtml(dom.activeLabel || "Hoje") : `Últimas ${RECENT_HOURS_THRESHOLD} h`,
-          isForward ? "Acontece hoje" : "Registro recente",
-          live
-        )
-      );
-      if (state.selectedBairro) {
-        marks.push(
-          legendRow(
-            legendPin(dom.color, dom.icon, "radar-pin--outside"),
-            "Fora do bairro escolhido",
-            "Não cita o bairro; fica apagado só para contexto",
-            outside
-          )
-        );
-      }
-    }
-    if (state.showBairrosLayer) {
-      marks.push(`
-        <li class="map-legend__row">
-          <span class="map-legend__sample"><span class="map-legend__scale" aria-hidden="true"><i style="background:rgba(148,163,184,.25);border-color:#94a3b8"></i><i style="background:rgba(71,85,105,.3);border-color:#475569"></i><i style="background:rgba(180,83,9,.35);border-color:#b45309"></i><i style="background:rgba(153,27,27,.4);border-color:#991b1b"></i></span></span>
-          <span class="map-legend__txt"><strong>Cor dos bairros</strong><small>Quantas notícias citam o bairro: cinza nenhuma, vermelho mais</small></span>
-        </li>`);
-    }
-    if (state.selectedBairro) {
-      marks.push(`
-        <li class="map-legend__row">
-          <span class="map-legend__sample"><span class="map-legend__outline" aria-hidden="true"></span></span>
-          <span class="map-legend__txt"><strong>Bairro escolhido</strong><small>Contorno azul; desmarque em "Mostrar tudo"</small></span>
-        </li>`);
-    }
+    for (const it of getReportItems({ ignoreBairro: true })) prec[it.precisao in prec ? it.precisao : "bairro"]++;
 
     el.mapLegend.innerHTML = `
       ${head}
       <div class="map-legend__body">
-        ${state.showPointsLayer ? `<section><h4>Precisão do local</h4>${precHtml}</section>` : ""}
-        ${marks.length ? `<section><h4>Destaques</h4><ul class="map-legend__list">${marks.join("")}</ul></section>` : ""}
-        <section><h4>Tipos no mapa</h4>${typesHtml}</section>
+        <h4>Precisão do local</h4>
+        <ul class="map-legend__list">
+          ${legendRow(legendPin(dom.color, dom.icon), "Local exato", "Rua, endereço ou local citado na notícia", prec.rua)}
+          ${legendRow(legendPin(dom.color, dom.icon, "radar-pin--approx"), "Bairro aproximado", "Algum ponto do bairro citado, não o endereço", prec.bairro)}
+          ${legendRow(
+            legendPin(dom.color, dom.icon, "radar-pin--approx radar-pin--cidade"),
+            "Só a cidade",
+            "A notícia não diz o bairro: o pino fica perto do centro e não indica o bairro onde cai",
+            prec.cidade
+          )}
+        </ul>
       </div>`;
   }
 
