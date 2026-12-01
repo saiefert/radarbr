@@ -6,9 +6,12 @@ Fontes oficiais e estruturadas (levantamento de 2026-12-01; as demais concession
 publicam consulta):
   - Sanepar (água, PR): mapa público de paradas (ArcGIS), uma feição por parada com o POLÍGONO da área afetada,
     previsão de início/fim/normalização, situação e motivo.
+  - Celesc (energia, SC): avisos de desligamento por município (formulário sem captcha), com bairro, ruas e
+    faixa de numeração, início e fim.
 
-Cada parada vira uma ocorrência na cidade coberta onde cai a maior parte da área, com a lista de bairros
+Sanepar: cada parada vira uma ocorrência na cidade coberta onde cai a maior parte da área, com a lista de bairros
 afetados (cruzando o polígono com os desenhos dos bairros) e o desenho simplificado da área.
+Celesc: desligamentos com a mesma causa e horário no município viram uma ocorrência com os bairros e as ruas.
 
 Uso:
   python scripts/ingest_utility_outages.py --dry-run   # baixa, cruza e mostra, sem gravar
@@ -18,15 +21,26 @@ Uso:
 from __future__ import annotations
 
 import argparse
+import hashlib
+import html
 import json
 import math
+import re
 import sys
+import time
 import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta, timezone
 from typing import Any, Iterable
 
-from radarbr_lib import DEFAULT_USER_AGENT, SupabaseClient, get_env, load_local_dev_vars, load_monitored_cities
+from radarbr_lib import (
+    DEFAULT_USER_AGENT,
+    SupabaseClient,
+    get_env,
+    load_local_dev_vars,
+    load_monitored_cities,
+    normalize_text,
+)
 
 SANEPAR_QUERY_URL = "https://server.sanepar.com.br/server/rest/services/Agua/manobras_site/MapServer/0/query"
 SANEPAR_PUBLIC_LINK = "https://www.sanepar.com.br/esta-sem-agua"
@@ -39,7 +53,7 @@ BRT = timezone(timedelta(hours=-3))  # Paraná: horário de Brasília, sem horá
 SANEPAR_SITUACAO = {1: "programada", 2: "em andamento", 3: "concluída"}
 MAX_DURATION_HOURS = 72  # cadastros de "obra" que duram anos não são corte de água
 WINDOW_PAST_DAYS = 2
-WINDOW_FUTURE_DAYS = 15
+WINDOW_FUTURE_DAYS = 7  # Celesc publica ~2 semanas: só o que vale para os próximos dias
 SAMPLE_GRID = 24  # 24 x 24 pontos sobre a área: bairros e município pela fração da área
 MIN_BAIRRO_SHARE = 0.04  # bairro com menos de 4% da área (raspão de borda) não entra na lista
 
@@ -323,6 +337,187 @@ def build_sanepar_row(feat: dict[str, Any], index: AreaIndex, now: datetime) -> 
     }
 
 
+# ---------------------------------------------------------------------------------------------- Celesc
+
+CELESC_URL = "https://avisodesligamento.celesc.com.br/"
+CELESC_PUBLIC_LINK = "https://www.celesc.com.br/avisos-de-desligamentos"
+_CELESC_BAIRRO_RE = re.compile(
+    r"<strong>\s*Bairro\s*:\s*(.*?)<BR>\s*</strong>(.*?)(?=<HR>|</pre>|<strong>\s*Bairro\s*:)", re.S | re.I
+)
+_CELESC_CAUSA_RE = re.compile(r"Causa\s*:\s*(.*?)</font>", re.S | re.I)
+_CELESC_END_RE = re.compile(
+    r"End\.:\s*(.*?),\s*a partir do numero\s*(\d+)\s*ate\s*(\d+)\s*</font>\s*<BR>\s*"
+    r"Inicio:\s*(\d{2}/\d{2}/\d{4} \d{2}:\d{2})\s*Final:\s*(\d{2}/\d{2}/\d{4} \d{2}:\d{2})",
+    re.S | re.I,
+)
+_STOP = {"de", "da", "do", "das", "dos", "e"}
+_STREET_PREFIX = {"R": "R.", "AV": "Av.", "TV": "Tv.", "SV": "Servidão", "RD": "Rod.", "EST": "Estr.", "AL": "Al.", "PC": "Pç."}
+
+
+def celesc_key(name: str) -> str:
+    """Nome do município como a Celesc escreve ("BALN. CAMBORIU", "S.FRANCISCO DO SUL") -> chave normalizada."""
+    return normalize_text(name.upper().replace("BALN.", "BALNEARIO ").replace("S.", "SAO "))
+
+
+def _title(s: str, lead: bool = True) -> str:
+    """Capitaliza as palavras; preposições ficam minúsculas (também no começo quando lead=False: 'R. das ...')."""
+    words = " ".join(s.split()).lower().split(" ")
+    return " ".join(w if (w in _STOP and (i or not lead)) else w[:1].upper() + w[1:] for i, w in enumerate(words) if w)
+
+
+def _street(raw: str) -> str:
+    parts = " ".join(raw.split()).split(" ", 1)
+    if len(parts) == 2 and parts[0].upper() in _STREET_PREFIX:
+        return f"{_STREET_PREFIX[parts[0].upper()]} {_title(parts[1], lead=False)}"
+    return _title(raw)
+
+
+def _causa(raw: str) -> tuple[str, bool]:
+    """'- PROG. - MANUTENC?O PREVENTIVA' -> ('manutenção preventiva', programado). O site perde o 'ÇÃ'."""
+    text = html.unescape(re.sub(r"<[^>]+>", " ", raw))
+    programado = "PROG" in text.upper()
+    text = re.sub(r"^[\s\-]*(PROG\.?)?[\s\-]*", "", text, flags=re.I).strip(" -")
+    text = text.lower().replace("c?o", "ção").replace("c?es", "ções").replace("?", "")
+    return " ".join(text.split()), programado
+
+
+_ABBREV = {"JD": "JARDIM", "LT": "LOTEAMENTO", "PQ": "PARQUE", "RES": "RESIDENCIAL", "VL": "VILA", "CJ": "CONJUNTO",
+           "STA": "SANTA", "STO": "SANTO", "PRQ": "PARQUE", "LOT": "LOTEAMENTO"}
+
+
+def clean_celesc_bairro(raw: str, city_name: str = "") -> str:
+    """'REAL PARQUE - S J', 'AREA INDUSTRIAL LAG*', 'CENTRO-LAG*', 'PALHOCA - CENTRO', 'JD ELDORADO' ->
+    'REAL PARQUE', 'AREA INDUSTRIAL', 'CENTRO', 'CENTRO', 'JARDIM ELDORADO' (siglas da cidade e prefixo saem)."""
+    text = re.sub(r"[\s-]*\b[A-Z]{1,4}\*", " ", html.unescape(raw).upper())  # sigla marcada com * ("LAG*")
+    city = normalize_text(city_name)
+    parts = [p.strip() for p in re.split(r"\s*-\s*", text) if p.strip()]
+    keep = [p for p in parts if len(p.replace(" ", "")) > 3 and normalize_text(p) != city] or parts[:1]
+    words = " ".join(keep).split()
+    return " ".join(_ABBREV.get(w, w) for w in words)
+
+
+def parse_celesc(page: str, city_name: str = "") -> list[dict[str, Any]]:
+    """Página de um município -> uma linha por rua: bairro, causa, rua, faixa de números, início e fim."""
+    out = []
+    for raw_bairro, body in _CELESC_BAIRRO_RE.findall(page):
+        bairro = clean_celesc_bairro(raw_bairro, city_name)
+        m = _CELESC_CAUSA_RE.search(body)
+        causa, programado = _causa(m.group(1)) if m else ("", False)
+        for rua, de, ate, ini, fim in _CELESC_END_RE.findall(body):
+            out.append({"bairro": bairro, "causa": causa, "programado": programado, "rua": _street(rua),
+                        "de": int(de), "ate": int(ate), "ini": _parse_br(ini), "fim": _parse_br(fim)})
+    return [r for r in out if r["ini"] and r["fim"]]
+
+
+def _name_tokens(s: str) -> list[str]:
+    return [t for t in normalize_text(s).split() if t not in _STOP]
+
+
+def match_neighbourhood(raw: str, candidates: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """Bairro abreviado da Celesc ('ARMACAO PANT SUL') -> bairro do banco ('Armação do Pântano do Sul'):
+    igual, ou cada palavra da Celesc é começo de uma palavra do nome (o nome mais curto vence)."""
+    key = normalize_text(raw)
+    tokens = _name_tokens(raw)
+    best, best_extra = None, 99
+    for c in candidates:
+        for name in c["names"]:
+            if normalize_text(name) == key:
+                return c
+            ct = _name_tokens(name)
+            if not tokens or not ct:
+                continue
+            pool = list(ct)
+            ok = True
+            for t in tokens:
+                hit = next((x for x in pool if x.startswith(t)), None)
+                if hit is None:
+                    ok = False
+                    break
+                pool.remove(hit)
+            if ok and len(pool) < best_extra:
+                best, best_extra = c, len(pool)
+    return best
+
+
+def build_celesc_rows(city: dict[str, Any], entries: list[dict[str, Any]], candidates: list[dict[str, Any]],
+                      now: datetime) -> list[dict[str, Any]]:
+    """Um desligamento = mesma causa e mesmo horário no município, com os bairros e as ruas atingidas."""
+    jobs: dict[tuple, list[dict[str, Any]]] = {}
+    for e in entries:
+        if now - timedelta(days=WINDOW_PAST_DAYS) <= e["ini"] <= now + timedelta(days=WINDOW_FUTURE_DAYS):
+            jobs.setdefault((e["ini"], e["fim"], e["causa"], e["programado"]), []).append(e)
+    rows = []
+    for (ini, fim, causa, programado), items in sorted(jobs.items(), key=lambda kv: kv[0][0]):
+        bairros: list[str] = []
+        located = None
+        for e in items:
+            hit = match_neighbourhood(e["bairro"], candidates)
+            name = hit["display"] if hit else _title(e["bairro"])
+            if name not in bairros:
+                bairros.append(name)
+            if hit and located is None:
+                located = hit
+        ruas = []
+        for e in items:
+            faixa = f"nº {e['de']} a {e['ate']}" if e["ate"] > e["de"] else (f"nº {e['de']}" if e["de"] else "")
+            label = f"{e['rua']} ({faixa})" if faixa else e["rua"]
+            if label not in ruas:
+                ruas.append(label)
+        onde = f"em {_join_names(bairros)}" + (f" de {city['nome']}" if len(bairros) > 3 else "")
+        titulo = f"Desligamento {'programado ' if programado else ''}de energia {onde}"
+        dia = ini.strftime("%d/%m")
+        horario = f"das {ini.strftime('%H:%M')} às {fim.strftime('%H:%M')} de {dia}" if fim.date() == ini.date() \
+            else f"de {ini.strftime('%d/%m %H:%M')} a {fim.strftime('%d/%m %H:%M')}"
+        resumo = (
+            f"{(causa or 'desligamento').capitalize()} {horario}. "
+            f"Ruas: {'; '.join(ruas[:8])}{f' e mais {len(ruas) - 8}' if len(ruas) > 8 else ''}. "
+            "A Celesc avisa que o desligamento pode ser cancelado com tempo ruim. Fonte: avisos de desligamento da Celesc."
+        )
+        digest = hashlib.md5(f"{causa}|{programado}".encode()).hexdigest()[:6]
+        rows.append({
+            "id": f"celesc-{city['slug']}-{ini.strftime('%Y%m%d%H%M')}-{fim.strftime('%Y%m%d%H%M')}-{digest}",
+            "city_slug": city["slug"],
+            "escopo": "servicos",
+            "esfera": "municipal",
+            "tipo": "falta_energia",
+            "titulo": titulo[:280],
+            "resumo": resumo[:1200],
+            "data_hora_utc": ini.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "data_local": ini.strftime("%Y-%m-%d"),
+            "hora_local": ini.strftime("%H:%M"),
+            "data_fim_local": fim.strftime("%Y-%m-%d"),
+            "hora_fim_local": fim.strftime("%H:%M"),
+            "cidade_nome": city["nome"],
+            "uf": "SC",
+            "bairro": bairros[0] if bairros else "",
+            "bairros_afetados": bairros,
+            "area_json": None,
+            "endereco": ruas[0][:300] if len(ruas) == 1 else "",
+            "lat": located["lat"] if located else city.get("lat"),
+            "lng": located["lng"] if located else city.get("lng"),
+            "precisao": "bairro" if located else "cidade",
+            "geo_fonte": "manual",
+            "origem": "concessionaria",
+            "fonte_principal": "Celesc",
+            "link_principal": CELESC_PUBLIC_LINK,
+            "extra_json": {"celesc": {"ruas": len(ruas), "causa": causa}},
+        })
+    return rows
+
+
+def _http_text(url: str, data: dict[str, str] | None = None, timeout: int = 40) -> str:
+    body = urllib.parse.urlencode(data).encode() if data else None
+    req = urllib.request.Request(url, data=body, headers={"User-Agent": DEFAULT_USER_AGENT})
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return resp.read().decode("latin-1", errors="replace")
+
+
+def fetch_celesc_options() -> dict[str, str]:
+    """Municípios do formulário (só aparecem os que têm desligamento programado) -> valor a enviar."""
+    page = _http_text(CELESC_URL)
+    return {celesc_key(v): v for v in re.findall(r'<option value="([^"]+)"', page) if v.strip()}
+
+
 # ---------------------------------------------------------------------------------------------- main
 
 
@@ -340,6 +535,45 @@ def fetch_muni_geoms(cities: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
     return out
 
 
+def collect_sanepar(sb: SupabaseClient, monitored: list[dict[str, Any]], now: datetime) -> tuple[list[dict[str, Any]], int]:
+    cities_pr = [c for c in monitored if c.get("uf") == "PR"]
+    muni = fetch_muni_geoms(cities_pr)
+    slugs = ",".join(c["slug"] for c in cities_pr)
+    nbs = sb.get_all(
+        f"/rest/v1/neighborhoods?select=city_slug,nome_exibicao,polygon_json&city_slug=in.({slugs})&polygon_json=not.is.null",
+        order="id",
+    ) if slugs else []
+    index = AreaIndex(cities_pr, muni, nbs)
+    feats = fetch_sanepar()
+    rows = [r for r in (build_sanepar_row(f, index, now) for f in feats) if r]
+    print(f"Sanepar: {len(feats)} paradas no mapa | {len(rows)} nas {len(cities_pr)} cidades cobertas do PR e na janela")
+    return rows, len(feats)
+
+
+def collect_celesc(sb: SupabaseClient, monitored: list[dict[str, Any]], now: datetime) -> tuple[list[dict[str, Any]], int]:
+    cities_sc = {normalize_text(c["nome"]): c for c in monitored if c.get("uf") == "SC"}
+    options = fetch_celesc_options()
+    targets = [(cities_sc[k], v) for k, v in options.items() if k in cities_sc]
+    rows: list[dict[str, Any]] = []
+    lidos = 0
+    for city, value in targets:
+        time.sleep(1.0)  # uma consulta por segundo: o sistema da Celesc é simples
+        entries = parse_celesc(_http_text(CELESC_URL, {"munic": value, "Submit": "OK"}), city["nome"])
+        lidos += len(entries)
+        nbs = sb.get_all(
+            f"/rest/v1/neighborhoods?select=nome_exibicao,nome_normalizado,aliases,lat,lng&city_slug=eq.{city['slug']}",
+            order="id",
+        )
+        candidates = [
+            {"display": n["nome_exibicao"], "lat": n["lat"], "lng": n["lng"],
+             "names": [n["nome_exibicao"], n["nome_normalizado"], *(n.get("aliases") or [])]}
+            for n in nbs
+        ]
+        rows += build_celesc_rows(city, entries, candidates, now)
+    print(f"Celesc: {len(targets)} cidades cobertas com aviso | {lidos} ruas | {len(rows)} desligamentos na janela")
+    return rows, lidos
+
+
 NEW_COLUMNS = ("bairros_afetados", "area_json")
 
 
@@ -352,6 +586,24 @@ def upsert_rows(sb: SupabaseClient, rows: list[dict[str, Any]]) -> None:
             raise
         print("  [aviso] colunas bairros_afetados/area_json ausentes: aplique o supabase/schema.sql. Gravando sem elas.")
         sb.upsert("occurrences", "id", [{k: v for k, v in r.items() if k not in NEW_COLUMNS} for r in rows])
+
+
+def remove_cancelled(sb: SupabaseClient, fetched: dict[str, set[str]], now: datetime) -> int:
+    """Corte futuro que sumiu da fonte foi cancelado (a Celesc cancela com tempo ruim; a Sanepar tira do mapa).
+    Só olha as fontes que responderam nesta execução e só o que ainda não começou."""
+    removed = 0
+    now_utc = now.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    for prefix, seen in fetched.items():
+        stored = sb.get_all(
+            f"/rest/v1/occurrences?select=id&origem=eq.concessionaria&id=like.{prefix}*&data_hora_utc=gt.{now_utc}",
+            order="id",
+        )
+        gone = [r["id"] for r in stored if r["id"] not in seen]
+        for i in range(0, len(gone), 80):
+            chunk = ",".join(urllib.parse.quote(x, safe="") for x in gone[i : i + 80])
+            sb.request(f"/rest/v1/occurrences?id=in.({chunk})", method="DELETE", prefer="return=minimal")
+        removed += len(gone)
+    return removed
 
 
 def main() -> int:
@@ -369,24 +621,26 @@ def main() -> int:
     sb = SupabaseClient(sb_url, sb_key)
     now = datetime.now(BRT)
 
-    cities_pr = [c for c in load_monitored_cities(sb, args.min_pop) if c.get("uf") == "PR"]
-    print(f"Sanepar: {len(cities_pr)} cidades do PR monitoradas; baixando malhas do IBGE e bairros...")
-    muni = fetch_muni_geoms(cities_pr)
-    slugs = ",".join(c["slug"] for c in cities_pr)
-    nbs = sb.get_all(
-        f"/rest/v1/neighborhoods?select=city_slug,nome_exibicao,polygon_json&city_slug=in.({slugs})&polygon_json=not.is.null",
-        order="id",
-    ) if slugs else []
-    index = AreaIndex(cities_pr, muni, nbs)
+    monitored = load_monitored_cities(sb, args.min_pop)
+    rows: list[dict[str, Any]] = []
+    lidos = 0
+    erros: list[str] = []
+    fetched: dict[str, set[str]] = {}  # prefixo do id -> ids vistos agora (só das fontes que responderam)
+    for name, collect in (("Sanepar", collect_sanepar), ("Celesc", collect_celesc)):
+        try:
+            got, read = collect(sb, monitored, now)
+        except Exception as exc:  # uma concessionária fora do ar não impede a outra
+            erros.append(f"{name}: {str(exc)[:200]}")
+            print(f"  [erro] {name}: {str(exc)[:200]}")
+            continue
+        rows += got
+        fetched[f"{name.lower()}-"] = {r["id"] for r in got}
+        lidos += read
+        for r in got:
+            n = len(r["bairros_afetados"])
+            print(f"  + {r['city_slug']:24s} {r['data_local']} {r['hora_local']} | {n:2d} bairro(s) | {r['titulo'][:90]}")
 
-    feats = fetch_sanepar()
-    rows = [r for r in (build_sanepar_row(f, index, now) for f in feats) if r]
-    print(f"Sanepar: {len(feats)} paradas no mapa | {len(rows)} nas cidades cobertas e na janela de datas")
-    for r in rows:
-        n = len(r["bairros_afetados"])
-        print(f"  + {r['city_slug']:24s} {r['data_local']} {r['hora_local']} | {n:2d} bairro(s) | {r['titulo'][:90]}")
-
-    if args.dry_run or not rows:
+    if args.dry_run or not fetched:
         return 0
 
     run_id = None
@@ -399,7 +653,11 @@ def main() -> int:
     except Exception:
         pass
     try:
-        upsert_rows(sb, rows)
+        if rows:
+            upsert_rows(sb, rows)
+        cancelados = remove_cancelled(sb, fetched, now)
+        if cancelados:
+            print(f"  removidos (cancelados ou retirados pela concessionária): {cancelados}")
     except Exception as exc:
         status = "error"
         print(f"Erro ao gravar no Supabase: {str(exc)[:300]}", file=sys.stderr)
@@ -410,7 +668,7 @@ def main() -> int:
                 sb.patch(f"/rest/v1/ingestion_runs?run_id=eq.{run_id}", {
                     "status": status,
                     "finished_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-                    "itens_lidos": len(feats), "itens_llm": 0, "novos": len(rows), "duplicados": 0,
+                    "itens_lidos": lidos, "itens_llm": 0, "novos": len(rows), "duplicados": 0, "erros_json": erros,
                 })
             except Exception:
                 pass

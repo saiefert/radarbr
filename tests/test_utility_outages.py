@@ -107,6 +107,78 @@ class SaneparRowTests(unittest.TestCase):
         self.assertIsNone(uo.build_sanepar_row(old, INDEX, NOW))
 
 
+CELESC_PAGE = """<pre>
+  <strong>Bairro : ACORES - FNS<BR></strong>  <font color="green">Causa :  - PROG. - MANUTENC?O PREVENTIVA</font><BR>   <font color="blue">End.: R DAS BAUXITAS, a partir do numero 0 ate 500</font><BR>     Inicio: 03/12/2026 13:30           Final: 03/12/2026 17:30<BR>   <font color="blue">End.: R  JULIAO BENJAMIN DA LAPA, a partir do numero 0 ate 425</font><BR>     Inicio: 03/12/2026 13:30           Final: 03/12/2026 17:30<BR><HR><strong>Bairro : ARMACAO PANT SUL-FNS<BR></strong>  <font color="green">Causa :  - PROG. - MANUTENC?O PREVENTIVA</font><BR>   <font color="blue">End.: RD  FRANCISCO THOMAZ DOS SANTOS, a partir do numero 0 ate 5423</font><BR>     Inicio: 03/12/2026 13:30           Final: 03/12/2026 17:30<BR><HR><strong>Bairro : BARRA DA LAGOA - FNS<BR></strong>  <font color="green">Causa :  - ALTERAC?O PARA AMPLIAC?O</font><BR>   <font color="blue">End.: TV  ANTONIO JACINTO MARTINS, a partir do numero 135 ate 135</font><BR>     Inicio: 20/12/2026 12:00           Final: 20/12/2026 18:00<BR></pre>"""
+
+FLORIPA = {"slug": "florianopolis-sc", "nome": "Florianópolis", "uf": "SC", "lat": -27.59, "lng": -48.54}
+FLORIPA_BAIRROS = [
+    {"display": "Armação do Pântano do Sul", "lat": -27.74, "lng": -48.51, "names": ["Armação do Pântano do Sul"]},
+    {"display": "Pântano do Sul", "lat": -27.77, "lng": -48.51, "names": ["Pântano do Sul"]},
+    {"display": "Açores", "lat": -27.78, "lng": -48.52, "names": ["Açores", "acores"]},
+]
+
+
+class CelescTests(unittest.TestCase):
+    def test_neighbourhood_names_lose_city_codes_and_abbreviations(self) -> None:
+        cases = {
+            ("REAL PARQUE - S J", "São José"): "REAL PARQUE",
+            ("AREA INDUSTRIAL LAG*", "Lages"): "AREA INDUSTRIAL",
+            ("CENTRO-LAG*", "Lages"): "CENTRO",
+            ("PALHOCA - CENTRO", "Palhoça"): "CENTRO",
+            ("JD ELDORADO", "Palhoça"): "JARDIM ELDORADO",
+            ("ARMACAO PANT SUL-FNS", "Florianópolis"): "ARMACAO PANT SUL",
+        }
+        for (raw, city), expected in cases.items():
+            self.assertEqual(uo.clean_celesc_bairro(raw, city), expected, raw)
+
+    def test_abbreviated_name_matches_the_full_neighbourhood(self) -> None:
+        self.assertEqual(uo.match_neighbourhood("ARMACAO PANT SUL", FLORIPA_BAIRROS)["display"], "Armação do Pântano do Sul")
+        self.assertEqual(uo.match_neighbourhood("ACORES", FLORIPA_BAIRROS)["display"], "Açores")
+        self.assertIsNone(uo.match_neighbourhood("AREIAS CAMPECHE", FLORIPA_BAIRROS))
+
+    def test_same_cause_and_time_make_one_outage_with_all_neighbourhoods(self) -> None:
+        entries = uo.parse_celesc(CELESC_PAGE, "Florianópolis")
+        self.assertEqual(len(entries), 4)
+        self.assertEqual(entries[0]["causa"], "manutenção preventiva")
+        self.assertEqual(entries[0]["rua"], "R. das Bauxitas")
+        rows = uo.build_celesc_rows(FLORIPA, entries, FLORIPA_BAIRROS, NOW)
+        self.assertEqual(len(rows), 1)  # o de 20/12 está fora da janela de 7 dias
+        row = rows[0]
+        self.assertEqual(row["titulo"], "Desligamento programado de energia em Açores e Armação do Pântano do Sul")
+        self.assertEqual(row["bairros_afetados"], ["Açores", "Armação do Pântano do Sul"])
+        self.assertEqual((row["tipo"], row["origem"], row["fonte_principal"]), ("falta_energia", "concessionaria", "Celesc"))
+        self.assertEqual((row["hora_local"], row["hora_fim_local"]), ("13:30", "17:30"))
+        self.assertEqual((row["lat"], row["precisao"]), (-27.78, "bairro"))
+        self.assertIn("R. das Bauxitas (nº 0 a 500)", row["resumo"])
+        self.assertEqual(row["id"], uo.build_celesc_rows(FLORIPA, entries, FLORIPA_BAIRROS, NOW)[0]["id"])  # id estável
+
+
+class CancelledTests(unittest.TestCase):
+    def test_future_outage_missing_from_the_source_is_removed(self) -> None:
+        deleted = []
+
+        class FakeSb:
+            def get_all(self, path, order):
+                self.path = path
+                return [{"id": "celesc-a"}, {"id": "celesc-b"}]
+
+            def request(self, path, method, prefer):
+                deleted.append(path)
+
+        sb = FakeSb()
+        self.assertEqual(uo.remove_cancelled(sb, {"celesc-": {"celesc-a"}}, NOW), 1)
+        self.assertIn("id=like.celesc-*", sb.path)
+        self.assertIn("data_hora_utc=gt.2026-12-01T15:00:00Z", sb.path)  # só o que ainda não começou
+        self.assertEqual(deleted, ["/rest/v1/occurrences?id=in.(celesc-b)"])
+
+    def test_source_that_failed_is_left_alone(self) -> None:
+        class FakeSb:
+            def get_all(self, *a, **k):
+                raise AssertionError("não deveria consultar")
+
+        self.assertEqual(uo.remove_cancelled(FakeSb(), {}, NOW), 0)
+
+
 class UpsertFallbackTests(unittest.TestCase):
     def test_rows_are_written_without_new_columns_before_the_schema_update(self) -> None:
         calls = []

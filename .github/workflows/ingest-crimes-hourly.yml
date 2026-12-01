@@ -165,7 +165,7 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Executar coleta das concessionárias (Sanepar)
+      - name: Executar coleta das concessionárias (Sanepar e Celesc)
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
