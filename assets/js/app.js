@@ -1504,15 +1504,63 @@
   }
 
   // ==================== NATIONAL OVERVIEW (PROGRESSIVE ZOOM: UF -> CITY) ====================
-  // Single-domain ring (never mixes layers): ring colour = active domain colour
-  function buildDonutRingSvg(color, size = 40) {
+  // Ring split by category (never mixes layers: only the active domain's categories).
+  // segments = [{ color, n }]; one segment draws a full ring.
+  function buildDonutRingSvg(segments, size = 40) {
     const r = 16;
-    return `<svg viewBox="0 0 40 40" width="${size}" height="${size}" aria-hidden="true"><circle cx="20" cy="20" r="14.5" fill="#0f172a"/><circle cx="20" cy="20" r="${r}" fill="none" stroke="${color}" stroke-width="3.6"/></svg>`;
+    const circ = 2 * Math.PI * r;
+    const total = segments.reduce((s, seg) => s + seg.n, 0) || 1;
+    const gap = segments.length > 1 ? 0.9 : 0;
+    let offset = 0;
+    const arcs = segments
+      .map((seg) => {
+        const len = Math.max((seg.n / total) * circ - gap, 0.6);
+        const arc = `<circle cx="20" cy="20" r="${r}" fill="none" stroke="${seg.color}" stroke-width="3.6" stroke-dasharray="${len.toFixed(2)} ${(circ - len).toFixed(2)}" stroke-dashoffset="${(-offset).toFixed(2)}"/>`;
+        offset += (seg.n / total) * circ;
+        return arc;
+      })
+      .join("");
+    return `<svg viewBox="0 0 40 40" width="${size}" height="${size}" aria-hidden="true"><circle cx="20" cy="20" r="14.5" fill="#0f172a"/><g transform="rotate(-90 20 20)">${arcs}</g></svg>`;
   }
 
-  // Overview rows carry one count column per domain (crimes, transito, eventos, servicos, clima)
+  // Counts per category of the active domain, honouring the category filter. Rows from an older
+  // get_national_overview (no `tipos` column) fall back to the domain total.
+  function getOverviewBreakdown(row, kind = state.activeDomainTab) {
+    const dom = getDomain(kind);
+    const out = new Map();
+    const tipos = row?.tipos;
+    if (!tipos || typeof tipos !== "object") {
+      const n = Number(row?.[kind]) || 0;
+      if (n > 0 && !state.noneSelected && !hasTypeFocus()) out.set(dom.fallback, n);
+      return out;
+    }
+    for (const [key, n] of Object.entries(tipos)) {
+      const sep = key.indexOf(":");
+      if (key.slice(0, sep) !== dom.escopo) continue;
+      const meta = getTypeMeta(kind, key.slice(sep + 1));
+      const tipo = meta?.id || dom.fallback;
+      if (!isTypeAllowed(kind, tipo)) continue;
+      out.set(tipo, (out.get(tipo) || 0) + (Number(n) || 0));
+    }
+    return out;
+  }
+
   function getOverviewCount(row, kind = state.activeDomainTab) {
-    return Number(row?.[kind]) || 0;
+    let total = 0;
+    for (const n of getOverviewBreakdown(row, kind).values()) total += n;
+    return total;
+  }
+
+  function breakdownSegments(breakdown, kind = state.activeDomainTab) {
+    const dom = getDomain(kind);
+    return [...breakdown.entries()]
+      .filter(([, n]) => n > 0)
+      .sort((a, b) => b[1] - a[1])
+      .map(([tipo, n]) => ({ color: getTypeMeta(kind, tipo)?.color || dom.color, n }));
+  }
+
+  function mergeBreakdown(into, from) {
+    for (const [tipo, n] of from) into.set(tipo, (into.get(tipo) || 0) + n);
   }
 
   function renderNationalOverviewLayer() {
@@ -1540,13 +1588,17 @@
             lng: meta[2],
             total: 0,
             citiesCount: 0,
+            breakdown: new Map(),
           });
         }
-        const cnt = getOverviewCount(r);
+        const bd = getOverviewBreakdown(r);
+        let cnt = 0;
+        for (const n of bd.values()) cnt += n;
         if (cnt <= 0) continue;
         const b = byUf.get(uf);
         b.total += cnt;
         b.citiesCount += 1;
+        mergeBreakdown(b.breakdown, bd);
       }
 
       for (const ufItem of byUf.values()) {
@@ -1557,7 +1609,7 @@
           html: `
             <div class="overview-ring" title="${escapeHtml(ufItem.nome)}: ${ufItem.total} ${escapeHtml(dom.noun)} em ${ufItem.citiesCount} ${ufItem.citiesCount === 1 ? "cidade" : "cidades"}">
               <div class="overview-ring__circle" style="width:${size}px;height:${size}px">
-                ${buildDonutRingSvg(dom.color, size)}
+                ${buildDonutRingSvg(breakdownSegments(ufItem.breakdown), size)}
                 <span class="overview-ring__num">${ufItem.total}</span>
               </div>
               <span class="overview-ring__label">${escapeHtml(ufItem.nome)}</span>
@@ -1573,7 +1625,9 @@
     } else {
       // Municipality-level bubbles (Estado -> Municípios)
       for (const c of rows) {
-        const total = getOverviewCount(c);
+        const breakdown = getOverviewBreakdown(c);
+        let total = 0;
+        for (const n of breakdown.values()) total += n;
         if (total <= 0) continue;
         const size = total >= 100 ? 42 : total >= 20 ? 38 : 34;
         const icon = L.divIcon({
@@ -1581,7 +1635,7 @@
           html: `
             <div class="overview-ring overview-ring--city" title="Abrir ${escapeHtml(c.nome)} — ${escapeHtml(c.uf)} (${total})">
               <div class="overview-ring__circle" style="width:${size}px;height:${size}px">
-                ${buildDonutRingSvg(dom.color, size)}
+                ${buildDonutRingSvg(breakdownSegments(breakdown), size)}
                 <span class="overview-ring__num">${total}</span>
               </div>
               <span class="overview-ring__label">${escapeHtml(c.nome)}</span>

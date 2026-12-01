@@ -406,8 +406,9 @@ AS $$
   LIMIT GREATEST(1, LEAST(p_limit, 1000));
 $$;
 
--- Entrega C adicionou as colunas servicos/clima ao retorno: Postgres não permite CREATE OR REPLACE
--- quando o tipo de retorno muda, então removemos a versão anterior antes (idempotente).
+-- O tipo de retorno mudou (Entrega C: servicos/clima; anéis por categoria: tipos). Postgres não permite
+-- CREATE OR REPLACE quando o retorno muda, então removemos a versão anterior antes (idempotente).
+-- `tipos` = {"crime:homicidio": 3, "transito:colisao": 5, ...}: o mapa desenha o anel dividido por categoria.
 DROP FUNCTION IF EXISTS public.get_national_overview(INTEGER, TEXT, TEXT);
 
 CREATE OR REPLACE FUNCTION public.get_national_overview(
@@ -429,12 +430,22 @@ RETURNS TABLE (
   transito    INTEGER,
   eventos     INTEGER,
   servicos    INTEGER,
-  clima       INTEGER
+  clima       INTEGER,
+  tipos       JSONB
 )
 LANGUAGE sql
 STABLE
 SECURITY DEFINER
 AS $$
+  WITH por_tipo AS (
+    SELECT o.city_slug, o.escopo, o.tipo, COUNT(*)::INTEGER AS n
+    FROM public.occurrences o
+    JOIN public.cities c ON c.slug = o.city_slug
+    WHERE o.data_hora_utc >= NOW() - make_interval(days => GREATEST(1, LEAST(p_days, 90)))
+      AND (p_escopo = 'all' OR o.escopo = p_escopo)
+      AND (p_uf IS NULL OR p_uf = '' OR UPPER(c.uf) = UPPER(p_uf))
+    GROUP BY o.city_slug, o.escopo, o.tipo
+  )
   SELECT
     c.slug AS city_slug,
     c.nome,
@@ -444,19 +455,17 @@ AS $$
     c.populacao,
     c.lat,
     c.lng,
-    COUNT(o.id)::INTEGER AS total,
-    COUNT(o.id) FILTER (WHERE o.escopo = 'crime')::INTEGER AS crimes,
-    COUNT(o.id) FILTER (WHERE o.escopo = 'transito')::INTEGER AS transito,
-    COUNT(o.id) FILTER (WHERE o.escopo = 'evento')::INTEGER AS eventos,
-    COUNT(o.id) FILTER (WHERE o.escopo = 'servicos')::INTEGER AS servicos,
-    COUNT(o.id) FILTER (WHERE o.escopo = 'clima')::INTEGER AS clima
-  FROM public.occurrences o
-  JOIN public.cities c ON c.slug = o.city_slug
-  WHERE o.data_hora_utc >= NOW() - make_interval(days => GREATEST(1, LEAST(p_days, 90)))
-    AND (p_escopo = 'all' OR o.escopo = p_escopo)
-    AND (p_uf IS NULL OR p_uf = '' OR UPPER(c.uf) = UPPER(p_uf))
+    SUM(t.n)::INTEGER AS total,
+    COALESCE(SUM(t.n) FILTER (WHERE t.escopo = 'crime'), 0)::INTEGER AS crimes,
+    COALESCE(SUM(t.n) FILTER (WHERE t.escopo = 'transito'), 0)::INTEGER AS transito,
+    COALESCE(SUM(t.n) FILTER (WHERE t.escopo = 'evento'), 0)::INTEGER AS eventos,
+    COALESCE(SUM(t.n) FILTER (WHERE t.escopo = 'servicos'), 0)::INTEGER AS servicos,
+    COALESCE(SUM(t.n) FILTER (WHERE t.escopo = 'clima'), 0)::INTEGER AS clima,
+    jsonb_object_agg(t.escopo || ':' || t.tipo, t.n) AS tipos
+  FROM por_tipo t
+  JOIN public.cities c ON c.slug = t.city_slug
   GROUP BY c.slug, c.nome, c.uf, c.regiao, c.capital, c.populacao, c.lat, c.lng
-  ORDER BY c.capital DESC, c.populacao DESC, COUNT(o.id) DESC
+  ORDER BY c.capital DESC, c.populacao DESC, SUM(t.n) DESC
   LIMIT 1500;
 $$;
 
