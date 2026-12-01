@@ -12,6 +12,7 @@ import json
 import sys
 import unittest
 from pathlib import Path
+import unittest.mock
 from unittest.mock import patch
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
@@ -254,6 +255,21 @@ class TestLLMClassifierFallbackChain(unittest.TestCase):
         m_open.assert_called_once()
         m_sleep.assert_not_called()
         self.assertIn("groq:prazo_da_execucao", clf.errors)
+
+    def test_supabase_get_retries_a_connection_reset(self) -> None:
+        sb = lib.SupabaseClient("https://x.supabase.co", "key")
+        ok = unittest.mock.MagicMock()
+        ok.__enter__.return_value.read.return_value = b"[1]"
+        reset = lib.urllib.error.URLError(ConnectionResetError(104, "Connection reset by peer"))
+        with patch.object(lib.urllib.request, "urlopen", side_effect=[reset, ok]) as m_open, \
+             patch.object(lib.time, "sleep"):
+            self.assertEqual(sb.get("/rest/v1/t"), [1])
+        self.assertEqual(m_open.call_count, 2)
+        with patch.object(lib.urllib.request, "urlopen", side_effect=reset) as m_open, \
+             patch.object(lib.time, "sleep"):
+            with self.assertRaises(lib.urllib.error.URLError):
+                sb.post("/rest/v1/t", {"a": 1})  # escrita não repete: poderia duplicar
+        m_open.assert_called_once()
 
     def test_groq_model_cools_down_after_exhausting_its_wait(self) -> None:
         clf = lib.LLMClassifier(groq_key="fake-groq")

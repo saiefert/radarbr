@@ -286,14 +286,22 @@ class SupabaseClient:
     ) -> Any:
         url = f"{self.base_url}{path}"
         data = json.dumps(body, ensure_ascii=False).encode("utf-8") if body is not None else None
-        req = urllib.request.Request(url, data=data, method=method, headers=self._headers(prefer))
-        try:
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
-                raw = resp.read().decode("utf-8", errors="replace").strip()
-                return json.loads(raw) if raw else None
-        except urllib.error.HTTPError as exc:
-            detail = exc.read().decode("utf-8", errors="replace")
-            raise RuntimeError(f"Supabase HTTP {exc.code} em {method} {path}: {detail[:350]}") from exc
+        # Leitura repete falha de rede passageira (ex.: "Connection reset by peer"): sem isso, um GET derrubava
+        # a fatia inteira e o job do Actions pulava os escopos seguintes
+        attempts = 3 if method == "GET" else 1
+        for attempt in range(attempts):
+            req = urllib.request.Request(url, data=data, method=method, headers=self._headers(prefer))
+            try:
+                with urllib.request.urlopen(req, timeout=timeout) as resp:
+                    raw = resp.read().decode("utf-8", errors="replace").strip()
+                    return json.loads(raw) if raw else None
+            except urllib.error.HTTPError as exc:
+                detail = exc.read().decode("utf-8", errors="replace")
+                raise RuntimeError(f"Supabase HTTP {exc.code} em {method} {path}: {detail[:350]}") from exc
+            except (urllib.error.URLError, ConnectionError, TimeoutError):
+                if attempt == attempts - 1:
+                    raise
+                time.sleep(3.0 * (attempt + 1))
 
     def get(self, path: str) -> Any:
         return self.request(path, method="GET")
