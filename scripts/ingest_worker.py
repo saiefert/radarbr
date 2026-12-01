@@ -601,6 +601,13 @@ def load_recent_dedup_state(
 def main() -> int:
     parser = argparse.ArgumentParser(description="RadarBR — Worker de coleta automática horária.")
     parser.add_argument("--regiao", default="all", choices=["all", "norte", "nordeste", "centro-oeste", "sudeste", "sul"])
+    parser.add_argument(
+        "--fatia",
+        default="",
+        metavar="K/N",
+        help="Fatia K de N (1..N) das cidades com fonte, em ordem de prioridade e distribuídas em rodízio "
+        "(cada fatia recebe grandes e menores: jobs paralelos com tempo parecido).",
+    )
     parser.add_argument("--cidade", default="", help="Slug específico de uma cidade (ex.: campo-grande-ms).")
     parser.add_argument("--escopo", default="all", choices=["all", "crime", "transito", "evento", "servicos", "clima", "pf"])
     parser.add_argument("--max-per-source", type=int, default=12, help="Máximo de itens lidos por feed.")
@@ -652,6 +659,14 @@ def main() -> int:
             return 1
     elif args.escopo == "pf":
         target_slugs = []
+    elif args.fatia:
+        k, n = (int(x) for x in args.fatia.split("/", 1))
+        sourced = {
+            r["city_slug"]
+            for r in sb.get_all("/rest/v1/sources?select=id,city_slug&ativa=eq.true&city_slug=not.is.null", order="id")
+        }
+        ordered = [c["slug"] for c in all_cities if c["slug"] in sourced]  # all_cities já está em ordem de prioridade
+        target_slugs = ordered[k - 1 :: n]
     elif args.regiao != "all":
         target_slugs = [c["slug"] for c in all_cities if c["regiao"] == args.regiao]
     else:
@@ -700,7 +715,7 @@ def main() -> int:
             "/rest/v1/ingestion_runs",
             {
                 "worker_name": args.worker_name,
-                "regiao": args.cidade or args.regiao,
+                "regiao": args.cidade or (f"fatia-{args.fatia}" if args.fatia else args.regiao),
                 "escopo": run_escopo,
                 "status": "running",
             },
@@ -719,7 +734,11 @@ def main() -> int:
     if args.cidade or args.escopo not in SCOPE_TOKEN_SHARE:
         run_kind, parts = "manual", 1
     else:
-        run_kind, parts = args.escopo, (REGIONS_IN_PARALLEL if args.regiao != "all" else 1)
+        if args.fatia:
+            parts = int(args.fatia.split("/", 1)[1])
+        else:
+            parts = REGIONS_IN_PARALLEL if args.regiao != "all" else 1
+        run_kind = args.escopo
     budget = None if args.no_llm else load_run_budget(None if args.dry_run else sb, run_kind, parts, dev_vars)
     classifier.apply_budget(budget)
     if budget:
@@ -751,7 +770,7 @@ def main() -> int:
 
     print(
         f"Iniciando coleta | worker={args.worker_name} | escopo={args.escopo} | "
-        f"regiao={args.cidade or args.regiao} | fontes={len(sources)} | "
+        f"regiao={args.cidade or ('fatia-' + args.fatia if args.fatia else args.regiao)} | fontes={len(sources)} | "
         f"llm={'ativo' if classifier.enabled else 'heuristica'} | dry_run={args.dry_run}"
     )
 
