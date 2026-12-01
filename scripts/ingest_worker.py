@@ -650,9 +650,9 @@ def main() -> int:
     parser.add_argument("--no-llm", action="store_true", help="Usa apenas classificador heurístico local.")
     parser.add_argument("--no-osm", action="store_true", help="Desliga consultas ao Nominatim/OSM.")
     parser.add_argument(
-        "--sem-funil-regras",
+        "--funil-regras",
         action="store_true",
-        help="Manda tudo para a LLM (desliga o classificador por nota; comparação antes/depois).",
+        help="Liga o classificador por nota antes da LLM (desligado até a calibração contra a LLM terminar).",
     )
     parser.add_argument(
         "--sem-motor-local",
@@ -954,7 +954,7 @@ def main() -> int:
         # Funil de categorias: o que o classificador por nota decide com confiança não vai para a LLM
         decided: list[tuple[dict[str, Any], dict[str, Any]]] = []
         to_llm = candidates
-        if not args.sem_funil_regras:
+        if args.funil_regras:
             to_llm = []
             for it in candidates:
                 cls_rule = decisive_classify_item(it, target_escopo, default_esfera)
