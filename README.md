@@ -112,7 +112,11 @@ O projeto mantém um **Golden Dataset rotulado** em [`evals/golden_dataset.json`
 ### Executar testes e eval localmente
 
 ```bash
-# 1. Testes unitários, schema validation, fallback LLM, clustering e geocoding (17 testes)
+# 0. Lint (o CI roda os dois com estas versões): Python com Ruff, JavaScript com ESLint
+uvx ruff@0.17.6 check scripts tests          # --fix corrige o que dá sozinho; regras em pyproject.toml
+npx --yes eslint@10.16.0 assets/js worker    # regras em eslint.config.mjs
+
+# 1. Testes unitários, schema validation, fallback LLM, clustering e geocoding
 python -m unittest discover -s tests -v
 
 # 2. Eval offline (baseline heurístico, sem chaves)
@@ -154,6 +158,8 @@ RadarBR/
 │   ├── worker.js                        # Cloudflare Worker (API pública, Edge Cache, Cron trigger e /api/ingest)
 │   └── wrangler.toml                    # Configuração do Worker (só a API)
 ├── wrangler.jsonc                       # Worker + site no mesmo endereço (usado pelo `npx wrangler dev` na raiz)
+├── pyproject.toml                     # Regras do lint do Python (Ruff)
+├── eslint.config.mjs                    # Regras do lint do JavaScript (ESLint)
 ├── .dev.vars.example                    # Modelo de variáveis locais (sem segredos) -> copie para .dev.vars
 ├── supabase/
 │   └── schema.sql                       # Schema PostgreSQL + PostGIS + RLS privado + RPC de cota Google
@@ -166,7 +172,7 @@ RadarBR/
 │   ├── FASE0_SETUP.md                   # Guia de setup do Supabase privado + Cloudflare Worker
 │   └── FASE1_AUTOMACAO.md               # Guia de automação horária no GitHub Actions
 └── .github/workflows/
-    ├── ci-tests.yml                     # CI: testes unitários + eval offline em cada push/PR
+    ├── ci-tests.yml                     # CI: lint (Ruff + ESLint), testes unitários e eval offline em cada push/PR
     ├── ingest-crimes-hourly.yml         # Coleta horária em matriz (crimes, trânsito, serviços e clima por região + PF nacional)
     ├── ingest-events-daily.yml          # Coleta diária (2x/dia) de eventos culturais e esportivos
     ├── weather-forecast-6h.yml          # Previsão do tempo (Open-Meteo) a cada 6 horas

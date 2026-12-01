@@ -1,0 +1,18 @@
+# RadarBR — configuração das ferramentas (o projeto roda só com a biblioteca padrão; não há pacote a instalar).
+#
+# Lint do Python: Ruff, versão fixada no CI (.github/workflows/ci-tests.yml) para regra nova não quebrar o build.
+#   uvx ruff@0.17.6 check scripts tests          # verifica
+#   uvx ruff@0.17.6 check scripts tests --fix    # corrige o que dá sozinho
+
+[tool.ruff]
+target-version = "py310"  # o CI usa 3.12; a máquina local ainda tem 3.10
+line-length = 120
+src = ["scripts", "tests"]  # os scripts se importam entre si (radarbr_lib, ingest_worker...)
+
+[tool.ruff.lint]
+# E/F: erros de verdade (nome não definido, import sem uso); B: armadilhas comuns; I: ordem dos imports;
+# UP: sintaxe antiga com forma moderna. O padrão do Ruff 0.17 é bem mais amplo: escolhemos explicitamente.
+select = ["E4", "E7", "E9", "F", "B", "I", "UP"]
+# Fora por decisão (2026-12-01):
+#   BLE001/S110 (except Exception): proposital, uma fonte com falha não pode derrubar a coleta inteira;
+#   formatador: reescreveria ~10 mil linhas num commit só; SIM: questão de gosto.

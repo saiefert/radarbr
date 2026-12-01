@@ -28,3 +28,4 @@ backups/
 
 # Caches locais de dados públicos grandes (CNEFE etc.)
 data_cache/
+.ruff_cache/

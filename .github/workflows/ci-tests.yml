@@ -20,6 +20,15 @@ jobs:
         with:
           python-version: "3.12"
 
+      # Lint com versões fixadas: uma versão nova com regras novas não quebra o build de surpresa
+      - name: Lint do Python (Ruff, regras em pyproject.toml)
+        run: |
+          python -m pip install --quiet ruff==0.17.6
+          ruff check scripts tests
+
+      - name: Lint do JavaScript (ESLint, regras em eslint.config.mjs)
+        run: npx --yes eslint@10.16.0 assets/js worker
+
       - name: Executar testes unitários e de segurança de IA
         run: python -m unittest discover -s tests -v
 
