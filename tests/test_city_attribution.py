@@ -150,6 +150,46 @@ class DirectFeedCityTests(unittest.TestCase):
             self.assertEqual(city and city["slug"], expected, text)
 
 
+class AffectedNeighbourhoodTests(unittest.TestCase):
+    # (normalizado, exibição), do maior para o menor, como o geocodificador entrega
+    ENTRIES = sorted(
+        [
+            ("jardim america", "Jardim América"), ("america", "América"), ("centro", "Centro"),
+            ("bahia", "Bahia"), ("vila operaria", "Vila Operária"), ("zona 7", "Zona 07"), ("zona 07", "Zona 07"),
+            ("sao francisco", "São Francisco"), ("campo grande", "Campo Grande"), ("bom retiro", "Bom Retiro"),
+        ],
+        key=lambda e: len(e[0]),
+        reverse=True,
+    )
+
+    def extract(self, text: str) -> list[str]:
+        from ingest_worker import extract_affected_neighbourhoods
+        return extract_affected_neighbourhoods(text, self.ENTRIES, city_name="Campo Grande")
+
+    def test_listed_neighbourhoods_come_out_in_order_and_once(self) -> None:
+        text = (
+            "A Sanepar informa que a manutenção afeta o abastecimento nos bairros Jardim América, Vila Operária, "
+            "São Francisco e Zona 7. Moradores do Jardim América devem economizar."
+        )
+        self.assertEqual(self.extract(text), ["Jardim América", "Vila Operária", "São Francisco", "Zona 07"])
+
+    def test_streets_generic_words_and_related_stories_are_ignored(self) -> None:
+        text = (
+            "Equipes trabalham na Rua Bahia, perto do Centro de Saúde, e no centro da cidade de Campo Grande. "
+            "Afeta o Bom Retiro. Leia também: falta de luz no Centro"
+        )
+        self.assertEqual(self.extract(text), ["Bom Retiro"])
+
+    def test_state_name_is_not_a_neighbourhood(self) -> None:
+        from ingest_worker import extract_affected_neighbourhoods
+        entries = [("santa catarina", "Santa Catarina"), ("trindade", "Trindade"), ("centro", "Centro")]
+        text = "Queda de energia na UFSC, na Trindade, interrompe prova em Santa Catarina; Centro também ficou sem luz"
+        self.assertEqual(extract_affected_neighbourhoods(text, entries, "Florianópolis"), ["Trindade", "Centro"])
+
+    def test_uppercase_lists_count(self) -> None:
+        self.assertEqual(self.extract("BAIRROS AFETADOS: CENTRO, BOM RETIRO"), ["Centro", "Bom Retiro"])
+
+
 class RotationTests(unittest.TestCase):
     def test_hourly_sources_always_run(self) -> None:
         src = {"city_slug": "maringa-pr", "config_json": {}}

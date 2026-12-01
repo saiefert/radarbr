@@ -28,6 +28,7 @@ import json
 import re
 import sys
 import time
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -242,6 +243,52 @@ def parse_rss_or_atom(xml_bytes: bytes, source_name: str, tz_name: str, limit: i
             "source_url": source_url[:300] if source_url.startswith("http") else "",
         })
     return parsed
+
+
+# Corte de água/luz e interdição costumam listar os bairros na matéria ("veja os bairros afetados"), mas o resumo do
+# RSS corta a lista: procuramos os bairros conhecidos da cidade no texto completo (sem LLM).
+AFFECTED_AREA_TIPOS = {"falta_agua", "falta_energia", "interdicao"}
+_STREET_BEFORE = re.compile(
+    r"\b(?:rua|r\.|avenida|av\.|travessa|tv\.|alameda|al\.|rodovia|rod\.|estrada|pra[cç]a|viaduto|ponte)\s+(?:d[aeo]s?\s+)?$",
+    re.I,
+)
+_BODY_CUT = re.compile(r"\b(?:leia (?:tamb[eé]m|mais)|veja (?:tamb[eé]m|mais)|mat[eé]rias? relacionadas?|mais lidas)\b", re.I)
+_LONGER_PROPER_NOUN = re.compile(r"\s+d[aeo]s?\s+[A-Z]")
+
+
+def _deaccent(text: str) -> str:
+    """Tira acentos sem mudar o tamanho do texto (posições continuam batendo com o original)."""
+    nfd = unicodedata.normalize("NFD", unicodedata.normalize("NFC", text))
+    return "".join(c for c in nfd if not unicodedata.combining(c))
+
+
+def extract_affected_neighbourhoods(text: str, entries: list[tuple[str, str]], city_name: str = "",
+                                    limit: int = 60) -> list[str]:
+    """Bairros conhecidos da cidade citados no texto, na ordem em que aparecem (nome de exibição, sem repetir).
+    O nome mais longo ganha ("Jardim América" antes de "América"); exige maiúscula (nome próprio); ignora rua com
+    nome de bairro ("Rua Bahia"), palavra solta que abre nome maior ("Centro de Saúde") e o que vem depois de
+    "Leia também"."""
+    plain = _deaccent(_BODY_CUT.split(text or "", 1)[0])
+    low = plain.lower()
+    taken = bytearray(len(plain))
+    city = normalize_text(city_name)
+    first_pos: dict[str, int] = {}
+    for norm, disp in entries:
+        if len(norm) < 4 or norm == city or norm in STATE_NAME_NORMS:  # "Santa Catarina" é o estado, não o bairro
+            continue
+        words = norm.split()
+        pattern = r"(?<![a-z0-9])" + r"[\s\-]+".join(re.escape(w) for w in words) + r"(?![a-z0-9])"
+        for m in re.finditer(pattern, low):
+            s, e = m.span()
+            if any(taken[s:e]) or not (plain[s].isupper() or plain[s].isdigit()):
+                continue
+            if _STREET_BEFORE.search(low[max(0, s - 25):s]):
+                continue
+            if len(words) == 1 and _LONGER_PROPER_NOUN.match(plain[e:e + 8]):
+                continue
+            taken[s:e] = b"\x01" * (e - s)
+            first_pos.setdefault(disp, s)
+    return [d for d, _ in sorted(first_pos.items(), key=lambda kv: kv[1])][:limit]
 
 
 class PublisherArticleResolver:
@@ -939,6 +986,7 @@ def main() -> int:
         "fontes_agrupadas": 0,
         "descartados": 0,
         "locais_extraidos": 0,
+        "bairros_afetados": 0,
         "sem_ia_orcamento": 0,
         "sem_ia_prazo": 0,
         "fora_da_cidade": 0,
@@ -1198,6 +1246,22 @@ def main() -> int:
                         stats["locais_extraidos"] += 1
                     if excerpt and not (cls.get("resumo") or raw_it.get("resumo")):
                         cls["resumo"] = excerpt
+                afetados: list[str] = []
+                if occ_escopo == "servicos" and resolved_city and cls.get("tipo") in AFFECTED_AREA_TIPOS:
+                    body = raw_it.get("texto") or article_resolver.article_text(
+                        raw_it, candidate_bases=[f"https://{d}" for d in (cfg.get("domains") or [])]
+                    )
+                    afetados = extract_affected_neighbourhoods(
+                        " ".join([cls["titulo"], raw_it.get("resumo", ""), body]),
+                        geocoder.neighborhood_entries(resolved_slug),
+                        city_name=resolved_city["nome"],
+                    )
+                    if afetados and not cls.get("bairro"):
+                        cls["bairro"] = afetados[0]
+                    if len(afetados) < 2:
+                        afetados = []  # um bairro só: fica no campo bairro
+                    else:
+                        stats["bairros_afetados"] += 1
                 # Motor local: rua/rodovia por regra no título -> resumo -> corpo quando a LLM não trouxe endereço
                 endereco = cls.get("endereco", "")
                 if not endereco and not cls.get("local_nome") and not args.sem_motor_local:
@@ -1233,6 +1297,7 @@ def main() -> int:
                     "uf": resolved_city["uf"] if resolved_city else None,
                     "local_nome": (cls.get("local_nome") or "")[:180] or None,
                     "bairro": (geo.get("bairro") or cls.get("bairro") or "")[:140],
+                    "bairros_afetados": afetados,
                     "endereco": (endereco or "")[:260],
                     "lat": geo["lat"],
                     "lng": geo["lng"],
@@ -1260,7 +1325,7 @@ def main() -> int:
             f"[DRY-RUN] lidos={stats['itens_lidos']} | llm={stats['itens_llm']} | "
             f"novos={stats['novos']} | agrupados={stats['fontes_agrupadas']} | "
             f"duplicados={stats['duplicados']} | descartados={stats['descartados']} | fora_da_cidade={stats['fora_da_cidade']} | "
-            f"itens_regra={stats['itens_regra']} | locais_extraidos={stats['locais_extraidos']} | ruas_motor_local={stats['ruas_motor_local']} | "
+            f"itens_regra={stats['itens_regra']} | locais_extraidos={stats['locais_extraidos']} | bairros_afetados={stats['bairros_afetados']} | ruas_motor_local={stats['ruas_motor_local']} | "
             f"precisao={stats['precisao']} | erros={len(stats['erros'])}"
         )
         for sample in occ_rows[:8]:
@@ -1276,7 +1341,13 @@ def main() -> int:
     final_status = "ok"
     try:
         if occ_rows:
-            sb.upsert("occurrences", "id", occ_rows)
+            try:
+                sb.upsert("occurrences", "id", occ_rows)
+            except RuntimeError as exc:
+                # Banco ainda sem bairros_afetados (schema.sql não reaplicado): grava sem a lista
+                if "bairros_afetados" not in str(exc):
+                    raise
+                sb.upsert("occurrences", "id", [{k: v for k, v in r.items() if k != "bairros_afetados"} for r in occ_rows])
         if new_occ_sources:
             try:
                 sb.upsert("occurrence_sources", "occurrence_id,link", new_occ_sources, ignore_duplicates=True)

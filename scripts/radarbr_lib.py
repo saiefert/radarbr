@@ -1628,6 +1628,11 @@ class LayeredGeocoder:
         self._street_indexes[city_slug] = idx
         return idx
 
+    def neighborhood_entries(self, city_slug: str) -> list[tuple[str, str]]:
+        """(nome normalizado, nome de exibição) dos bairros, aliases e localidades da cidade, do maior para o menor."""
+        self.load_city_context(city_slug)
+        return [(entry[0], entry[1]) for entry in self._neighborhoods_by_city.get(city_slug, [])]
+
     def neighborhood_names(self, city_slug: str) -> list[str]:
         """Nomes normalizados (e aliases) dos bairros da cidade, carregando o contexto se preciso."""
         self.load_city_context(city_slug)
