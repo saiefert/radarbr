@@ -392,6 +392,33 @@ def text_mentions_city(text: str, city: dict[str, Any], neighborhood_names: list
     return any(len(n) >= 5 and f" {n} " in norm for n in neighborhood_names)
 
 
+def resolve_direct_feed_city(
+    src: dict[str, Any],
+    city: dict[str, Any] | None,
+    text: str,
+    cities_by_slug: dict[str, dict[str, Any]],
+    neighborhoods_of: Any,
+) -> dict[str, Any] | None:
+    """Cidade de uma matéria de feed direto do catálogo de jornais locais (config_json.cidades = cidades em
+    que o veículo aparece no Guia de Mídia). None = não dá para atribuir com segurança (descartar).
+    - Cita uma das cidades do veículo (nome ou bairro): vai para ela.
+    - Veículo regional (3+ cidades, ex.: G1 Norte do Paraná): sem citação, descarta.
+    - Jornal local: fica na cidade dele, a menos que o texto cite outro município."""
+    cfg = src.get("config_json") or {}
+    slugs = [s for s in (cfg.get("cidades") or []) if s in cities_by_slug]
+    if not slugs:
+        return city
+    for slug in slugs:
+        if text_mentions_city(text, cities_by_slug[slug], neighborhoods_of(slug)):
+            return cities_by_slug[slug]
+    if len(slugs) >= 3:
+        return None
+    other = match_city_from_text(text, cities_by_slug)
+    if other and other["slug"] not in slugs:
+        return None
+    return cities_by_slug[slugs[0]]
+
+
 PT_STOPWORDS = {
     "para", "pelo", "pela", "pelos", "pelas", "com", "sem", "sob", "sobre", "entre",
     "apos", "antes", "durante", "contra", "desde", "onde", "como", "mais", "menos",
@@ -758,6 +785,7 @@ def main() -> int:
         default_origem = str(cfg.get("origem") or "midia")
         filter_city = str(cfg.get("filter_city") or "").strip()
         check_city_mention = needs_city_mention(src)
+        catalog_feed = bool(cfg.get("cidades"))  # feed direto do catálogo de jornais locais (Guia de Mídia)
 
         try:
             status_code, xml_bytes, new_etag, new_lm = fetch_feed(
@@ -832,6 +860,15 @@ def main() -> int:
                 stats["descartados"] += 1
                 stats["fora_da_cidade"] += 1
                 continue
+            if catalog_feed:
+                item_city = resolve_direct_feed_city(
+                    src, city, f"{it['titulo']} {it.get('resumo', '')}", cities_by_slug, geocoder.neighborhood_names
+                )
+                if item_city is None:
+                    stats["descartados"] += 1
+                    stats["fora_da_cidade"] += 1
+                    continue
+                it["_city"] = item_city
             candidates.append(it)
 
         if not candidates:
@@ -858,8 +895,9 @@ def main() -> int:
                     stats["descartados"] += 1
                     continue
 
-                # Para fontes nacionais (PF/PRF), tenta vincular a uma das 28 cidades se citada
-                resolved_city = city
+                # Feed regional do catálogo: cidade resolvida no pré-filtro. Fontes nacionais (PF/PRF):
+                # tenta vincular a uma cidade citada
+                resolved_city = raw_it.get("_city") or city
                 if resolved_city is None:
                     hint_text = f"{cls.get('cidade_mencionada', '')} {cls['titulo']} {cls.get('resumo', '')}"
                     resolved_city = match_city_from_text(hint_text, cities_by_slug)

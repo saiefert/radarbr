@@ -485,6 +485,55 @@ def build_populous_city_sources(
     return sources, len(targets)
 
 
+LOCAL_FEEDS_FILE = ROOT_DIR / "data" / "feeds_locais.json"
+HOURLY_EXTRA_SLUGS = {"maringa-pr"}
+
+
+def build_local_feed_sources(sb: SupabaseClient) -> tuple[list[dict[str, Any]], int]:
+    """Fontes RSS diretas a partir de data/feeds_locais.json (scripts/build_local_feeds_catalog.py).
+    Um feed listado em várias cidades vira UMA fonte com `config_json.cidades` (a coleta atribui a matéria
+    à cidade citada); feeds que já são fontes (ex.: G1 estadual das capitais) ficam como estão."""
+    data = json.loads(LOCAL_FEEDS_FILE.read_text(encoding="utf-8"))
+    cities = {c["slug"]: c for c in sb.get_all("/rest/v1/cities?select=slug,nome,capital,populacao", order="slug")}
+    existing = {r["url"] for r in sb.get_all("/rest/v1/sources?select=id,url", order="id")}
+
+    by_feed: dict[str, dict[str, Any]] = {}
+    for slug, entry in (data.get("cidades") or {}).items():
+        if slug not in cities:
+            continue
+        for v in entry.get("veiculos") or []:
+            f = by_feed.setdefault(v["feed"], {"nome": v["nome"], "site": v["site"], "cidades": []})
+            if slug not in f["cidades"]:
+                f["cidades"].append(slug)
+
+    rows: list[dict[str, Any]] = []
+    skipped = 0
+    for feed, f in by_feed.items():
+        if feed in existing:
+            skipped += 1
+            continue
+        # Cidade principal: a mais populosa em que o veículo aparece
+        f["cidades"].sort(key=lambda s: -int(cities[s].get("populacao") or 0))
+        hourly = any(cities[s].get("capital") or s in HOURLY_EXTRA_SLUGS for s in f["cidades"])
+        primary = cities[f["cidades"][0]]
+        cfg: dict[str, Any] = {
+            "target_escopo": "mixed", "esfera": "municipal", "origem": "midia",
+            "cidades": f["cidades"], "catalogo": "guiademidia", "site": f["site"],
+        }
+        if not hourly:
+            cfg["rotacao_horas"] = POPULOUS_ROTATION_HOURS
+        rows.append({
+            "city_slug": primary["slug"],
+            "nome": f"{f['nome']} (RSS) — {primary['nome']}" + (f" +{len(f['cidades']) - 1}" if len(f["cidades"]) > 1 else ""),
+            "escopo": "local",
+            "tipo_coleta": "rss",
+            "url": feed,
+            "config_json": cfg,
+            "ativa": True,
+        })
+    return rows, skipped
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Seed das 27 capitais + Maringá e fontes de coleta no Supabase.")
     parser.add_argument("--dry-run", action="store_true", help="Apenas valida e exibe resumo sem gravar.")
@@ -501,7 +550,27 @@ def main() -> int:
         metavar="MIN_POP",
         help="Cadastra só as fontes dos municípios com população >= MIN_POP (ex.: 100000), sem tocar no catálogo.",
     )
+    parser.add_argument(
+        "--feeds-locais",
+        action="store_true",
+        help="Cadastra os feeds RSS diretos de data/feeds_locais.json (catálogo de jornais locais).",
+    )
     args = parser.parse_args()
+
+    if args.feeds_locais:
+        dev_vars = load_local_dev_vars()
+        sb = SupabaseClient(get_env("SUPABASE_URL", dev_vars), get_env("SUPABASE_SERVICE_ROLE_KEY", dev_vars))
+        rows, skipped = build_local_feed_sources(sb)
+        regional = sum(1 for r in rows if len(r["config_json"]["cidades"]) >= 3)
+        hourly = sum(1 for r in rows if "rotacao_horas" not in r["config_json"])
+        print(f"Feeds diretos: {len(rows)} novos ({regional} regionais, {hourly} de hora em hora) | já cadastrados: {skipped}")
+        if args.dry_run:
+            for r in rows[:10]:
+                print(f"  - {r['nome']} | {r['url']}")
+            print("Modo --dry-run concluído (nenhum dado enviado).")
+            return 0
+        print(f"Seed concluído! Upserts: sources={sb.upsert('sources', 'url', rows)}.")
+        return 0
 
     if args.populosas:
         dev_vars = load_local_dev_vars()

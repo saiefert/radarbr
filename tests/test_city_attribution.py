@@ -50,6 +50,47 @@ class TextMentionsCityTests(unittest.TestCase):
         self.assertFalse(needs_city_mention({"city_slug": None, "tipo_coleta": "gnews_rss", "config_json": {}}))
 
 
+CITIES = {
+    "londrina-pr": {"slug": "londrina-pr", "nome": "Londrina", "uf": "PR", "capital": False, "populacao": 555937},
+    "cambe-pr": {"slug": "cambe-pr", "nome": "Cambé", "uf": "PR", "capital": False, "populacao": 107208},
+    "apucarana-pr": {"slug": "apucarana-pr", "nome": "Apucarana", "uf": "PR", "capital": False, "populacao": 130134},
+    "curitiba-pr": {"slug": "curitiba-pr", "nome": "Curitiba", "uf": "PR", "capital": True, "populacao": 1773718},
+}
+
+
+def _no_neighbourhoods(_slug: str) -> list[str]:
+    return []
+
+
+class DirectFeedCityTests(unittest.TestCase):
+    def setUp(self) -> None:
+        from ingest_worker import resolve_direct_feed_city
+        self.resolve = resolve_direct_feed_city
+
+    def _src(self, cidades: list[str]) -> dict:
+        return {"city_slug": cidades[0], "tipo_coleta": "rss", "config_json": {"cidades": cidades}}
+
+    def test_regional_feed_goes_to_the_city_cited(self) -> None:
+        src = self._src(["londrina-pr", "cambe-pr", "apucarana-pr"])
+        city = self.resolve(src, CITIES["londrina-pr"], "Acidente deixa dois feridos em Cambé", CITIES, _no_neighbourhoods)
+        self.assertEqual(city["slug"], "cambe-pr")
+
+    def test_regional_feed_without_citation_is_dropped(self) -> None:
+        src = self._src(["londrina-pr", "cambe-pr", "apucarana-pr"])
+        self.assertIsNone(self.resolve(src, CITIES["londrina-pr"], "Homem é preso com drogas", CITIES, _no_neighbourhoods))
+
+    def test_local_paper_keeps_uncited_news(self) -> None:
+        src = self._src(["londrina-pr"])
+        city = self.resolve(src, CITIES["londrina-pr"], "Homem é preso no Jardim Bandeirantes", CITIES, _no_neighbourhoods)
+        self.assertEqual(city["slug"], "londrina-pr")
+
+    def test_local_paper_drops_news_about_another_city(self) -> None:
+        src = self._src(["londrina-pr"])
+        self.assertIsNone(
+            self.resolve(src, CITIES["londrina-pr"], "Operação prende 5 em Curitiba", CITIES, _no_neighbourhoods)
+        )
+
+
 class RotationTests(unittest.TestCase):
     def test_hourly_sources_always_run(self) -> None:
         src = {"city_slug": "maringa-pr", "config_json": {}}
