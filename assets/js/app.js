@@ -1781,8 +1781,8 @@
     }
 
     for (const key of allKeys) {
-      // Selected neighborhood is rendered exclusively in selectedBairroLayer (avoids duplicate hit layers)
-      if (key === state.selectedBairro) continue;
+      // Selected neighborhood is rendered exclusively in selectedBairroLayer
+      if (key === state.selectedBairro || !state.showBairrosLayer) continue;
 
       const entry = statsByKey.get(key) || null;
       const geoInfo = geoMap[key] || null;
@@ -1791,38 +1791,12 @@
       const geom = getNeighborhoodGeoJson(key, entry);
       if (!geom) continue;
 
-      const baseStyle = state.showBairrosLayer
-        ? getChoroplethFill(count, maxCount)
-        : { fill: true, fillColor: "#0f172a", fillOpacity: 0.001, color: "#0f172a", weight: 0, opacity: 0 };
-
-      const hoverStyle = state.showBairrosLayer
-        ? { weight: 2, opacity: 0.85, fillOpacity: Math.min(baseStyle.fillOpacity + 0.12, 0.36) }
-        : { fill: true, fillColor: "#0f172a", fillOpacity: 0.09, color: "#0f172a", weight: 1.8, opacity: 0.72, dashArray: "4 4" };
-
-      // Sem clique no mapa: o filtro de bairro usa o bairro citado na notícia, e os pinos sem bairro (só a cidade)
-      // ficam espalhados perto do centro; clicar no polígono "sumia" com os pinos que estavam ali. A seleção é
-      // feita no menu lateral, e o mapa só destaca o desenho do bairro escolhido.
-      const layer = L.geoJSON(geom, {
-        style: () => baseStyle,
-        onEachFeature: (_feat, lyr) => {
-          const sub =
-            count === 0
-              ? "Nenhuma notícia cita o bairro no período"
-              : `${count} ${count === 1 ? "notícia cita" : "notícias citam"} o bairro · escolha no menu para filtrar`;
-          lyr.bindTooltip(
-            `<div class="bairro-tip"><strong>${escapeHtml(label)}</strong><span>${escapeHtml(sub)}</span></div>`,
-            { sticky: true, direction: "top", opacity: 0.96, className: "bairro-tooltip-wrap" }
-          );
-          lyr.on("mouseover", () => {
-            lyr.setStyle(hoverStyle);
-            const elPath = lyr.getElement?.();
-            if (elPath) elPath.style.cursor = "";
-          });
-          lyr.on("mouseout", () => {
-            lyr.setStyle(baseStyle);
-          });
-        },
-      }).addTo(neighborhoodLayer);
+      // Bairro no mapa não reage a clique nem ao mouse: o filtro usa o bairro citado na notícia, e os pinos sem
+      // bairro (só a cidade) ficam perto do centro, então o desenho sob o cursor não diz de onde é o pino. A escolha
+      // é feita no menu lateral; aqui só a camada "Bairros" (cores e selos) e o contorno do bairro escolhido.
+      const layer = L.geoJSON(geom, { interactive: false, style: () => getChoroplethFill(count, maxCount) }).addTo(
+        neighborhoodLayer
+      );
 
       // Compact neighborhood badge (e.g., "Centro 2") when Bairros overlay is ON
       if (state.showBairrosLayer && count > 0) {
