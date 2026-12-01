@@ -84,6 +84,13 @@ class DirectFeedCityTests(unittest.TestCase):
         city = self.resolve(src, CITIES["londrina-pr"], "Homem é preso no Jardim Bandeirantes", CITIES, _no_neighbourhoods)
         self.assertEqual(city["slug"], "londrina-pr")
 
+    def test_state_feed_that_requires_citation_drops_uncited_news(self) -> None:
+        # Editoria estadual do g1 com uma só cidade coberta na UF: sem citar a cidade, não é dela
+        src = {"city_slug": "curitiba-pr", "tipo_coleta": "rss", "config_json": {"cidades": ["curitiba-pr"], "exige_citacao": True}}
+        self.assertIsNone(self.resolve(src, CITIES["curitiba-pr"], "Homem é preso com drogas", CITIES, _no_neighbourhoods))
+        city = self.resolve(src, CITIES["curitiba-pr"], "Homem é preso com drogas em Curitiba", CITIES, _no_neighbourhoods)
+        self.assertEqual(city["slug"], "curitiba-pr")
+
     def test_local_paper_drops_news_about_another_city(self) -> None:
         src = self._src(["londrina-pr"])
         self.assertIsNone(

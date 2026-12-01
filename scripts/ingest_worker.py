@@ -435,7 +435,8 @@ def resolve_direct_feed_city(
     """Cidade de uma matéria de feed direto do catálogo de jornais locais (config_json.cidades = cidades em
     que o veículo aparece no Guia de Mídia). None = não dá para atribuir com segurança (descartar).
     - Cita uma das cidades do veículo (nome ou bairro): vai para ela.
-    - Veículo regional (3+ cidades, ex.: G1 Norte do Paraná): sem citação, descarta.
+    - Veículo regional (3+ cidades, ex.: G1 Norte do Paraná) ou com config_json.exige_citacao (editorias do g1,
+      que trazem o estado inteiro mesmo quando só uma cidade da UF é coberta): sem citação, descarta.
     - Jornal local: fica na cidade dele, a menos que o texto cite outro município."""
     cfg = src.get("config_json") or {}
     slugs = [s for s in (cfg.get("cidades") or []) if s in cities_by_slug]
@@ -444,7 +445,7 @@ def resolve_direct_feed_city(
     for slug in slugs:
         if text_mentions_city(text, cities_by_slug[slug], neighborhoods_of(slug)):
             return cities_by_slug[slug]
-    if len(slugs) >= 3:
+    if len(slugs) >= 3 or cfg.get("exige_citacao"):
         return None
     other = match_city_from_text(text, cities_by_slug)
     if other and other["slug"] not in slugs:
@@ -631,6 +632,48 @@ def load_recent_dedup_state(
     return links, fp_to_id, cluster_index
 
 
+def should_auto_pause(src: dict[str, Any], avaliados: int, relevantes: int, min_items: int, min_rate: float) -> bool:
+    """Feed direto com aproveitamento baixo na LLM nos últimos dias (veículo nacional, portal que replica
+    política e notícias de outras cidades). Busca do Google News nunca: ela já filtra pela cidade, e pausar
+    tiraria a cobertura da cidade inteira. config_json.fixa = true protege uma fonte da pausa."""
+    if min_items <= 0 or src.get("tipo_coleta") == "gnews_rss" or (src.get("config_json") or {}).get("fixa"):
+        return False
+    return avaliados >= min_items and relevantes < min_rate * avaliados
+
+
+def record_source_scores(
+    sb: "SupabaseClient",
+    scores: dict[Any, list[int]],
+    sources_by_id: dict[Any, dict[str, Any]],
+    min_items: int,
+    min_rate: float,
+    days: int = 7,
+) -> list[str]:
+    """Soma o placar desta execução (fonte -> [avaliados, relevantes]) e pausa as fontes que ficaram abaixo do
+    mínimo. Devolve os nomes das pausadas. Sem a tabela/RPC no banco (schema.sql não reaplicado), não faz nada."""
+    rows = [{"source_id": sid, "avaliados": a, "relevantes": r} for sid, (a, r) in scores.items() if a > 0]
+    if not rows:
+        return []
+    try:
+        totals = sb.rpc("bump_source_stats", {"p_rows": rows, "p_days": days}) or []
+    except RuntimeError as exc:
+        if "bump_source_stats" in str(exc) or "PGRST202" in str(exc):
+            print("  Placar de fontes indisponível (aplique o supabase/schema.sql): seguindo sem ele.")
+            return []
+        raise
+    paused: list[str] = []
+    now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    for t in totals:
+        src = sources_by_id.get(t.get("source_id"))
+        if not src or not should_auto_pause(src, int(t.get("avaliados") or 0), int(t.get("relevantes") or 0), min_items, min_rate):
+            continue
+        cfg = dict(src.get("config_json") or {})
+        cfg["pausa_auto"] = {"em": now_iso, "dias": days, "avaliados": t["avaliados"], "relevantes": t["relevantes"]}
+        sb.patch(f"/rest/v1/sources?id=eq.{src['id']}", {"ativa": False, "config_json": cfg, "updated_at": now_iso})
+        paused.append(f"{src['nome']} ({t['relevantes']}/{t['avaliados']})")
+    return paused
+
+
 def main() -> int:
     started_at = time.time()
     parser = argparse.ArgumentParser(description="RadarBR — Worker de coleta automática horária.")
@@ -665,6 +708,18 @@ def main() -> int:
         type=float,
         default=0,
         help="Minutos (desde o início) em que a LLM pode ser usada; depois, os lotes vão para a heurística (0 = sem prazo).",
+    )
+    parser.add_argument(
+        "--pausa-min-itens",
+        type=int,
+        default=20,
+        help="Feed direto com pelo menos N matérias avaliadas pela LLM em 7 dias pode ser pausado (0 = nunca pausa).",
+    )
+    parser.add_argument(
+        "--pausa-min-relevancia",
+        type=float,
+        default=0.15,
+        help="Aproveitamento mínimo (relevantes/avaliadas) em 7 dias para o feed direto seguir ativo.",
     )
     parser.add_argument("--ignore-etag", action="store_true", help="Ignora etag/last_modified salvos nas fontes.")
     parser.add_argument("--max-age-days", type=int, default=None, help="Descarta itens publicados há mais de N dias (padrão: 7 para servicos/clima, sem limite nos demais).")
@@ -823,6 +878,8 @@ def main() -> int:
     }
     new_occurrences: dict[str, dict[str, Any]] = {}
     new_occ_sources: list[dict[str, Any]] = []
+    # Placar por fonte: [avaliadas pela LLM, relevantes] (heurística e regra não contam)
+    source_scores: dict[Any, list[int]] = {}
 
     print(
         f"Iniciando coleta | worker={args.worker_name} | escopo={args.escopo} | "
@@ -980,6 +1037,7 @@ def main() -> int:
             city_label: str = city_label,
             target_escopo: str = target_escopo,
             default_esfera: str = default_esfera,
+            src_id: Any = src_id,
         ):
             if decided:
                 yield decided
@@ -991,6 +1049,9 @@ def main() -> int:
                     classified, used_llm = classifier.classify_batch(batch, city_label, target_escopo, default_esfera)
                     if used_llm:
                         stats["itens_llm"] += len(batch)
+                        score = source_scores.setdefault(src_id, [0, 0])
+                        score[0] += len(batch)
+                        score[1] += sum(1 for c in classified if c.get("relevant", True))
                 else:
                     from radarbr_lib import heuristic_classify_item
                     if classifier.past_deadline():
@@ -1156,6 +1217,16 @@ def main() -> int:
                 sb.upsert("occurrence_sources", "occurrence_id,link", legacy, ignore_duplicates=True)
         if stats["erros"]:
             final_status = "partial"
+        try:
+            paused = record_source_scores(
+                sb, source_scores, {s["id"]: s for s in sources}, args.pausa_min_itens, args.pausa_min_relevancia
+            )
+        except Exception as exc:  # o placar nunca derruba a coleta
+            paused = []
+            stats["erros"].append(f"placar de fontes: {str(exc)[:160]}")
+        stats["fontes_pausadas"] = paused
+        if paused:
+            print(f"  Fontes pausadas por baixo aproveitamento: {'; '.join(paused[:10])}")
     except Exception as exc:
         final_status = "error"
         stats["erros"].append(f"Upsert Supabase: {str(exc)[:220]}")
@@ -1208,6 +1279,8 @@ def run_notes(stats: dict[str, Any], classifier: "LLMClassifier") -> list[str]:
         notes.append(f"orcamento: {stats['sem_ia_orcamento']} itens classificados pela heuristica (fatia diaria esgotada)")
     if stats.get("sem_ia_prazo"):
         notes.append(f"prazo: {stats['sem_ia_prazo']} itens classificados pela heuristica (prazo da LLM vencido)")
+    if stats.get("fontes_pausadas"):
+        notes.append(f"fontes_pausadas: {'; '.join(stats['fontes_pausadas'][:5])} (aproveitamento baixo em 7 dias)")
     return notes[:30]
 
 

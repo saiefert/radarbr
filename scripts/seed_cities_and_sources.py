@@ -14,13 +14,15 @@ Popula as tabelas `public.cities` e `public.sources` no Supabase privado:
       7. Defesa Civil & Clima — temporal, alagamento, deslizamento (Google News RSS 2d) [Entrega C]
       8. Concessionárias por UF (data/concessionarias.json: Copel, Sanepar, Sabesp, Enel, CPFL, Light...) [Entrega C]
       9. Portais locais curados + jornais de bairro também consultados para Serviços e Clima       [Entrega C]
-  - Fontes RSS diretas selecionadas (G1 estadual/capital, Campo Grande News, GMC Online)
+  - Fontes RSS diretas selecionadas (Campo Grande News, GMC Online)
+  - Editorias do g1 (estaduais + regionais das afiliadas): --g1
   - Fontes nacionais (city_slug=NULL): Polícia Federal (PF) e PRF
 
 Uso:
   python scripts/seed_cities_and_sources.py --dry-run
   python scripts/seed_cities_and_sources.py
   python scripts/seed_cities_and_sources.py --only-activate campo-grande-ms,maringa-pr
+  python scripts/seed_cities_and_sources.py --g1 [--ativar]
 """
 
 from __future__ import annotations
@@ -344,17 +346,8 @@ def build_sources_for_city(c: dict[str, Any]) -> list[dict[str, Any]]:
         },
     ]
 
-    if c.get("g1"):
-        sources.append({
-            "city_slug": slug,
-            "nome": f"G1 {uf} — {nome}",
-            "escopo": "local",
-            "tipo_coleta": "rss",
-            "url": c["g1"],
-            "config_json": {"target_escopo": "mixed", "esfera": "municipal", "origem": "midia", "filter_city": nome},
-            "ativa": True,
-        })
-
+    # O g1 (campo "g1" do catálogo) não entra aqui: é uma fonte por editoria, ligada a todas as cidades
+    # cobertas da UF (build_g1_sources / --g1)
     return sources
 
 
@@ -485,6 +478,93 @@ def build_populous_city_sources(
     return sources, len(targets)
 
 
+# Editorias regionais do g1 (afiliadas da Globo), além das estaduais do campo "g1" de CITIES_CATALOG.
+# Lista tirada do menu de cada estado em g1.globo.com (dez/2026); o RSS fica em /rss/g1/<caminho>/.
+G1_REGIONAL_FEEDS: list[tuple[str, str, str]] = [
+    ("BA", "ba/feira-de-santana-regiao", "Feira de Santana e região"),
+    ("CE", "ce/ceara/cariri", "Cariri (Juazeiro do Norte)"),
+    ("ES", "es/espirito-santo/norte-noroeste-es", "Norte e Noroeste do ES (Linhares)"),
+    ("ES", "es/espirito-santo/sul-es", "Sul e Serrana do ES (Cachoeiro de Itapemirim)"),
+    ("MA", "ma/maranhao/regiao-sul", "Região Sul do Maranhão (Balsas)"),
+    ("MA", "ma/maranhao/regiao-tocantina", "Região Tocantina (Imperatriz)"),
+    ("MG", "mg/centro-oeste", "Centro-Oeste de Minas (Divinópolis)"),
+    ("MG", "mg/grande-minas", "Grande Minas (Montes Claros)"),
+    ("MG", "mg/sul-de-minas", "Sul de Minas (Varginha, Pouso Alegre)"),
+    ("MG", "mg/triangulo-mineiro", "Triângulo Mineiro (Uberlândia, Uberaba)"),
+    ("MG", "mg/vales-mg", "Vales de Minas (Ipatinga, Governador Valadares, Teófilo Otoni)"),
+    ("MG", "mg/zona-da-mata", "Zona da Mata (Juiz de Fora)"),
+    ("PA", "pa/santarem-regiao", "Santarém e região"),
+    ("PE", "pe/caruaru-regiao", "Caruaru e região"),
+    ("PE", "pe/petrolina-regiao", "Petrolina e região"),
+    ("PR", "pr/campos-gerais-sul", "Campos Gerais e Sul (Ponta Grossa)"),
+    ("PR", "pr/oeste-sudoeste", "Oeste e Sudoeste (Cascavel, Foz do Iguaçu)"),
+    ("RJ", "rj/norte-fluminense", "Norte Fluminense (Campos dos Goytacazes, Macaé)"),
+    ("RJ", "rj/regiao-dos-lagos", "Região dos Lagos (Cabo Frio)"),
+    ("RJ", "rj/regiao-serrana", "Região Serrana (Petrópolis, Nova Friburgo)"),
+    ("RJ", "rj/sul-do-rio-costa-verde", "Sul do Rio e Costa Verde (Volta Redonda)"),
+    ("SP", "sp/bauru-marilia", "Bauru e Marília"),
+    ("SP", "sp/campinas-regiao", "Campinas e região"),
+    ("SP", "sp/itapetininga-regiao", "Itapetininga e região"),
+    ("SP", "sp/mogi-das-cruzes-suzano", "Mogi das Cruzes e Suzano"),
+    ("SP", "sp/piracicaba-regiao", "Piracicaba e região"),
+    ("SP", "sp/presidente-prudente-e-regiao", "Presidente Prudente e região"),
+    ("SP", "sp/ribeirao-preto-franca", "Ribeirão Preto e Franca"),
+    ("SP", "sp/santos-regiao", "Santos e região"),
+    ("SP", "sp/sao-carlos-regiao", "São Carlos e Araraquara"),
+    ("SP", "sp/sao-jose-do-rio-preto-aracatuba", "São José do Rio Preto e Araçatuba"),
+    ("SP", "sp/sorocaba-jundiai", "Sorocaba e Jundiaí"),
+    ("SP", "sp/vale-do-paraiba-regiao", "Vale do Paraíba (São José dos Campos)"),
+]
+
+
+def g1_feed_list() -> list[tuple[str, str, str, str]]:
+    """Todas as editorias do g1 como (UF, caminho, rótulo, cidade da fonte): as estaduais (e a do Norte do PR)
+    do catálogo ficam com a cidade do catálogo; nas regionais, a cidade sai do rótulo (build_g1_sources)."""
+    feeds: list[tuple[str, str, str, str]] = []
+    for c in CITIES_CATALOG:
+        if c.get("g1"):
+            path = c["g1"].split("/rss/g1/", 1)[1].strip("/")
+            rotulo = UF_NAMES[c["uf"]] if c["capital"] else c["nome"]
+            feeds.append((c["uf"], path, rotulo, c["slug"]))
+    return feeds + [(uf, path, rotulo, "") for uf, path, rotulo in G1_REGIONAL_FEEDS]
+
+
+def build_g1_sources(
+    covered: list[dict[str, Any]], existing_active: dict[str, bool], activate: bool
+) -> list[dict[str, Any]]:
+    """Uma fonte por editoria do g1, ligada a TODAS as cidades cobertas da UF (config_json.cidades, da mais
+    populosa para a menos). Com exige_citacao, a matéria só entra se citar uma delas (nome ou bairro) e vai
+    para a cidade citada: o feed estadual deixa de despejar o estado inteiro na capital. A cidade da fonte
+    (fatia da coleta) é a que dá nome à editoria, ou a mais populosa da UF."""
+    by_uf: dict[str, list[dict[str, Any]]] = {}
+    for c in sorted(covered, key=lambda c: -int(c.get("populacao") or 0)):
+        by_uf.setdefault(c["uf"], []).append(c)
+    rows: list[dict[str, Any]] = []
+    for uf, path, rotulo, home_slug in g1_feed_list():
+        cities = by_uf.get(uf) or []
+        if not cities:
+            continue
+        # Regional: a primeira cidade coberta citada no rótulo ("Vale do Paraíba (São José dos Campos)")
+        label = normalize_text(rotulo)
+        primary = next((c for c in cities if c["slug"] == home_slug), None) or next(
+            (c for c in cities if re.search(rf"\b{re.escape(normalize_text(c['nome']))}\b", label)), cities[0]
+        )
+        url = f"https://g1.globo.com/rss/g1/{path}/"
+        rows.append({
+            "city_slug": primary["slug"],
+            "nome": f"G1 {uf} — {rotulo}",
+            "escopo": "local",
+            "tipo_coleta": "rss",
+            "url": url,
+            "config_json": {
+                "target_escopo": "mixed", "esfera": "municipal", "origem": "midia", "catalogo": "g1",
+                "cidades": [c["slug"] for c in cities], "exige_citacao": True,
+            },
+            "ativa": True if activate else existing_active.get(url, False),
+        })
+    return rows
+
+
 LOCAL_FEEDS_FILE = ROOT_DIR / "data" / "feeds_locais.json"
 HOURLY_EXTRA_SLUGS = {"maringa-pr"}
 
@@ -555,7 +635,36 @@ def main() -> int:
         action="store_true",
         help="Cadastra os feeds RSS diretos de data/feeds_locais.json (catálogo de jornais locais).",
     )
+    parser.add_argument(
+        "--g1",
+        action="store_true",
+        help="Cadastra/atualiza as editorias do g1 (estaduais + regionais) ligadas às cidades cobertas de cada UF.",
+    )
+    parser.add_argument(
+        "--ativar",
+        action="store_true",
+        help="Com --g1: deixa todas as editorias ativas (sem ele, cada uma mantém o estado atual; novas entram pausadas).",
+    )
     args = parser.parse_args()
+
+    if args.g1:
+        dev_vars = load_local_dev_vars()
+        sb = SupabaseClient(get_env("SUPABASE_URL", dev_vars), get_env("SUPABASE_SERVICE_ROLE_KEY", dev_vars))
+        src_rows = sb.get_all("/rest/v1/sources?select=id,city_slug,url,ativa", order="id")
+        covered_slugs = {r["city_slug"] for r in src_rows if r.get("city_slug")}
+        cities = sb.get_all("/rest/v1/cities?select=slug,nome,uf,populacao", order="slug")
+        covered = [c for c in cities if c["slug"] in covered_slugs]
+        existing = {r["url"]: bool(r["ativa"]) for r in src_rows if "g1.globo.com/rss/g1/" in r["url"]}
+        rows = build_g1_sources(covered, existing, args.ativar)
+        for r in rows:
+            n = len(r["config_json"]["cidades"])
+            print(f"  {'ativa  ' if r['ativa'] else 'pausada'} | {r['nome']} | {r['city_slug']} | {n} cidade(s)")
+        print(f"Editorias do g1: {len(rows)} | cidades cobertas: {len(covered)}")
+        if args.dry_run:
+            print("Modo --dry-run concluído (nenhum dado enviado).")
+            return 0
+        print(f"Seed concluído! Upserts: sources={sb.upsert('sources', 'url', rows)}.")
+        return 0
 
     if args.feeds_locais:
         dev_vars = load_local_dev_vars()

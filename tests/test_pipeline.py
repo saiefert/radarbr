@@ -591,6 +591,42 @@ class TestInmetAlerts(unittest.TestCase):
         self.assertEqual(sorted(c["slug"] for c in out), ["capital-x", "fonte-w", "grande-y"])
 
 
+class TestSourceScoreboard(unittest.TestCase):
+    """Placar de aproveitamento por fonte e pausa automática de feeds diretos ruins."""
+
+    feed = {"id": 7, "nome": "Portal X (RSS) — Cidade", "tipo_coleta": "rss", "config_json": {"catalogo": "guiademidia"}}
+
+    def test_direct_feed_below_threshold_is_paused(self) -> None:
+        self.assertTrue(ingest_worker.should_auto_pause(self.feed, 20, 2, 20, 0.15))
+        self.assertFalse(ingest_worker.should_auto_pause(self.feed, 20, 3, 20, 0.15))  # 15%: no limite, segue
+        self.assertFalse(ingest_worker.should_auto_pause(self.feed, 19, 0, 20, 0.15))  # pouca amostra ainda
+
+    def test_google_news_pinned_or_disabled_never_pause(self) -> None:
+        gnews = {**self.feed, "tipo_coleta": "gnews_rss"}
+        pinned = {**self.feed, "config_json": {"fixa": True}}
+        self.assertFalse(ingest_worker.should_auto_pause(gnews, 50, 0, 20, 0.15))
+        self.assertFalse(ingest_worker.should_auto_pause(pinned, 50, 0, 20, 0.15))
+        self.assertFalse(ingest_worker.should_auto_pause(self.feed, 50, 0, 0, 0.15))
+
+    def test_record_scores_pauses_with_reason_and_keeps_config(self) -> None:
+        sb = unittest.mock.MagicMock()
+        sb.rpc.return_value = [{"source_id": 7, "avaliados": 30, "relevantes": 1}]
+        paused = ingest_worker.record_source_scores(sb, {7: [12, 0], 8: [0, 0]}, {7: self.feed}, 20, 0.15)
+        self.assertEqual(paused, ["Portal X (RSS) — Cidade (1/30)"])
+        sent_rows = sb.rpc.call_args.args[1]["p_rows"]
+        self.assertEqual(sent_rows, [{"source_id": 7, "avaliados": 12, "relevantes": 0}])  # fonte sem avaliação fica de fora
+        body = sb.patch.call_args.args[1]
+        self.assertFalse(body["ativa"])
+        self.assertEqual(body["config_json"]["catalogo"], "guiademidia")
+        self.assertEqual(body["config_json"]["pausa_auto"]["avaliados"], 30)
+
+    def test_record_scores_without_rpc_in_database_is_a_no_op(self) -> None:
+        sb = unittest.mock.MagicMock()
+        sb.rpc.side_effect = RuntimeError('Supabase HTTP 404 em POST /rest/v1/rpc/bump_source_stats: {"code":"PGRST202"}')
+        self.assertEqual(ingest_worker.record_source_scores(sb, {7: [5, 1]}, {7: self.feed}, 20, 0.15), [])
+        sb.patch.assert_not_called()
+
+
 class TestServicosSourcesAndWorkerRouting(unittest.TestCase):
     def test_utilities_city_override_replaces_uf_category(self) -> None:
         import seed_cities_and_sources as seed
@@ -600,6 +636,28 @@ class TestServicosSourcesAndWorkerRouting(unittest.TestCase):
         self.assertIn("Águas Guariroba", cg)
         self.assertNotIn("Sanesul", cg)  # Campo Grande não é atendida pela Sanesul
         self.assertIn("Sabesp", seed.utilities_for_city("sao-paulo-sp", "SP", util))
+
+    def test_g1_feeds_cover_every_city_of_the_state_and_require_citation(self) -> None:
+        import seed_cities_and_sources as seed
+        covered = [
+            {"slug": "sao-paulo-sp", "nome": "São Paulo", "uf": "SP", "populacao": 11_000_000},
+            {"slug": "campinas-sp", "nome": "Campinas", "uf": "SP", "populacao": 1_100_000},
+            {"slug": "sao-jose-dos-campos-sp", "nome": "São José dos Campos", "uf": "SP", "populacao": 700_000},
+            {"slug": "porto-alegre-rs", "nome": "Porto Alegre", "uf": "RS", "populacao": 1_300_000},
+            {"slug": "rio-grande-rs", "nome": "Rio Grande", "uf": "RS", "populacao": 190_000},
+        ]
+        state_url = "https://g1.globo.com/rss/g1/sp/sao-paulo/"
+        rows = {r["url"]: r for r in seed.build_g1_sources(covered, {state_url: True}, activate=False)}
+        campinas = rows["https://g1.globo.com/rss/g1/sp/campinas-regiao/"]
+        self.assertEqual(campinas["city_slug"], "campinas-sp")
+        self.assertEqual(campinas["config_json"]["cidades"], ["sao-paulo-sp", "campinas-sp", "sao-jose-dos-campos-sp"])
+        self.assertTrue(campinas["config_json"]["exige_citacao"])
+        self.assertFalse(campinas["ativa"])  # editoria nova entra pausada sem --ativar
+        self.assertTrue(rows[state_url]["ativa"])  # a que já existia mantém o estado
+        self.assertEqual(rows["https://g1.globo.com/rss/g1/sp/vale-do-paraiba-regiao/"]["city_slug"], "sao-jose-dos-campos-sp")
+        # Feed estadual fica na capital, mesmo com "Rio Grande" no nome do estado
+        self.assertEqual(rows["https://g1.globo.com/rss/g1/rs/rio-grande-do-sul/"]["city_slug"], "porto-alegre-rs")
+        self.assertNotIn("https://g1.globo.com/rss/g1/pa/para/", rows)  # UF sem cidade coberta: sem fonte
 
     def test_direct_mixed_rss_joins_servicos_and_clima_runs(self) -> None:
         rss_mixed = {"escopo": "local", "tipo_coleta": "rss", "config_json": {"target_escopo": "mixed"}}

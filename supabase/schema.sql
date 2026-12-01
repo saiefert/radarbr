@@ -213,6 +213,48 @@ CREATE TABLE IF NOT EXISTS public.occurrence_merges (
 CREATE INDEX IF NOT EXISTS idx_occ_merges_canonical ON public.occurrence_merges (canonical_id);
 
 -- ----------------------------------------------------------------------------
+-- 5c. PLACAR DAS FONTES (aproveitamento de cada feed segundo a LLM)
+-- ----------------------------------------------------------------------------
+-- Por fonte e por dia: quantas matérias a LLM avaliou e quantas julgou relevantes. Feed com aproveitamento
+-- baixo (veículo nacional, portal que replica política e notícias de outras cidades) é pausado sozinho pela
+-- coleta, com o motivo em sources.config_json.pausa_auto.
+CREATE TABLE IF NOT EXISTS public.source_daily_stats (
+  source_id   BIGINT  NOT NULL REFERENCES public.sources(id) ON DELETE CASCADE,
+  dia         DATE    NOT NULL DEFAULT CURRENT_DATE,
+  avaliados   INTEGER NOT NULL DEFAULT 0 CHECK (avaliados >= 0),
+  relevantes  INTEGER NOT NULL DEFAULT 0 CHECK (relevantes >= 0),
+  PRIMARY KEY (source_id, dia)
+);
+
+-- Soma os contadores de uma execução e devolve o total dos últimos p_days dias das mesmas fontes.
+-- Uma chamada por execução; a soma é atômica (fatias em paralelo não perdem contagem).
+CREATE OR REPLACE FUNCTION public.bump_source_stats(p_rows JSONB, p_days INTEGER DEFAULT 7)
+RETURNS TABLE (source_id BIGINT, avaliados INTEGER, relevantes INTEGER)
+LANGUAGE plpgsql
+AS $$
+#variable_conflict use_column
+BEGIN
+  INSERT INTO public.source_daily_stats AS s (source_id, dia, avaliados, relevantes)
+  SELECT (r->>'source_id')::BIGINT, CURRENT_DATE,
+         GREATEST(0, COALESCE((r->>'avaliados')::INTEGER, 0)),
+         GREATEST(0, COALESCE((r->>'relevantes')::INTEGER, 0))
+  FROM jsonb_array_elements(p_rows) AS r
+  ON CONFLICT (source_id, dia) DO UPDATE
+    SET avaliados = s.avaliados + EXCLUDED.avaliados,
+        relevantes = s.relevantes + EXCLUDED.relevantes;
+
+  DELETE FROM public.source_daily_stats WHERE dia < CURRENT_DATE - 90;
+
+  RETURN QUERY
+  SELECT d.source_id, SUM(d.avaliados)::INTEGER, SUM(d.relevantes)::INTEGER
+  FROM public.source_daily_stats AS d
+  WHERE d.source_id IN (SELECT (r->>'source_id')::BIGINT FROM jsonb_array_elements(p_rows) AS r)
+    AND d.dia > CURRENT_DATE - GREATEST(1, LEAST(p_days, 60))
+  GROUP BY d.source_id;
+END;
+$$;
+
+-- ----------------------------------------------------------------------------
 -- 6. CACHE DE GEOCODIFICAÇÃO (Camada 1 — economiza 60–85% da cota Google)
 -- ----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS public.geocode_cache (
@@ -541,6 +583,7 @@ ALTER TABLE public.geocode_cache      ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.ingestion_runs     ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.weather_forecasts  ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.occurrence_merges  ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.source_daily_stats ENABLE ROW LEVEL SECURITY;
 
 -- Garante privilégios completos apenas para service_role (necessário em projetos Supabase recentes)
 GRANT USAGE ON SCHEMA public TO service_role;
@@ -553,7 +596,8 @@ GRANT ALL PRIVILEGES ON TABLE
   public.geocode_cache,
   public.ingestion_runs,
   public.weather_forecasts,
-  public.occurrence_merges
+  public.occurrence_merges,
+  public.source_daily_stats
 TO service_role;
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO service_role;
 
@@ -572,3 +616,6 @@ GRANT EXECUTE ON FUNCTION public.get_neighborhood_stats(TEXT, INTEGER, TEXT) TO 
 
 REVOKE ALL ON FUNCTION public.purge_old_occurrences(INTEGER) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.purge_old_occurrences(INTEGER) TO service_role;
+
+REVOKE ALL ON FUNCTION public.bump_source_stats(JSONB, INTEGER) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.bump_source_stats(JSONB, INTEGER) TO service_role;
