@@ -786,6 +786,16 @@ class TestIncidentClustering(unittest.TestCase):
         self.assertTrue(any(v.startswith("invalid_idx") for v in violations))
         self.assertIn("missing_idx:3", violations)
 
+    def test_undo_drops_in_memory_fields_from_old_snapshots(self) -> None:
+        import cluster_incidents as ci
+        snap = {"id": "occ-1", "titulo": "Jovem é preso com arma", "titulos_alternativos": ["outra manchete"]}
+        sb = unittest.mock.MagicMock()
+        sb.get.return_value = [{"canonical_id": "occ-0", "merged_id": "occ-1", "snapshot_json": {"occurrence": snap, "sources": []}}]
+        self.assertEqual(ci.undo(sb, "occ-0"), 1)
+        restored = sb.upsert.call_args_list[0].args[2]
+        self.assertEqual(restored, [{"id": "occ-1", "titulo": "Jovem é preso com arma"}])
+        self.assertNotIn("titulos_alternativos", ci.db_row(snap))
+
     def test_validate_undoes_groups_beyond_time_window(self) -> None:
         # 27/11 e 09/12: 12 dias > janela de 4 dias para crimes -> grupo desfeito
         groups, violations = self.ic.validate_groups({"grupos": [[0, 3], [1], [2]]}, self.items, "crime")

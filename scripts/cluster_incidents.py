@@ -53,6 +53,15 @@ def load_window(sb: SupabaseClient, days: int, cidade: str) -> list[dict[str, An
     return rows
 
 
+# Campos que só existem em memória (pistas para a LLM): não são colunas de occurrences
+TRANSIENT_KEYS = ("titulos_alternativos",)
+
+
+def db_row(row: dict[str, Any]) -> dict[str, Any]:
+    """A linha sem os campos de memória, pronta para gravar (ou guardar no snapshot da fusão)."""
+    return {k: v for k, v in row.items() if k not in TRANSIENT_KEYS}
+
+
 def attach_alternative_titles(sb: SupabaseClient, rows: list[dict[str, Any]]) -> None:
     """Casos já agrupados levam as manchetes das outras fontes (até 3) como pista para a LLM."""
     ids = [r["id"] for r in rows]
@@ -125,7 +134,7 @@ def merge_group(sb: SupabaseClient, group_rows: list[dict[str, Any]], metodo: st
         audits.append({
             "canonical_id": canon["id"], "merged_id": r["id"], "metodo": metodo_db,
             "confianca": None, "motivo": (detalhe + (motivo or ""))[:300],
-            "snapshot_json": {"occurrence": r, "sources": src_by_occ.get(r["id"], [])},
+            "snapshot_json": {"occurrence": db_row(r), "sources": src_by_occ.get(r["id"], [])},
         })
 
     # 1) auditoria primeiro (se algo falhar depois, nada se perde); 2) fontes; 3) remove duplicadas
@@ -151,7 +160,8 @@ def undo(sb: SupabaseClient, canonical_id: str) -> int:
     if not audits:
         print(f"Nenhuma fusão registrada para {canonical_id}.")
         return 0
-    restored_rows = [a["snapshot_json"]["occurrence"] for a in audits]
+    # Snapshots antigos guardaram também os campos de memória: sem filtrar, o upsert dá PGRST204
+    restored_rows = [db_row(a["snapshot_json"]["occurrence"]) for a in audits]
     restored_sources = [s for a in audits for s in (a["snapshot_json"].get("sources") or [])]
     moved_links = {r.get("link_principal") for r in restored_rows} | {s.get("link") for s in restored_sources}
     sb.upsert("occurrences", "id", restored_rows)
