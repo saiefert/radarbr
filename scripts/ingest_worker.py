@@ -632,6 +632,7 @@ def load_recent_dedup_state(
 
 
 def main() -> int:
+    started_at = time.time()
     parser = argparse.ArgumentParser(description="RadarBR — Worker de coleta automática horária.")
     parser.add_argument("--regiao", default="all", choices=["all", "norte", "nordeste", "centro-oeste", "sudeste", "sul"])
     parser.add_argument(
@@ -658,6 +659,12 @@ def main() -> int:
         "--sem-motor-local",
         action="store_true",
         help="Desliga o motor local de rua/bairro (comparação antes/depois).",
+    )
+    parser.add_argument(
+        "--prazo-llm",
+        type=float,
+        default=0,
+        help="Minutos (desde o início) em que a LLM pode ser usada; depois, os lotes vão para a heurística (0 = sem prazo).",
     )
     parser.add_argument("--ignore-etag", action="store_true", help="Ignora etag/last_modified salvos nas fontes.")
     parser.add_argument("--max-age-days", type=int, default=None, help="Descarta itens publicados há mais de N dias (padrão: 7 para servicos/clima, sem limite nos demais).")
@@ -784,6 +791,8 @@ def main() -> int:
         run_kind = args.escopo
     budget = None if args.no_llm else load_run_budget(None if args.dry_run else sb, run_kind, parts, dev_vars)
     classifier.apply_budget(budget)
+    if args.prazo_llm > 0:
+        classifier.deadline = started_at + args.prazo_llm * 60
     if budget:
         print(budget.describe())
     geocoder = LayeredGeocoder(
@@ -805,6 +814,7 @@ def main() -> int:
         "descartados": 0,
         "locais_extraidos": 0,
         "sem_ia_orcamento": 0,
+        "sem_ia_prazo": 0,
         "fora_da_cidade": 0,
         "ruas_motor_local": 0,
         "itens_regra": 0,
@@ -976,14 +986,16 @@ def main() -> int:
             # Classificação em lotes (só o que a regra não decidiu)
             for i in range(0, len(to_llm), args.batch_size):
                 batch = to_llm[i : i + args.batch_size]
-                allow_llm = classifier.enabled and (stats["itens_llm"] < args.max_llm)
+                allow_llm = classifier.enabled and stats["itens_llm"] < args.max_llm and not classifier.past_deadline()
                 if allow_llm:
                     classified, used_llm = classifier.classify_batch(batch, city_label, target_escopo, default_esfera)
                     if used_llm:
                         stats["itens_llm"] += len(batch)
                 else:
                     from radarbr_lib import heuristic_classify_item
-                    if classifier.budget_limited:
+                    if classifier.past_deadline():
+                        stats["sem_ia_prazo"] += len(batch)  # prazo da execução vencido: o job não pode estourar
+                    elif classifier.budget_limited:
                         stats["sem_ia_orcamento"] += len(batch)  # fatia do dia esgotada: heurística (visível na telemetria)
                     classified = [heuristic_classify_item(it, target_escopo, default_esfera) for it in batch]
                 yield list(zip(batch, classified))
@@ -1177,6 +1189,7 @@ def main() -> int:
         f"novos={stats['novos']} | duplicados={stats['duplicados']} | descartados={stats['descartados']} | "
         f"fora_da_cidade={stats['fora_da_cidade']} | itens_regra={stats['itens_regra']} | tokens_groq={classifier.tokens_groq} | tokens_workers_ai={classifier.tokens_workers_ai} | "
         f"tokens_gemini={classifier.tokens_gemini} | sem_ia_orcamento={stats['sem_ia_orcamento']} | "
+        f"sem_ia_prazo={stats['sem_ia_prazo']} | "
         f"schema_violations={classifier.schema_violations} | injection_signals={classifier.injection_signals} | "
         f"google_geo={geocoder.google_calls_used} | erros={len(stats['erros'])}"
     )
@@ -1193,6 +1206,8 @@ def run_notes(stats: dict[str, Any], classifier: "LLMClassifier") -> list[str]:
         notes.append(f"fora_da_cidade: {stats['fora_da_cidade']} itens da busca sem citar a cidade (descartados)")
     if stats.get("sem_ia_orcamento"):
         notes.append(f"orcamento: {stats['sem_ia_orcamento']} itens classificados pela heuristica (fatia diaria esgotada)")
+    if stats.get("sem_ia_prazo"):
+        notes.append(f"prazo: {stats['sem_ia_prazo']} itens classificados pela heuristica (prazo da LLM vencido)")
     return notes[:30]
 
 

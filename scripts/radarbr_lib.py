@@ -1212,6 +1212,12 @@ class LLMClassifier:
         # Teto de espera por chamada (todas as tentativas e modelos): nunca travar o job do GitHub Actions
         self.max_wait_per_call = 90.0
         self._call_started = 0.0
+        # Prazo da execução (time.time()): depois dele nenhuma chamada nova nem espera por 429.
+        # As 4 fatias dividem a mesma chave do Groq: sem prazo, cada lote esperava até ~4 min e o job estourava.
+        self.deadline: float | None = None
+        # Modelo do Groq que esgotou a espera fica de fora por um minuto (o limite do plano gratuito é por minuto)
+        self.groq_cooldown_seconds = 60.0
+        self._groq_cooldown_until: dict[str, float] = {}
         # Cota por minuto informada pelo Groq (x-ratelimit-*): usada para esperar ANTES de estourar
         self._groq_remaining: dict[str, int] = {}
         self._groq_reset_at: dict[str, float] = {}
@@ -1239,8 +1245,14 @@ class LLMClassifier:
         reset_at = self._groq_reset_at.get(model, 0.0)
         if remaining is not None and remaining < needed and reset_at > time.time():
             wait = min(reset_at - time.time() + 0.5, self.rate_limit_max_wait)
-            if time.time() - self._call_started + wait <= self.max_wait_per_call:
+            if time.time() - self._call_started + wait <= self.max_wait_per_call and self._fits_deadline(wait):
                 time.sleep(wait)
+
+    def past_deadline(self) -> bool:
+        return self.deadline is not None and time.time() >= self.deadline
+
+    def _fits_deadline(self, wait: float) -> bool:
+        return self.deadline is None or time.time() + wait < self.deadline
 
     def _log_error(self, entry: str) -> None:
         if len(self.errors) < 60:
@@ -1280,13 +1292,15 @@ class LLMClassifier:
     def call_json(self, user_payload: str, system_prompt: str = "", required_key: str = "items") -> dict[str, Any] | None:
         """Cadeia de provedores, do mesmo modelo para os demais: Groq gpt-oss-20b -> Workers AI gpt-oss-20b
         -> outros modelos do Groq -> Gemini. Cada um respeita a sua fatia do orçamento diário."""
+        if self.past_deadline():
+            return None
         first, rest = self.groq_models[:1], self.groq_models[1:]
         result = self._call_groq(user_payload, system_prompt, required_key, models=first)
-        if result is None:
+        if result is None and not self.past_deadline():
             result = self._call_workers_ai(user_payload, system_prompt, required_key)
-        if result is None and rest:
+        if result is None and rest and not self.past_deadline():
             result = self._call_groq(user_payload, system_prompt, required_key, models=rest)
-        if result is None:
+        if result is None and not self.past_deadline():
             result = self._call_gemini(user_payload, system_prompt, required_key)
         return result
 
@@ -1348,6 +1362,8 @@ class LLMClassifier:
             return None
         self._call_started = time.time()
         for model in (models if models is not None else self.groq_models):
+            if self._groq_cooldown_until.get(model, 0.0) > time.time():
+                continue
             body: dict[str, Any] = {
                 "model": model,
                 "temperature": 0.1,
@@ -1400,8 +1416,12 @@ class LLMClassifier:
                         # Plano gratuito: limite de tokens por MINUTO. Esperar e insistir no mesmo modelo evita
                         # que cada bloco seja respondido por um modelo diferente (resultado instável).
                         wait = _retry_after_seconds(exc, default=12.0, cap=self.rate_limit_max_wait)
+                        if not self._fits_deadline(wait):
+                            self._log_error("groq:prazo_da_execucao")
+                            return None
                         if time.time() - self._call_started + wait > self.max_wait_per_call:
                             self._log_error("groq:orcamento_de_espera_esgotado")
+                            self._groq_cooldown_until[model] = time.time() + self.groq_cooldown_seconds
                             return None
                         time.sleep(wait)
                         continue
@@ -1415,6 +1435,8 @@ class LLMClassifier:
         if not self._gemini_available():
             return None
         for model in self.gemini_models:
+            if self.past_deadline():
+                return None
             url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={urllib.parse.quote(self.gemini_key)}"
             body = {
                 "systemInstruction": {"parts": [{"text": system_prompt or LLM_SYSTEM_PROMPT}]},

@@ -231,6 +231,43 @@ class TestLLMClassifierFallbackChain(unittest.TestCase):
         self.assertEqual(results[0]["tipo"], "trafico")
         self.assertFalse(results[1]["relevant"])
 
+    def test_past_deadline_skips_every_provider(self) -> None:
+        clf = lib.LLMClassifier(groq_key="fake-groq", gemini_key="fake-gemini")
+        clf.deadline = lib.time.time() - 1
+        with patch.object(clf, "_call_groq") as m_groq, patch.object(clf, "_call_gemini") as m_gemini:
+            results, used_llm = clf.classify_batch(self.batch, "Campo Grande - MS", "crime", "municipal")
+
+        self.assertFalse(used_llm)
+        m_groq.assert_not_called()
+        m_gemini.assert_not_called()
+        self.assertEqual(results[0]["tipo"], "trafico")
+
+    def test_groq_429_beyond_deadline_gives_up_without_sleeping(self) -> None:
+        clf = lib.LLMClassifier(groq_key="fake-groq")
+        clf.groq_models = ["m1"]
+        clf.deadline = lib.time.time() + 5
+        err = lib.urllib.error.HTTPError("https://api.groq.com", 429, "Too Many Requests", {"retry-after": "20"}, None)
+        with patch.object(lib.urllib.request, "urlopen", side_effect=err) as m_open, \
+             patch.object(lib.time, "sleep") as m_sleep:
+            self.assertIsNone(clf._call_groq("payload"))
+
+        m_open.assert_called_once()
+        m_sleep.assert_not_called()
+        self.assertIn("groq:prazo_da_execucao", clf.errors)
+
+    def test_groq_model_cools_down_after_exhausting_its_wait(self) -> None:
+        clf = lib.LLMClassifier(groq_key="fake-groq")
+        clf.groq_models = ["m1"]
+        clf.max_wait_per_call = 10.0
+        err = lib.urllib.error.HTTPError("https://api.groq.com", 429, "Too Many Requests", {"retry-after": "20"}, None)
+        with patch.object(lib.urllib.request, "urlopen", side_effect=err) as m_open, \
+             patch.object(lib.time, "sleep"):
+            self.assertIsNone(clf._call_groq("payload"))
+            self.assertIsNone(clf._call_groq("payload"))  # em resfriamento: nem tenta
+
+        m_open.assert_called_once()
+        self.assertIn("groq:orcamento_de_espera_esgotado", clf.errors)
+
 
 class TestDedupClusteringAndGeocoding(unittest.TestCase):
     def test_jaccard_clustering_merges_multi_source_coverage(self) -> None:

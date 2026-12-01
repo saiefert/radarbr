@@ -35,7 +35,9 @@ jobs:
   ingest-fatias:
     if: ${{ github.event_name != 'workflow_dispatch' || inputs.escopo != 'pf' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 18
+    # Os 4 escopos rodam em sequência; cada um tem --prazo-llm (soma 14 min) para o job não ser cancelado
+    # no meio: cancelado, ele perdia os escopos seguintes (serviços ficou horas sem rodar).
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
@@ -69,12 +71,14 @@ jobs:
             python scripts/ingest_worker.py \
               --fatia "${{ matrix.fatia }}/4" \
               --escopo "crime" \
+              --prazo-llm 5 \
               --max-per-source 10 \
               --max-llm 80 \
               --worker-name "gha-crimes-f${{ matrix.fatia }}"
             python scripts/ingest_worker.py \
               --fatia "${{ matrix.fatia }}/4" \
               --escopo "transito" \
+              --prazo-llm 4 \
               --max-per-source 8 \
               --max-llm 40 \
               --worker-name "gha-transito-f${{ matrix.fatia }}"
@@ -82,12 +86,14 @@ jobs:
             python scripts/ingest_worker.py \
               --fatia "${{ matrix.fatia }}/4" \
               --escopo "clima" \
+              --prazo-llm 2.5 \
               --max-per-source 6 \
               --max-llm 25 \
               --worker-name "gha-clima-f${{ matrix.fatia }}"
             python scripts/ingest_worker.py \
               --fatia "${{ matrix.fatia }}/4" \
               --escopo "servicos" \
+              --prazo-llm 2.5 \
               --max-per-source 6 \
               --max-llm 30 \
               --worker-name "gha-servicos-f${{ matrix.fatia }}"
