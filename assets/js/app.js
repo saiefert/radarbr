@@ -2862,7 +2862,7 @@
   async function loadRadarStatus(nocache = false) {
     if (!el.statusModalBody) return;
     if (!state.usingApi) {
-      el.statusModalBody.innerHTML = `<p class="status-modal__loading">Modo offline/local ativo (arquivos estáticos em <code>./data/</code>). Conecte ao Worker Cloudflare para ver a telemetria em tempo real.</p>`;
+      el.statusModalBody.innerHTML = `<p class="status-modal__loading">Sem conexão com a API do banco no momento. Tente de novo em instantes.</p>`;
       return;
     }
     el.statusModalBody.innerHTML = `<p class="status-modal__loading">Carregando telemetria dos robôs…</p>`;
@@ -3455,7 +3455,6 @@
     el.refreshFeedBtn.classList.add("is-spinning");
 
     const qSlug = encodeURIComponent(cityObj.slug);
-    const localBase = `./data/${cityObj.slug}`;
 
     try {
       let cityGeo = null;
@@ -3477,39 +3476,8 @@
           zoom: cityObj.zoom,
           bairros: {},
         };
-        if (state.usingApi) {
-          const ov = await fetchJsonSafe(`${API_BASE}/api/overview?days=${reqDays}`);
-          state.overviewCities = Array.isArray(ov?.cidades) ? ov.cidades : [];
-        } else {
-          const localList = state.cities.filter((c) => !c.national);
-          const summaries = await Promise.all(
-            localList.map(async (c) => {
-              const [cr, tr] = await Promise.all([
-                fetchJsonSafe(`./data/${c.slug}/crimes.json`),
-                fetchJsonSafe(`./data/${c.slug}/transito.json`),
-              ]);
-              const crN = Array.isArray(cr) ? cr.length : (cr?.ocorrencias || cr?.crimes || []).length;
-              const trN = Array.isArray(tr) ? tr.length : (tr?.ocorrencias || tr?.acidentes || []).length;
-              return {
-                city_slug: c.slug,
-                nome: c.nome,
-                uf: c.uf,
-                regiao: c.regiao || "",
-                capital: Boolean(c.capital),
-                populacao: Number(c.populacao) || 0,
-                lat: c.centro?.lat,
-                lng: c.centro?.lng,
-                total: crN + trN,
-                crimes: crN,
-                transito: trN,
-                eventos: 0,
-                servicos: 0,
-                clima: 0,
-              };
-            })
-          );
-          state.overviewCities = summaries.filter((s) => s.total > 0);
-        }
+        const ov = await fetchJsonSafe(`${API_BASE}/api/overview?days=${reqDays}`);
+        state.overviewCities = Array.isArray(ov?.cidades) ? ov.cidades : [];
         crimesJson = null;
         eventsJson = null;
         trafficJson = null;
@@ -3526,7 +3494,7 @@
         eventsJson = null;
         trafficJson = null;
         state.activeDomainTab = "crimes";
-      } else if (state.usingApi) {
+      } else {
         const feedUrl = (escopo) => `${API_BASE}/api/feed?cidade=${qSlug}&escopo=${escopo}&days=${reqDays}`;
         [cityGeo, crimesJson, eventsJson, trafficJson, servicosJson, climaJson] = await Promise.all([
           fetchJsonSafe(`${API_BASE}/api/city-geo?cidade=${qSlug}`),
@@ -3539,20 +3507,11 @@
       }
 
       if (!cityObj.national && !cityObj.overview && !crimesJson && !eventsJson && !trafficJson && !servicosJson && !climaJson) {
-        state.usingApi = false;
-        let localPolys = null;
-        [cityGeo, localPolys, crimesJson, eventsJson, trafficJson, servicosJson, climaJson] = await Promise.all([
-          fetchJsonSafe(`${localBase}/cidade.json`),
-          fetchJsonSafe(`${localBase}/bairros_geo.json`),
-          fetchJsonSafe(`${localBase}/crimes.json`),
-          fetchJsonSafe(`${localBase}/eventos.json`),
-          fetchJsonSafe(`${localBase}/transito.json`),
-          fetchJsonSafe(`${localBase}/servicos.json`),
-          fetchJsonSafe(`${localBase}/clima.json`),
-        ]);
-        if (localPolys?.bairros && cityGeo) {
-          cityGeo.bairros = { ...(cityGeo.bairros || {}), ...localPolys.bairros };
-        }
+        // Os dados vêm só do banco (API). Fora do ar: mantém o que já está na tela em vez de mostrar dado velho.
+        if (!map) initMap();
+        if (el.feedStatusText) el.feedStatusText.textContent = "Sem conexão com o banco";
+        showToast("Não foi possível carregar os dados agora. Tente de novo em instantes.");
+        return;
       }
 
       state.cityGeo = cityGeo;
@@ -3736,23 +3695,13 @@
     bindEvents();
 
     try {
-      let registry = null;
-      const canTryApi = Boolean(API_BASE) || /^https?:$/i.test(window.location.protocol);
-      if (canTryApi) {
-        registry = await fetchJsonSafe(`${API_BASE}/api/cities`);
-        state.usingApi = Boolean(registry && Array.isArray(registry.cidades) && registry.cidades.length);
-      }
-      if (!state.usingApi) {
-        const resp = await fetch("./data/cidades.json", { cache: "no-cache" });
-        if (!resp.ok) throw new Error("Não foi possível carregar data/cidades.json");
-        registry = await resp.json();
-      }
+      const registry = await fetchJsonSafe(`${API_BASE}/api/cities`);
+      state.usingApi = Boolean(registry && Array.isArray(registry.cidades) && registry.cidades.length);
+      if (!state.usingApi) throw new Error("Não foi possível conectar ao banco de dados. Recarregue a página em instantes.");
       const localCities = (registry.cidades || []).filter((c) => c && c.ativa !== false);
       if (!localCities.length) throw new Error("Nenhuma cidade ativa encontrada");
       state.cities = sortCitiesByPopulation(
-        state.usingApi
-          ? [NATIONAL_OVERVIEW_CITY, NATIONAL_PF_CITY, ...localCities]
-          : [NATIONAL_OVERVIEW_CITY, ...localCities]
+        [NATIONAL_OVERVIEW_CITY, NATIONAL_PF_CITY, ...localCities]
       );
 
       const requestedSlug = URL_PARAMS.get("cidade");

@@ -144,8 +144,7 @@ RadarBR/
 │   ├── enrich_event_venues.py           # Reprocessa o local de eventos (título, matéria completa, memória do evento)
 │   ├── run_eval.py                      # Benchmark comparativo (Heurística vs Groq vs Gemini)
 │   ├── seed_cities_and_sources.py       # Cadastro das 28 cidades e fontes curadas no Supabase
-│   ├── seed_neighborhoods_ibge.py       # Seeder oficial de bairros via GeoPackage IBGE Censo 2022
-│   └── migrate_json_to_supabase.py      # Migração de dados estáticos legados para o Supabase
+│   └── seed_neighborhoods_ibge.py       # Seeder oficial de bairros via GeoPackage IBGE Censo 2022
 ├── tests/
 │   └── test_pipeline.py                 # Suíte unittest (sanitização, schema, fallbacks, clustering, geocoder)
 ├── evals/
@@ -158,9 +157,9 @@ RadarBR/
 ├── .dev.vars.example                    # Modelo de variáveis locais (sem segredos) -> copie para .dev.vars
 ├── supabase/
 │   └── schema.sql                       # Schema PostgreSQL + PostGIS + RLS privado + RPC de cota Google
-├── data/
-│   ├── cidades.json                     # Metadados das cidades
+├── data/                                # Só configuração dos seeds; ocorrências, cidades e bairros ficam no Supabase
 │   ├── fontes_curadas.json              # Catálogo curado de 359 portais locais em 28 cidades
+│   ├── feeds_locais.json                # Catálogo de jornais locais com RSS (Guia de Mídia)
 │   ├── concessionarias.json             # Concessionárias de energia e água por UF (+ exceções por cidade)
 │   └── *.schema.json                    # Schemas JSON formais
 ├── docs/
@@ -184,7 +183,8 @@ RadarBR/
 python -m http.server 8000
 ```
 
-Abra `http://localhost:8000` (ou `http://localhost:8000/?cidade=campo-grande-ms`).
+Abra `http://localhost:8000` (ou `http://localhost:8000/?cidade=campo-grande-ms`). Os dados vêm sempre do banco, pela
+API pública do Worker (`<meta name="radarbr-api-base">` no `index.html`; `?api=` troca o endereço para testes).
 
 ### 2. Testar o Worker de Ingestão em `--dry-run`
 

@@ -1,5 +1,11 @@
 # Guia de Integração — Grokbot → RadarBR (Crimes & Trânsito por Cidade)
 
+> **Atualização (dez/2026): os arquivos `data/<slug>/crimes.json`, `transito.json`, `cidade.json` e `data/cidades.json`
+> foram removidos.** O site lê tudo do Supabase pela API do Worker. Um robô externo deve enviar as ocorrências para
+> `POST /api/ingest` (cabeçalho `Authorization: Bearer <INGEST_SECRET>`, corpo `{"ocorrencias": [...]}` no formato de
+> `data/crimes.schema.json` / `data/transito.schema.json`, até 500 por chamada). O restante deste guia descreve o
+> processo antigo, por arquivos, e fica só como histórico.
+
 O **RadarBR** é focado exclusivamente em **Crimes e Acidentes de Trânsito** (subabas `Todos`, `Crimes` e `Trânsito`), alimentado por `data/<slug>/crimes.json` e `data/<slug>/transito.json`.
 
 > **Cidades ativas no momento:** atualizar **APENAS** **Campo Grande — MS** (`data/campo-grande-ms/`) e **Maringá — PR** (`data/maringa-pr/`). As demais cidades (`sao-paulo-sp`, `rio-de-janeiro-rj`, `salvador-ba`) estão preservadas no repositório com `"ativa": false` em `data/cidades.json` e devem permanecer pausadas/ocultas até nova orientação.

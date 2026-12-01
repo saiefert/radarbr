@@ -660,7 +660,6 @@ def main() -> int:
     parser.add_argument("--min-existing", type=int, default=30, help="Pula cidades que já possuem >= N bairros.")
     parser.add_argument("--force", action="store_true", help="Insere/mescla mesmo para cidades já populadas.")
     parser.add_argument("--update-polygons", action="store_true", help="Atualiza polygon_json em bairros já existentes no Supabase.")
-    parser.add_argument("--export-local", action="store_true", help="Exporta polígonos simplificados para data/<slug>/bairros_geo.json.")
     parser.add_argument("--regeocode-recent", action="store_true", help="Promove pins 'cidade' para 'bairro' após o seed.")
     parser.add_argument("--dry-run", action="store_true", help="Não grava no Supabase.")
     parser.add_argument("--sem-osm", action="store_true", help="Não consulta o OpenStreetMap (só malhas do IBGE).")
@@ -765,24 +764,9 @@ def main() -> int:
             print(f"[WARN] OpenStreetMap indisponível para {slug}: {exc}")
 
     total_sent = 0
-    root_dir = Path(__file__).resolve().parent.parent
     for c in target_cities:
         slug = c["slug"]
         rows = by_slug.get(slug, [])
-        if args.export_local and rows:
-            city_dir = root_dir / "data" / slug
-            if city_dir.exists():
-                bairros_map = {
-                    r["nome_normalizado"]: {
-                        "nome": r["nome_exibicao"],
-                        "lat": r["lat"],
-                        "lng": r["lng"],
-                        **({"polygon": r["polygon_json"]} if r.get("polygon_json") else {}),
-                    }
-                    for r in rows
-                }
-                out_path = city_dir / "bairros_geo.json"
-                out_path.write_text(json.dumps({"bairros": bairros_map}, ensure_ascii=False), encoding="utf-8")
         if not args.dry_run and rows:
             sb.upsert(
                 "neighborhoods",

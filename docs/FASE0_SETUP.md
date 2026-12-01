@@ -10,18 +10,12 @@ Este guia conecta o **RadarBR** (código open-source) à sua **base privada no S
    - `Project URL` (`SUPABASE_URL`)
    - `service_role` / Secret key (`SUPABASE_SERVICE_ROLE_KEY`) — **nunca exponha no frontend nem faça commit**.
 
-## 2. Migrar as 5 Cidades Atuais para o Supabase
-Primeiro valide localmente (sem enviar nada):
+## 2. Cadastrar Cidades, Fontes e Bairros
 ```powershell
-python scripts/migrate_json_to_supabase.py --dry-run
+python scripts/seed_cities_and_sources.py
+python scripts/seed_neighborhoods_ibge.py
 ```
-
-Depois envie para o seu novo projeto Supabase:
-```powershell
-$env:SUPABASE_URL="https://SEU-PROJETO.supabase.co"
-$env:SUPABASE_SERVICE_ROLE_KEY="sua-service-role-key"
-python scripts/migrate_json_to_supabase.py
-```
+As ocorrências chegam pela coleta (`scripts/ingest_worker.py`); não há mais dados estáticos para migrar.
 
 ## 3. Subir o Cloudflare Worker (`worker/worker.js`)
 1. Copie `.dev.vars.example` para `.dev.vars` **na raiz do projeto** (já ignorado pelo `.gitignore`) e preencha `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` e `INGEST_SECRET`. Os scripts Python leem o mesmo arquivo.
@@ -44,4 +38,5 @@ Você tem duas formas de apontar o frontend para o Worker:
 - **Teste imediato sem editar código:** abra `http://localhost:8000/?api=https://radarbr-api.SEU-SUBDOMINIO.workers.dev`
 - **Produção (GitHub Pages / Cloudflare Pages):** preencha a tag `<meta name="radarbr-api-base" content="https://radarbr-api.SEU-SUBDOMINIO.workers.dev">` em [`index.html`](../index.html).
 
-> Se a URL do Worker ficar vazia ou indisponível, o app faz **fallback automático** para os arquivos locais em `./data/`, mantendo o repositório open-source executável por qualquer pessoa sem credenciais.
+> Os dados vêm sempre do banco, pela API. Se ela estiver fora do ar, o app mantém o que já estava na tela e avisa,
+> em vez de mostrar dados antigos. Para rodar o frontend sem credenciais, basta apontar para uma API pública.
