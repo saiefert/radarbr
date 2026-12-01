@@ -25,3 +25,6 @@ Thumbs.db
 
 # Backups locais de limpezas no banco (podem conter dados de ocorrências)
 backups/
+
+# Caches locais de dados públicos grandes (CNEFE etc.)
+data_cache/

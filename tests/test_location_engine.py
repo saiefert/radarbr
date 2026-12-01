@@ -90,5 +90,43 @@ class FindNeighborhoodTests(unittest.TestCase):
         self.assertEqual(find_neighborhood(ENTRIES, "Assalto a farmácia no Centro")[0], "Centro")
 
 
+from location_engine import StreetIndex, normalize_street  # noqa: E402
+
+CNEFE = {
+    "ruas": {
+        "avenida brasil": ["Avenida Brasil", -23.42, -51.93, 1554,
+                           {"zona 03": [-23.427, -51.910, 300], "zona 01": [-23.424, -51.935, 500]}],
+        "avenida doutor gastao vidigal": ["Avenida Doutor Gastao Vidigal", -23.41, -51.94, 120, "zona 08"],
+        "rua neo alves martins": ["Rua Neo Alves Martins", -23.423, -51.932, 1514, "zona 01"],
+    },
+    "localidades": {"zona 03": ["Zona 03", -23.427, -51.91, 9000], "zona 08": ["Zona 08", -23.41, -51.94, 4000]},
+}
+
+
+class StreetIndexTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.idx = StreetIndex(CNEFE)
+
+    def test_abbreviations_and_titles(self) -> None:
+        self.assertEqual(normalize_street("Av. Dr. Gastão Vidigal, 1200"), "avenida doutor gastao vidigal")
+        hit = self.idx.lookup("Av. Gastão Vidigal")  # sem o "Doutor"
+        self.assertEqual((hit[0], hit[3], hit[4]), ("Avenida Doutor Gastao Vidigal", "Zona 08", True))
+
+    def test_long_avenue_uses_the_cited_neighbourhood(self) -> None:
+        hit = self.idx.lookup("Avenida Brasil", "Zona 3")  # "Zona 3" == "ZONA 03"
+        self.assertEqual((hit[1], hit[2], hit[3], hit[4]), (-23.427, -51.910, "Zona 03", True))
+
+    def test_long_avenue_without_neighbourhood_is_not_precise(self) -> None:
+        self.assertFalse(self.idx.lookup("Av. Brasil")[4])
+
+    def test_number_in_locality_must_match_exactly(self) -> None:
+        self.assertFalse(self.idx.lookup("Avenida Brasil", "Zona 7")[4])  # nunca o trecho da Zona 3
+
+    def test_typo_and_highway(self) -> None:
+        self.assertEqual(self.idx.lookup("Rua Neo Alves Martin")[0], "Rua Neo Alves Martins")
+        self.assertIsNone(self.idx.lookup("BR-376, km 180"))
+        self.assertIsNone(self.idx.lookup("Rua Inventada da Silva"))
+
+
 if __name__ == "__main__":
     unittest.main()

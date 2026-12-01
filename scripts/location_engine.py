@@ -174,3 +174,116 @@ def _fuzzy_neighborhood(
             if window != norm_name and bounded_edit_distance(window, norm_name, 1) <= 1:
                 return disp, lat, lng
     return None
+
+
+# ---------------------------------------------------------------------------
+# Dicionário de logradouros do CNEFE 2022 (IBGE): rua -> coordenada, sem OSM/Google
+# ---------------------------------------------------------------------------
+
+_STREET_TYPE_WORDS = {
+    "rua", "avenida", "travessa", "alameda", "estrada", "praca", "largo", "viaduto", "ponte", "marginal",
+    "rodovia", "via", "vila", "beco", "viela", "passagem", "ladeira", "acesso", "servidao", "quadra", "anel",
+    "contorno", "parque", "jardim",
+}
+_TITLE_WORDS = {
+    "doutor", "doutora", "presidente", "governador", "professor", "professora", "coronel", "general", "marechal",
+    "senador", "deputado", "vereador", "prefeito", "engenheiro", "padre", "santo", "santa", "sao", "nossa",
+    "senhora", "capitao", "tenente", "brigadeiro", "desembargador", "ministro", "dom", "frei", "irma", "monsenhor",
+    "major", "sargento", "cabo", "almirante", "comendador", "pastor", "pioneiro", "dona", "dr", "dra",
+}
+# Abreviações do noticiário -> forma do CNEFE (texto já normalizado: minúsculas, sem acento)
+_STREET_ABBREV = [
+    (r"\bav\b\.?", "avenida"), (r"\br\b\.", "rua"), (r"\btv\b\.?", "travessa"), (r"\bal\b\.", "alameda"),
+    (r"\bpca\b\.?", "praca"), (r"\best\b\.", "estrada"), (r"\brod\b\.", "rodovia"),
+    (r"\bdr\b\.?", "doutor"), (r"\bdra\b\.?", "doutora"), (r"\bpres\b\.?", "presidente"),
+    (r"\bgov\b\.?", "governador"), (r"\bprof\b\.?", "professor"), (r"\bprofa\b\.?", "professora"),
+    (r"\bcel\b\.?", "coronel"), (r"\bgal\b\.?", "general"), (r"\bgen\b\.?", "general"),
+    (r"\bmal\b\.", "marechal"), (r"\bsen\b\.", "senador"), (r"\bdep\b\.?", "deputado"),
+    (r"\bver\b\.", "vereador"), (r"\beng\b\.?", "engenheiro"), (r"\bpe\b\.", "padre"), (r"\bsto\b\.?", "santo"),
+    (r"\bsta\b\.?", "santa"), (r"\bcap\b\.?", "capitao"), (r"\bten\b\.?", "tenente"), (r"\bbrig\b\.?", "brigadeiro"),
+    (r"\bdes\b\.?", "desembargador"), (r"\bmin\b\.?", "ministro"), (r"\bn\.?\s*s(?:ra)?\b\.?", "nossa senhora"),
+]
+_STREET_ABBREV_RE = [(re.compile(p), r) for p, r in _STREET_ABBREV]
+# Rua que atravessa vários bairros: o centro dela só vale como "rua" se for curta
+LONG_STREET_ADDRESSES = 400
+
+
+def normalize_street(name: str) -> str:
+    """'Av. Dr. Gastão Vidigal, 1200' -> 'avenida doutor gastao vidigal'."""
+    s = _fold(name)
+    s = re.split(r"\s+com\s+|,|\s+n[º°o]?\s*\d|\s+\d", s, maxsplit=1)[0]
+    for pattern, full in _STREET_ABBREV_RE:
+        s = pattern.sub(full, s)
+    s = re.sub(r"[^a-z0-9 ]+", " ", s)
+    return " ".join(s.split())
+
+
+def street_core(norm: str) -> str:
+    """Nome sem tipo e sem títulos: 'avenida doutor gastao vidigal' -> 'gastao vidigal'."""
+    words = norm.split()
+    while words and words[0] in _STREET_TYPE_WORDS:
+        words = words[1:]
+    core = [w for w in words if w not in _TITLE_WORDS]
+    return " ".join(core or words)
+
+
+def _loc_key(name: str) -> str:
+    """Localidade comparável: sem acento/caixa e sem zero à esquerda ("ZONA 07" == "Zona 7")."""
+    s = " ".join(re.sub(r"[^a-z0-9 ]+", " ", _fold(name or "")).split())
+    return re.sub(r"\b0+(\d)", r"\1", s)
+
+
+class StreetIndex:
+    """Índice de uma cidade: nome completo, nome-núcleo (sem tipo/título) e busca fuzzy (1 letra)."""
+
+    def __init__(self, data: dict) -> None:
+        self.ruas: dict[str, list] = data.get("ruas") or {}
+        self.localidades: dict[str, list] = data.get("localidades") or {}
+        self.by_core: dict[str, list[str]] = {}
+        for key in self.ruas:
+            self.by_core.setdefault(street_core(key), []).append(key)
+
+    def _resolve_key(self, norm: str) -> str | None:
+        if norm in self.ruas:
+            return norm
+        core = street_core(norm)
+        cands = self.by_core.get(core) or []
+        if not cands and len(core) >= 8:
+            cands = [k for c, ks in self.by_core.items() if abs(len(c) - len(core)) <= 1
+                     and bounded_edit_distance(c, core, 1) <= 1 for k in ks]
+        if not cands:
+            return None
+        if len(cands) == 1:
+            return cands[0]
+        # Mesmo núcleo em tipos diferentes (Rua X e Avenida X): prefere o tipo citado, senão a mais longa
+        first = norm.split()[0] if norm else ""
+        same_type = [k for k in cands if k.split()[0] == first]
+        pool = same_type or cands
+        return max(pool, key=lambda k: self.ruas[k][3])
+
+    def lookup(self, endereco: str, bairro: str = "") -> tuple[str, float, float, str, bool] | None:
+        """(nome, lat, lng, localidade do trecho, preciso). `preciso` = trecho do bairro ou rua curta."""
+        norm = normalize_street(endereco)
+        if not norm or re.fullmatch(r"(?:br|[a-z]{2}) \d{2,3}.*", norm):
+            return None  # rodovia: fica com OSM/Google
+        key = self._resolve_key(norm)
+        if not key:
+            return None
+        entry = self.ruas[key]
+        disp, lat, lng, n = entry[0], entry[1], entry[2], entry[3]
+        extra = entry[4] if len(entry) > 4 else None
+        segments = extra if isinstance(extra, dict) else {}
+        b = _loc_key(bairro)
+        if b and segments:
+            by_loc = {_loc_key(k): k for k in segments}
+            seg_key = by_loc.get(b)
+            if seg_key is None and len(b) >= 8 and not re.search(r"\d", b):
+                # 1 letra de diferença só em nomes longos SEM número ("Zona 7" nunca vira "Zona 3")
+                seg_key = next((orig for lk, orig in by_loc.items()
+                                if not re.search(r"\d", lk) and bounded_edit_distance(lk, b, 1) <= 1), None)
+            if seg_key:
+                s_lat, s_lng, _ = segments[seg_key]
+                loc = (self.localidades.get(seg_key) or [seg_key.title()])[0]
+                return disp, s_lat, s_lng, loc, True
+        loc = (self.localidades.get(extra) or [extra.title()])[0] if isinstance(extra, str) else ""
+        return disp, lat, lng, loc, n <= LONG_STREET_ADDRESSES or not segments

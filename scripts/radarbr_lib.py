@@ -12,12 +12,14 @@ Contém:
 from __future__ import annotations
 
 import email.utils
+import gzip
 import hashlib
 import html
 import json
 import math
 import os
 import re
+import tempfile
 import time
 import unicodedata
 import urllib.error
@@ -1531,6 +1533,37 @@ class LayeredGeocoder:
         self._last_osm_ts = 0.0
         self._cache_mem: dict[str, dict[str, Any]] = {}
         self._neighborhoods_by_city: dict[str, list[tuple[str, str, float, float]]] = {}
+        self._street_indexes: dict[str, Any] = {}
+
+    def street_index(self, city_slug: str) -> Any:
+        """Dicionário de logradouros/localidades do CNEFE 2022 da cidade (Storage do Supabase, bucket `cnefe`),
+        com cópia em disco temporário para as outras execuções do mesmo job. None se não houver."""
+        if city_slug in self._street_indexes:
+            return self._street_indexes[city_slug]
+        from location_engine import StreetIndex
+
+        idx = None
+        cache_file = Path(tempfile.gettempdir()) / "radarbr_cnefe" / f"{city_slug}.json.gz"
+        try:
+            if cache_file.exists():
+                blob = cache_file.read_bytes()
+            elif self.sb:
+                req = urllib.request.Request(
+                    f"{self.sb.base_url}/storage/v1/object/cnefe/{urllib.parse.quote(city_slug)}.json.gz",
+                    headers={"Authorization": f"Bearer {self.sb.service_key}", "apikey": self.sb.service_key},
+                )
+                with urllib.request.urlopen(req, timeout=30) as resp:
+                    blob = resp.read()
+                cache_file.parent.mkdir(parents=True, exist_ok=True)
+                cache_file.write_bytes(blob)
+            else:
+                blob = b""
+            if blob:
+                idx = StreetIndex(json.loads(gzip.decompress(blob).decode("utf-8")))
+        except Exception:
+            idx = None  # cidade sem arquivo no bucket (ou Storage fora): segue para OSM/Google
+        self._street_indexes[city_slug] = idx
+        return idx
 
     def neighborhood_names(self, city_slug: str) -> list[str]:
         """Nomes normalizados (e aliases) dos bairros da cidade, carregando o contexto se preciso."""
@@ -1556,6 +1589,17 @@ class LayeredGeocoder:
                     an = normalize_text(alias)
                     if an and an != norm:
                         entries.append((an, disp, float(lat), float(lng)))
+        # Localidades do CNEFE 2022 completam o dicionário (cidades sem bairros no IBGE, nomes populares)
+        idx = self.street_index(city_slug)
+        if idx is not None:
+            known = {e[0] for e in entries}
+            for loc in idx.localidades.values():
+                disp, lat, lng = str(loc[0]), float(loc[1]), float(loc[2])
+                norm = normalize_text(disp)
+                for variant in {norm, re.sub(r"\b0+(\d)", r"\1", norm)}:  # "zona 07" e "zona 7"
+                    if variant and variant not in known:
+                        entries.append((variant, disp, lat, lng))
+                        known.add(variant)
         # Ordena do maior para o menor nome para evitar falso positivo parcial (ex: "centro" vs "centro oeste")
         entries.sort(key=lambda x: len(x[0]), reverse=True)
         self._neighborhoods_by_city[city_slug] = entries
@@ -1721,6 +1765,22 @@ class LayeredGeocoder:
                 "geo_fonte": "cache",
                 "bairro": bairro,
             }
+
+        # Camada 2a: logradouros do CNEFE 2022 (IBGE), local e sem limite: rua -> coordenada (trecho do bairro)
+        if endereco.strip():
+            idx = self.street_index(city_slug)
+            hit = idx.lookup(endereco, bairro) if idx is not None else None
+            if hit:
+                _disp, s_lat, s_lng, loc, precise = hit
+                jlat, jlng = deterministic_jitter(seed_id, radius_deg=0.0008 if precise else 0.003)
+                return {
+                    "lat": round(s_lat + jlat, 6),
+                    "lng": round(s_lng + jlng, 6),
+                    # Avenida longa sem o bairro citado: o centro dela não é a rua do fato
+                    "precisao": "rua" if precise else "bairro",
+                    "geo_fonte": "ibge",
+                    "bairro": bairro or loc,
+                }
 
         # Se há rua ou local específico: Camada 3 (OSM) -> Camada 4 (Google c/ trava)
         specific = (local_nome or endereco).strip()
