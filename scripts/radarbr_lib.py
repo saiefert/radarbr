@@ -1532,6 +1532,11 @@ class LayeredGeocoder:
         self._cache_mem: dict[str, dict[str, Any]] = {}
         self._neighborhoods_by_city: dict[str, list[tuple[str, str, float, float]]] = {}
 
+    def neighborhood_names(self, city_slug: str) -> list[str]:
+        """Nomes normalizados (e aliases) dos bairros da cidade, carregando o contexto se preciso."""
+        self.load_city_context(city_slug)
+        return [entry[0] for entry in self._neighborhoods_by_city.get(city_slug, [])]
+
     def load_city_context(self, city_slug: str) -> None:
         if not self.sb or city_slug in self._neighborhoods_by_city:
             return

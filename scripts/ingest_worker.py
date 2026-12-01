@@ -372,6 +372,26 @@ def match_city_from_text(text: str, cities_by_slug: dict[str, dict[str, Any]]) -
     return candidates[0]
 
 
+def needs_city_mention(src: dict[str, Any]) -> bool:
+    """Busca aberta no Google News por cidade (sem `site:` de portal local): o resultado pode ser de outro lugar
+    (a busca por "São Paulo" traz matéria de Cuiabá que cita a "Polícia Militar" de SP no rodapé)."""
+    cfg = src.get("config_json") or {}
+    return (
+        src.get("city_slug") is not None
+        and str(src.get("tipo_coleta") or "").lower() == "gnews_rss"
+        and not cfg.get("domains")
+    )
+
+
+def text_mentions_city(text: str, city: dict[str, Any], neighborhood_names: list[str]) -> bool:
+    """A cidade (nome inteiro, fora de um nome maior como "São Paulo do Potengi") ou um bairro dela é citado."""
+    norm = f" {normalize_text(text)} "
+    cname = normalize_text(city["nome"])
+    if re.search(rf" {re.escape(cname)} (?!(?:do|da|de|dos|das) )", norm):
+        return True
+    return any(len(n) >= 5 and f" {n} " in norm for n in neighborhood_names)
+
+
 PT_STOPWORDS = {
     "para", "pelo", "pela", "pelos", "pelas", "com", "sem", "sob", "sobre", "entre",
     "apos", "antes", "durante", "contra", "desde", "onde", "como", "mais", "menos",
@@ -696,6 +716,7 @@ def main() -> int:
         "descartados": 0,
         "locais_extraidos": 0,
         "sem_ia_orcamento": 0,
+        "fora_da_cidade": 0,
         "erros": [],
     }
     new_occurrences: dict[str, dict[str, Any]] = {}
@@ -736,6 +757,7 @@ def main() -> int:
         default_esfera = str(cfg.get("esfera") or ("federal" if city is None else "municipal"))
         default_origem = str(cfg.get("origem") or "midia")
         filter_city = str(cfg.get("filter_city") or "").strip()
+        check_city_mention = needs_city_mention(src)
 
         try:
             status_code, xml_bytes, new_etag, new_lm = fetch_feed(
@@ -801,6 +823,14 @@ def main() -> int:
                     continue
             if not passes_prefilter(it["titulo"], it.get("resumo", ""), target_escopo):
                 stats["descartados"] += 1
+                continue
+            # Busca aberta por cidade no Google News: só fica se o texto citar a cidade ou um bairro dela
+            # (antes do LLM, para não gastar tokens com matéria de outro lugar)
+            if city is not None and check_city_mention and not text_mentions_city(
+                f"{it['titulo']} {it.get('resumo', '')}", city, geocoder.neighborhood_names(city["slug"])
+            ):
+                stats["descartados"] += 1
+                stats["fora_da_cidade"] += 1
                 continue
             candidates.append(it)
 
@@ -940,7 +970,7 @@ def main() -> int:
         print(
             f"[DRY-RUN] lidos={stats['itens_lidos']} | llm={stats['itens_llm']} | "
             f"novos={stats['novos']} | agrupados={stats['fontes_agrupadas']} | "
-            f"duplicados={stats['duplicados']} | descartados={stats['descartados']} | "
+            f"duplicados={stats['duplicados']} | descartados={stats['descartados']} | fora_da_cidade={stats['fora_da_cidade']} | "
             f"locais_extraidos={stats['locais_extraidos']} | erros={len(stats['erros'])}"
         )
         for sample in occ_rows[:8]:
@@ -999,7 +1029,7 @@ def main() -> int:
     print(
         f"Concluído [{final_status}] | lidos={stats['itens_lidos']} | llm={stats['itens_llm']} | "
         f"novos={stats['novos']} | duplicados={stats['duplicados']} | descartados={stats['descartados']} | "
-        f"tokens_groq={classifier.tokens_groq} | tokens_workers_ai={classifier.tokens_workers_ai} | "
+        f"fora_da_cidade={stats['fora_da_cidade']} | tokens_groq={classifier.tokens_groq} | tokens_workers_ai={classifier.tokens_workers_ai} | "
         f"tokens_gemini={classifier.tokens_gemini} | sem_ia_orcamento={stats['sem_ia_orcamento']} | "
         f"schema_violations={classifier.schema_violations} | injection_signals={classifier.injection_signals} | "
         f"google_geo={geocoder.google_calls_used} | erros={len(stats['erros'])}"
@@ -1011,6 +1041,8 @@ def main() -> int:
 
 def run_notes(stats: dict[str, Any], classifier: "LLMClassifier") -> list[str]:
     notes = stats["erros"][:20] + [f"llm {e}" for e in classifier.errors[:8]]
+    if stats.get("fora_da_cidade"):
+        notes.append(f"fora_da_cidade: {stats['fora_da_cidade']} itens da busca sem citar a cidade (descartados)")
     if stats.get("sem_ia_orcamento"):
         notes.append(f"orcamento: {stats['sem_ia_orcamento']} itens classificados pela heuristica (fatia diaria esgotada)")
     return notes[:30]
