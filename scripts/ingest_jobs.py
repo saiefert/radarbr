@@ -827,8 +827,8 @@ def main() -> int:
     run_id = None
     if sb and not args.dry_run:
         try:
-            inserted = sb.insert(
-                "ingestion_runs",
+            inserted = sb.post(
+                "/rest/v1/ingestion_runs",
                 {
                     "worker_name": args.worker_name,
                     "regiao": args.uf.upper() if args.uf else ("cidade" if args.cidade else "nacional"),
