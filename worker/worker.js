@@ -475,23 +475,36 @@ async function handleFeed(request, env, ctx, url) {
 
   const ttl = Number(env.FEED_CACHE_TTL || DEFAULT_FEED_CACHE_TTL);
   return withEdgeCache(request, ctx, ttl, async () => {
-    const rows = await sbFetch(env, "/rest/v1/rpc/get_public_feed", {
-      method: "POST",
-      body: {
-        p_city_slug: slug,
-        p_escopo: escopo,
-        p_days: days,
-        p_limit: limit,
-      },
-    });
+    const [rows, runs] = await Promise.all([
+      sbFetch(env, "/rest/v1/rpc/get_public_feed", {
+        method: "POST",
+        body: {
+          p_city_slug: slug,
+          p_escopo: escopo,
+          p_days: days,
+          p_limit: limit,
+        },
+      }),
+      sbFetch(
+        env,
+        `/rest/v1/ingestion_runs?select=finished_at,started_at&escopo=in.(${encodeURIComponent(escopo)},mixed)&status=in.(ok,partial)&order=finished_at.desc.nullslast,started_at.desc&limit=1`
+      ).catch(() => []),
+    ]);
 
     const list = (rows || []).map(mapRowToFrontendOccurrence);
-    const latestIso =
+    const nowMs = Date.now();
+    // Preferimos a hora real da última coleta (ingestion_runs); data_hora_utc de avisos do INMET,
+    // eventos futuros ou cortes programados fica no futuro e não representa quando o feed foi atualizado.
+    const lastRunIso = runs?.[0]?.finished_at || runs?.[0]?.started_at || "";
+    const latestPastItemIso =
       (rows || [])
         .map((r) => r.data_hora_utc)
-        .filter(Boolean)
-        .sort()
-        .reverse()[0] || new Date().toISOString();
+        .filter((iso) => {
+          const t = Date.parse(iso);
+          return Number.isFinite(t) && t <= nowMs + 60000;
+        })
+        .sort((a, b) => Date.parse(b) - Date.parse(a))[0] || "";
+    const latestIso = lastRunIso || latestPastItemIso || new Date(nowMs).toISOString();
 
     return jsonResponse(
       {
@@ -590,15 +603,29 @@ async function handleFederalPf(request, env, ctx, url) {
   const ttl = Number(env.FEED_CACHE_TTL || DEFAULT_FEED_CACHE_TTL);
 
   return withEdgeCache(request, ctx, ttl, async () => {
-    const rows = await sbFetch(
-      env,
-      `/rest/v1/occurrences?select=*&esfera=eq.federal&escopo=eq.crime&data_hora_utc=gte.${encodeURIComponent(sinceIso)}&order=data_hora_utc.desc&limit=200`
-    );
+    const [rows, runs] = await Promise.all([
+      sbFetch(
+        env,
+        `/rest/v1/occurrences?select=*&esfera=eq.federal&escopo=eq.crime&data_hora_utc=gte.${encodeURIComponent(sinceIso)}&order=data_hora_utc.desc&limit=200`
+      ),
+      sbFetch(
+        env,
+        "/rest/v1/ingestion_runs?select=finished_at,started_at&escopo=in.(pf,crime,mixed)&status=in.(ok,partial)&order=finished_at.desc.nullslast,started_at.desc&limit=1"
+      ).catch(() => []),
+    ]);
 
     const list = (rows || []).map(mapRowToFrontendOccurrence);
+    const lastRunIso = runs?.[0]?.finished_at || runs?.[0]?.started_at || "";
+    const latestPastIso =
+      list
+        .map((r) => r.data_hora)
+        .find((iso) => {
+          const t = Date.parse(iso);
+          return Number.isFinite(t) && t <= Date.now() + 60000;
+        }) || "";
     return jsonResponse(
       {
-        atualizado_em: list[0]?.data_hora || new Date().toISOString(),
+        atualizado_em: lastRunIso || latestPastIso || new Date().toISOString(),
         fonte: "Polícia Federal / Nacional",
         escopo: "crime",
         esfera: "federal",

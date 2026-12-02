@@ -587,9 +587,12 @@
     if (!isoStr) return "Sem atualização ainda";
     const t = Date.parse(isoStr);
     if (!Number.isFinite(t)) return `Atualizado: ${isoStr}`;
+    const now = Date.now();
+    // Defesa extra: nunca exibir data futura (ex.: aviso INMET) como "Ao vivo"
+    if (t > now + 60000) return "Atualizado recentemente";
     const d = new Date(t);
     const hhmm = d.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
-    const diffMin = Math.max(0, Math.round((Date.now() - t) / 60000));
+    const diffMin = Math.max(0, Math.round((now - t) / 60000));
     if (diffMin < 2) return `Ao vivo · ${hhmm}`;
     if (diffMin < 60) return `Atualizado ${hhmm} · há ${diffMin}m`;
     const diffH = Math.round(diffMin / 60);
@@ -2280,8 +2283,12 @@
 
   // ==================== UNIFIED LEFT SIDEBAR RENDERING ====================
   function updateStatusPills() {
-    const timestamps = DOMAINS.map((d) => getFeedMetaByKind(d.kind)?.atualizado_em);
-    const newestIso = timestamps.filter(Boolean).sort().reverse()[0] || "";
+    const now = Date.now();
+    const timestamps = DOMAINS.map((d) => getFeedMetaByKind(d.kind)?.atualizado_em).filter((iso) => {
+      const t = Date.parse(iso);
+      return Number.isFinite(t) && t <= now + 60000;
+    });
+    const newestIso = timestamps.sort((a, b) => Date.parse(b) - Date.parse(a))[0] || "";
     const statusLabel = formatUpdatedPill(newestIso);
     if (el.feedStatusText) el.feedStatusText.textContent = statusLabel;
     if (el.mobileStatusText) el.mobileStatusText.textContent = statusLabel;
