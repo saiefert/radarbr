@@ -2198,6 +2198,31 @@
     return `<a class="waze-link" href="${href}" target="_blank" rel="noopener noreferrer" title="Abrir rota no Waze">${escapeHtml(label)}</a>`;
   }
 
+  function buildGoogleMapsLinkHtml(lat, lng, label = "Maps ↗") {
+    const nLat = Number(lat);
+    const nLng = Number(lng);
+    if (!Number.isFinite(nLat) || !Number.isFinite(nLng)) return "";
+    const href = `https://www.google.com/maps/search/?api=1&query=${nLat.toFixed(6)},${nLng.toFixed(6)}`;
+    return `<a class="map-ext-link map-ext-link--maps" href="${href}" target="_blank" rel="noopener noreferrer" title="Abrir localização no Google Maps">${escapeHtml(label)}</a>`;
+  }
+
+  function buildStreetViewLinkHtml(lat, lng, label = "Street View ↗") {
+    const nLat = Number(lat);
+    const nLng = Number(lng);
+    if (!Number.isFinite(nLat) || !Number.isFinite(nLng)) return "";
+    const href = `https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=${nLat.toFixed(6)},${nLng.toFixed(6)}`;
+    return `<a class="map-ext-link map-ext-link--street" href="${href}" target="_blank" rel="noopener noreferrer" title="Ver fachada / rua no Google Street View">${escapeHtml(label)}</a>`;
+  }
+
+  function buildMapQuickLinksHtml(lat, lng, { waze = false, maps = false, streetView = false } = {}) {
+    const links = [
+      waze ? buildWazeLinkHtml(lat, lng) : "",
+      maps ? buildGoogleMapsLinkHtml(lat, lng) : "",
+      streetView ? buildStreetViewLinkHtml(lat, lng) : "",
+    ].filter(Boolean);
+    return links.length ? `<div class="event-popup__map-links">${links.join("")}</div>` : "";
+  }
+
   function buildJobBadgesHtml(item, { includeConsultoria = true } = {}) {
     if (!item || item.kind !== "empregos") return "";
     const ex = item.extra || {};
@@ -2255,10 +2280,14 @@
       item.fontesExtras > 0
         ? ` <span class="multi-source-pill">${item.fontesExtras + 1} fontes</span>`
         : "";
-    const showWaze =
-      item.precisao !== "cidade" &&
-      (isTraffic || (item.kind === "servicos" && (item.tipo === "interdicao" || item.tipo === "obra")) || (isJob && item.precisao === "rua"));
-    const wazeLink = showWaze ? buildWazeLinkHtml(item.lat, item.lng) : "";
+    const isTrafficOrRoad =
+      isTraffic || (item.kind === "servicos" && (item.tipo === "interdicao" || item.tipo === "obra"));
+    const isExact = item.precisao === "rua";
+    const mapQuickLinks = buildMapQuickLinksHtml(item.lat, item.lng, {
+      waze: isTrafficOrRoad && item.precisao !== "cidade",
+      maps: isExact || (isTrafficOrRoad && item.precisao !== "cidade"),
+      streetView: isExact,
+    });
     const linkLabel = isJob ? "Ver vaga ↗" : "Matéria ↗";
     const sourceLink = item.link
       ? `<a href="${escapeHtml(item.link)}" target="_blank" rel="noopener noreferrer">${linkLabel}</a>`
@@ -2284,9 +2313,10 @@
             ${gravPill}
             ${precPill}
           </div>
+          ${mapQuickLinks}
           <div class="event-popup__source">
             <span>${item.fonte ? escapeHtml(item.fonte) : "Registro local"}${extraSources}</span>
-            ${wazeLink || sourceLink ? `<span class="event-popup__actions">${wazeLink}${sourceLink}</span>` : ""}
+            ${sourceLink ? `<span class="event-popup__actions">${sourceLink}</span>` : ""}
           </div>
           ${buildCoverageListHtml(item)}
         </div>
@@ -2298,7 +2328,10 @@
     const first = group.items[0];
     const companyLabel = group.company || first.localNome || first.bairro || "Empresa local";
     const locParts = [first.bairro, first.endereco].filter(Boolean);
-    const wazeLink = group.precisao === "rua" ? buildWazeLinkHtml(group.lat, group.lng) : "";
+    const mapQuickLinks =
+      group.precisao === "rua"
+        ? buildMapQuickLinksHtml(group.lat, group.lng, { maps: true, streetView: true })
+        : "";
     const dom = getDomain("empregos");
     const rowsHtml = group.items
       .map((it) => {
@@ -2329,9 +2362,9 @@
         <h4 class="event-popup__title">${escapeHtml(companyLabel)}</h4>
         ${locParts.length ? `<p class="event-popup__loc"><strong>Local:</strong> ${escapeHtml(locParts.join(" · "))}</p>` : ""}
         <ul class="job-company-popup__list">${rowsHtml}</ul>
+        ${mapQuickLinks}
         <div class="event-popup__source">
           <span>${escapeHtml(first.fonte || "Radar de Empregos")}</span>
-          ${wazeLink ? `<span class="event-popup__actions">${wazeLink}</span>` : ""}
         </div>
       </div>
     `;
@@ -2393,7 +2426,7 @@
       : inc.extensao_m >= 50
       ? `${inc.extensao_m} m`
       : "";
-    const wazeLink = buildWazeLinkHtml(inc.lat, inc.lng, "Abrir no Waze ↗");
+    const mapQuickLinks = buildMapQuickLinksHtml(inc.lat, inc.lng, { waze: true, maps: true, streetView: true });
 
     return `
       <div class="event-popup">
@@ -2409,9 +2442,9 @@
             ${inc.atraso_min > 0 ? `<span class="delay-pill">+${inc.atraso_min} min de atraso</span>` : ""}
             ${lenLabel ? `<span class="prec-pill prec-pill--rua">${escapeHtml(lenLabel)}</span>` : ""}
           </div>
+          ${mapQuickLinks}
           <div class="event-popup__source">
             <span>TomTom Traffic</span>
-            ${wazeLink ? `<span class="event-popup__actions">${wazeLink}</span>` : ""}
           </div>
         </div>
       </div>
