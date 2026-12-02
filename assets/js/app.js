@@ -97,6 +97,14 @@
     SE: ["Sergipe", -10.57, -37.45], SP: ["São Paulo", -22.19, -48.79], TO: ["Tocantins", -9.46, -48.26],
   };
 
+  // Posição visual só no zoom 4 do Brasil inteiro para evitar sobreposição no Nordeste, DF e Sudeste
+  const UF_ZOOM4_COORDS = {
+    CE: [-3.6, -39.6], RN: [-4.4, -34.6], PB: [-7.4, -32.2], PE: [-8.6, -36.8],
+    AL: [-11.3, -33.2], SE: [-13.6, -36.6], BA: [-13.2, -41.8], PI: [-7.6, -42.8], MA: [-4.4, -46.2],
+    GO: [-16.6, -50.2], DF: [-14.4, -45.6], MG: [-18.8, -44.2], ES: [-19.2, -39.0],
+    RJ: [-23.2, -41.6], SP: [-22.6, -48.4], PR: [-25.6, -52.2], SC: [-28.3, -49.0], RS: [-31.0, -53.8],
+  };
+
   // Sober, semantic icon set (Homicídio = skull, Arma = handgun, crisp 1.8px geometry)
   const CRIME_TYPES = {
     homicidio: {
@@ -1779,14 +1787,18 @@
         mergeBreakdown(b.breakdown, bd);
       }
 
+      const compact = zoom <= 4;
       for (const ufItem of byUf.values()) {
         if (ufItem.total <= 0) continue;
-        const size = ufItem.total >= 500 ? 50 : ufItem.total >= 150 ? 45 : 40;
-        const chipLabel = zoom <= 4 ? ufItem.uf : ufItem.nome;
+        const size = compact
+          ? ufItem.total >= 500 ? 42 : ufItem.total >= 150 ? 38 : 34
+          : ufItem.total >= 500 ? 50 : ufItem.total >= 150 ? 45 : 40;
+        const chipLabel = compact ? ufItem.uf : ufItem.nome;
+        const pos = compact && UF_ZOOM4_COORDS[ufItem.uf] ? UF_ZOOM4_COORDS[ufItem.uf] : [ufItem.lat, ufItem.lng];
         const icon = L.divIcon({
           className: "overview-ring-wrap",
           html: `
-            <div class="overview-ring" title="${escapeHtml(ufItem.nome)}: ${ufItem.total} ${escapeHtml(dom.noun)} em ${ufItem.citiesCount} ${ufItem.citiesCount === 1 ? "cidade" : "cidades"}">
+            <div class="overview-ring ${compact ? "overview-ring--compact" : ""}" title="${escapeHtml(ufItem.nome)}: ${ufItem.total} ${escapeHtml(dom.noun)} em ${ufItem.citiesCount} ${ufItem.citiesCount === 1 ? "cidade" : "cidades"}">
               <div class="overview-ring__circle" style="width:${size}px;height:${size}px">
                 ${buildDonutRingSvg(breakdownSegments(ufItem.breakdown), size, ufItem.total)}
               </div>
@@ -1795,7 +1807,7 @@
           `,
           iconSize: [0, 0],
         });
-        const marker = L.marker([ufItem.lat, ufItem.lng], { icon, zIndexOffset: 200 + Math.min(ufItem.total, 200) }).addTo(overviewLayer);
+        const marker = L.marker(pos, { icon, zIndexOffset: 200 + Math.min(ufItem.total, 200) }).addTo(overviewLayer);
         marker.on("click", () => {
           markProgrammaticMove(700);
           map.flyTo([ufItem.lat, ufItem.lng], 7, { duration: 0.5 });
@@ -2491,11 +2503,11 @@
       el.navReportsCount.textContent = visibleCount.toLocaleString("pt-BR");
       el.navReportsCount.hidden = visibleCount === 0;
     }
-    const bairrosTabBtn = document.querySelector('[data-left-tab="bairros"]');
-    if (bairrosTabBtn) {
-      const hideBairros = Boolean(state.cityMeta?.national);
-      bairrosTabBtn.hidden = hideBairros;
-      if (hideBairros && state.leftTab === "bairros") switchLeftTab("feed");
+    const tabsWrap = document.querySelector(".left-panel__tabs");
+    if (tabsWrap) {
+      const hideTabs = Boolean(state.cityMeta?.national);
+      tabsWrap.hidden = hideTabs;
+      if (hideTabs && state.leftTab === "bairros") switchLeftTab("feed");
     }
   }
 

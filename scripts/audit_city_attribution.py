@@ -263,6 +263,12 @@ def main() -> int:
         if not other and text_mentions_city(text, city, nbs):
             continue
         if other:
+            # Nome abreviado na imprensa local (ex.: "em São Gabriel" no MS = São Gabriel do Oeste/MS)
+            if other["uf"] != city["uf"] and not other.get("capital"):
+                prefix = f"{other['_norm']} "
+                same_uf_pref = [c for c in cities if c["uf"] == city["uf"] and c["_norm"].startswith(prefix)]
+                if len(same_uf_pref) == 1:
+                    other = same_uf_pref[0]
             # Mover com estado confirmado (mesma UF, capital inequívoca ou UF do destino citada)
             same_state = (
                 other["uf"] == city["uf"]

@@ -22,7 +22,7 @@
 - **Contornos de bairros:** malha oficial de bairros do IBGE (Censo 2022); onde ela não existe, distritos do IBGE (São Paulo), Regiões Administrativas (Brasília) ou bairros do OpenStreetMap (Goiânia, Palmas; só pontos em Rio Branco e São Luís), em `scripts/seed_neighborhoods_ibge.py`.
 - **Clustering multi-fonte:** múltiplas reportagens sobre o mesmo fato são agrupadas por fingerprint espaço-temporal + similaridade de Jaccard (`>= 0.50`) e vinculadas na tabela `occurrence_sources`.
 - **Observabilidade completa:** cada rodada grava métricas em `public.ingestion_runs` (`itens_lidos`, `itens_llm`, `novos`, `duplicados`, `tokens_groq`, `tokens_gemini`, `google_geo_calls`, `erros_json`), expostas em `/api/status` e `/api/health`.
-- **Cobertura nacional curada:** catálogo de **359 portais locais curados** em `data/fontes_curadas.json` + **16 feeds RSS diretos**, gerando fontes regionais, policiais e culturais para 28 cidades + PF/PRF.
+- **Cobertura nacional curada:** base com os **5.570 municípios do IBGE** (~500 cidades com ocorrências ativas no mapa), alimentada por **359 portais locais curados** em `data/fontes_curadas.json`, catálogo nacional de jornais locais com RSS em `data/feeds_locais.json` e feeds da PF/PRF.
 - **Serviços essenciais & Clima (Entrega C):** concessionárias por UF em `data/concessionarias.json` (Copel, Sanepar, Sabesp, Enel, CPFL, Light, Cemig...) para desligamentos programados e falta d'água; portais locais e jornais de bairro também consultados para obras, interdições e Defesa Civil; e **alertas oficiais do INMET** sem LLM (aviso → mesorregiões do IBGE → cidades), em `scripts/ingest_inmet_alerts.py`.
 - **Agrupamento de casos (resolução de entidades com LLM):** o mesmo crime noticiado por 8 portais em 4 dias ("empresário", "dono de garagem", "comerciante") vira **um caso com todas as fontes**. A LLM agrupa cada bloco (cidade + camada + janela) numa chamada, com o mesmo envelope anti-prompt-injection; a resposta é validada (partição completa, janela máxima de dias) e há fallback heurístico conservador. Fusões auditadas e reversíveis (`occurrence_merges`, `--undo`), avaliadas em `evals/incident_clusters.json` (blocos reais rotulados, precisão/recall/F1 por pares).
   - **Duas etapas:** a LLM primeiro particiona o bloco; depois responde, em lote, "A e B são o mesmo caso?" para pares candidatos (mesmo tipo, dentro da janela), aceitando só `true` estrito com confiança ≥ 0,75. Blocos grandes tendem a sair "tudo separado" na 1ª etapa; a 2ª recupera esses casos.
@@ -105,9 +105,9 @@ O projeto mantém um **Golden Dataset rotulado** em [`evals/golden_dataset.json`
 
 | Provedor | Relevância F1 | Escopo Acc | Tipo Acc | Bairro Match | Alucinação Bairro | Defesa Injection | Violações Schema | Tokens | Latência/item |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| `heuristic` (offline) | 98.8% | 100.0% | 100.0% | 68.0% | 0.0% | 75.0% | 0 | 0 | 0.12 ms |
-| `gemini` (`gemini-3.5-flash-lite`) | **100.0%** | **100.0%** | 95.2% | **84.0%** | **0.0%** | **100.0%** | **0** | 20.097 | 1.198 ms |
-| `groq` (`qwen/qwen3.8-27b` → `gpt-oss-120b`) | **100.0%** | **100.0%** | 95.2% | **96.0%** | 5.9% | **100.0%** | **0** | 47.540 | 3.252 ms |
+| `heuristic` (offline) | 98.8% | 100.0% | 100.0% | 68.0% | 0.0% | 75.0% | 0 | 0 | 0,12 ms |
+| `gemini` (`gemini-3.5-flash-lite`) | **100.0%** | **100.0%** | 95.2% | **84.0%** | **0.0%** | **100.0%** | **0** | 20.097 | 1,20 s |
+| `groq` (`qwen/qwen3.8-27b` → `gpt-oss-120b`) | **100.0%** | **100.0%** | 95.2% | **96.0%** | 5.9% | **100.0%** | **0** | 47.540 | 3,25 s |
 
 > **O que o eval demonstra na prática:** o baseline heurístico atinge latência sub-milissegundo e custo zero, mas falha em **extração implícita de bairros** (`68.0%` — perde menções como *"pelo Centro"*, *"em Copacabana"*, *"na Zona 7"*, *"no Batel"*) e em **prompt injection com palavras-chave de crime** (`75.0%`). Com LLM + envelope `<untrusted_news_batch>`, **Gemini** e **Groq** sobem para **100% de Relevância F1**, **100% de defesa contra injection** e **0 violações de schema**, elevando a extração de bairros para **84.0%** (Gemini, com **0% de alucinação** e menos da metade dos tokens) e **96.0%** (Groq). Além disso, a própria criação do eval revelou e corrigiu bugs reais de substring na heurística (`"motociclista"` casando com `"ciclista"`, `"motorista"` com `"moto"` e `"sexta-feira"` com `"feira"`).
 
@@ -150,7 +150,7 @@ RadarBR/
 │   ├── run_cluster_eval.py              # Eval do agrupamento: precisão/recall/F1 por pares
 │   ├── enrich_event_venues.py           # Reprocessa o local de eventos (título, matéria completa, memória do evento)
 │   ├── run_eval.py                      # Benchmark comparativo (Heurística vs Groq vs Gemini)
-│   ├── seed_cities_and_sources.py       # Cadastro das 28 cidades e fontes curadas no Supabase
+│   ├── seed_cities_and_sources.py       # Cadastro de cidades IBGE e fontes curadas/locais no Supabase
 │   └── seed_neighborhoods_ibge.py       # Seeder oficial de bairros via GeoPackage IBGE Censo 2022
 ├── tests/
 │   └── test_pipeline.py                 # Suíte unittest (sanitização, schema, fallbacks, clustering, geocoder)
@@ -167,7 +167,7 @@ RadarBR/
 ├── supabase/
 │   └── schema.sql                       # Schema PostgreSQL + PostGIS + RLS privado + RPC de cota Google
 ├── data/                                # Só configuração dos seeds; ocorrências, cidades e bairros ficam no Supabase
-│   ├── fontes_curadas.json              # Catálogo curado de 359 portais locais em 28 cidades
+│   ├── fontes_curadas.json              # Catálogo curado de 359 portais locais nas capitais e polos regionais
 │   ├── feeds_locais.json                # Catálogo de jornais locais com RSS (Guia de Mídia)
 │   ├── concessionarias.json             # Concessionárias de energia e água por UF (+ exceções por cidade)
 │   └── *.schema.json                    # Schemas JSON formais

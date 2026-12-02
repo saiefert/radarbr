@@ -1197,6 +1197,16 @@ body[data-tab="relatorios"] .map-stage {
   transform: translate(-20px, -50%);
   cursor: pointer;
 }
+.overview-ring--compact {
+  flex-direction: column;
+  gap: 2px;
+  transform: translate(-50%, -50%);
+}
+.overview-ring--compact .overview-ring__label {
+  padding: 1px 5px;
+  font-size: 9.5px;
+  line-height: 1.25;
+}
 .overview-ring__circle {
   position: relative;
   display: grid;
