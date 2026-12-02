@@ -45,10 +45,23 @@ from radarbr_lib import (
 
 # Regiões citadas no noticiário que identificam o estado
 STATE_REGIONS = {
-    "Sul de Minas": "MG", "Triângulo Mineiro": "MG", "Zona da Mata mineira": "MG", "Norte de Minas": "MG",
-    "Vale do Itajaí": "SC", "Oeste Paulista": "SP", "Baixada Santista": "SP", "Baixada Fluminense": "RJ",
-    "Recôncavo Baiano": "BA", "Vale do Paraíba": "SP", "Litoral Norte paulista": "SP", "Serra Gaúcha": "RS", "Agreste pernambucano": "PE", "Sertão pernambucano": "PE",
+    "Sul de Minas": "MG",
+    "Triângulo Mineiro": "MG",
+    "Zona da Mata mineira": "MG",
+    "Norte de Minas": "MG",
+    "Vale do Itajaí": "SC",
+    "Oeste Paulista": "SP",
+    "Baixada Santista": "SP",
+    "Baixada Fluminense": "RJ",
+    "Recôncavo Baiano": "BA",
+    "Vale do Paraíba": "SP",
+    "Litoral Norte paulista": "SP",
+    "Serra Gaúcha": "RS",
+    "Agreste pernambucano": "PE",
+    "Sertão pernambucano": "PE",
 }
+
+
 def is_inmet_alert(o: dict[str, Any]) -> bool:
     """Avisos do INMET são gravados de propósito em todas as cidades da área do aviso."""
     return "(INMET)" in (o.get("titulo") or "") or "inmet.gov.br" in (o.get("link_principal") or "")
@@ -95,8 +108,14 @@ def apply_cleanup(sb: SupabaseClient, csv_path: Path) -> int:
     backup_dir.mkdir(exist_ok=True)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     backup = backup_dir / f"limpeza-cidades-{stamp}.json"
-    backup.write_text(json.dumps({"plano": plan, "occurrences": list(occ.values()), "occurrence_sources": sources},
-                                 ensure_ascii=False, default=str), encoding="utf-8")
+    backup.write_text(
+        json.dumps(
+            {"plano": plan, "occurrences": list(occ.values()), "occurrence_sources": sources},
+            ensure_ascii=False,
+            default=str,
+        ),
+        encoding="utf-8",
+    )
     print(f"Backup: {backup} ({len(occ)} ocorrências, {len(sources)} fontes)")
 
     cities = {c["slug"]: c for c in sb.get_all("/rest/v1/cities?select=slug,nome,uf,lat,lng", order="slug")}
@@ -125,13 +144,29 @@ def apply_cleanup(sb: SupabaseClient, csv_path: Path) -> int:
         existing = dest_titles[dest].get(key)
         if existing and existing != o["id"]:
             # A mesma matéria já existe no destino: junta as fontes nela e apaga a cópia
-            extra = [{"occurrence_id": existing, "fonte": s.get("fonte") or "Fonte", "link": s["link"],
-                      "origem": s.get("origem") or "midia", "publicado_em": s.get("publicado_em"),
-                      "titulo": s.get("titulo")} for s in sources_by_occ.get(o["id"], []) if s.get("link")]
+            extra = [
+                {
+                    "occurrence_id": existing,
+                    "fonte": s.get("fonte") or "Fonte",
+                    "link": s["link"],
+                    "origem": s.get("origem") or "midia",
+                    "publicado_em": s.get("publicado_em"),
+                    "titulo": s.get("titulo"),
+                }
+                for s in sources_by_occ.get(o["id"], [])
+                if s.get("link")
+            ]
             if o.get("link_principal"):
-                extra.append({"occurrence_id": existing, "fonte": (o.get("fonte_principal") or "Fonte")[:140],
-                              "link": o["link_principal"][:600], "origem": o.get("origem") or "midia",
-                              "publicado_em": o.get("data_hora_utc"), "titulo": (o.get("titulo") or "")[:280]})
+                extra.append(
+                    {
+                        "occurrence_id": existing,
+                        "fonte": (o.get("fonte_principal") or "Fonte")[:140],
+                        "link": o["link_principal"][:600],
+                        "origem": o.get("origem") or "midia",
+                        "publicado_em": o.get("data_hora_utc"),
+                        "titulo": (o.get("titulo") or "")[:280],
+                    }
+                )
             if extra:
                 sb.upsert("occurrence_sources", "occurrence_id,link", extra, ignore_duplicates=True)
             to_delete.append(o["id"])
@@ -139,19 +174,22 @@ def apply_cleanup(sb: SupabaseClient, csv_path: Path) -> int:
             continue
         c = cities[dest]
         dlat, dlng = deterministic_jitter(o["id"], 0.01)
-        sb.patch(f"/rest/v1/occurrences?id=eq.{urllib.parse.quote(o['id'], safe='')}", {
-            "city_slug": dest,
-            "cidade_nome": c["nome"],
-            "uf": c["uf"],
-            "bairro": "",
-            "lat": round(float(c["lat"]) + dlat, 6),
-            "lng": round(float(c["lng"]) + dlng, 6),
-            "precisao": "cidade",
-            "geo_fonte": "manual",
-            "dedup_fingerprint": build_dedup_fingerprint(
-                dest, o["escopo"], o.get("data_local") or "", o.get("tipo") or "", "", o.get("titulo") or ""
-            ),
-        })
+        sb.patch(
+            f"/rest/v1/occurrences?id=eq.{urllib.parse.quote(o['id'], safe='')}",
+            {
+                "city_slug": dest,
+                "cidade_nome": c["nome"],
+                "uf": c["uf"],
+                "bairro": "",
+                "lat": round(float(c["lat"]) + dlat, 6),
+                "lng": round(float(c["lng"]) + dlng, 6),
+                "precisao": "cidade",
+                "geo_fonte": "manual",
+                "dedup_fingerprint": build_dedup_fingerprint(
+                    dest, o["escopo"], o.get("data_local") or "", o.get("tipo") or "", "", o.get("titulo") or ""
+                ),
+            },
+        )
         dest_titles[dest][key] = o["id"]
         moved += 1
 
@@ -197,9 +235,18 @@ def main() -> int:
             # Mover só com o estado confirmado (mesma UF ou UF do destino citada); senão é só "lugar errado"
             same_state = other["uf"] == city["uf"] or other_state_cited(text, city["uf"]) == other["uf"]
             if same_state:
-                rows.append({**o, "acao": "mover", "destino": other["slug"], "motivo": f"cita {other['nome']}/{other['uf']}"})
+                rows.append(
+                    {**o, "acao": "mover", "destino": other["slug"], "motivo": f"cita {other['nome']}/{other['uf']}"}
+                )
             elif other_state_cited(text, city["uf"]):
-                rows.append({**o, "acao": "apagar", "destino": "", "motivo": f"cita {other['nome']}/{other['uf']} e outro estado"})
+                rows.append(
+                    {
+                        **o,
+                        "acao": "apagar",
+                        "destino": "",
+                        "motivo": f"cita {other['nome']}/{other['uf']} e outro estado",
+                    }
+                )
             # Cidade homônima de outro estado sem o estado citado: evidência fraca, a ocorrência fica
             continue
         uf = other_state_cited(text, city["uf"])
@@ -211,8 +258,20 @@ def main() -> int:
         w = csv.writer(f, delimiter=";")
         w.writerow(["id", "cidade_atual", "acao", "destino", "motivo", "escopo", "tipo", "data", "titulo", "link"])
         for r in sorted(rows, key=lambda r: (r["acao"], r["city_slug"], r.get("data_local") or "")):
-            w.writerow([r["id"], r["city_slug"], r["acao"], r["destino"], r["motivo"], r["escopo"], r["tipo"],
-                        r.get("data_local") or "", r["titulo"], r.get("link_principal") or ""])
+            w.writerow(
+                [
+                    r["id"],
+                    r["city_slug"],
+                    r["acao"],
+                    r["destino"],
+                    r["motivo"],
+                    r["escopo"],
+                    r["tipo"],
+                    r.get("data_local") or "",
+                    r["titulo"],
+                    r.get("link_principal") or "",
+                ]
+            )
 
     mover = sum(1 for r in rows if r["acao"] == "mover")
     print(f"Ocorrências analisadas: {len(occ)} | marcadas: {len(rows)} (mover {mover}, apagar {len(rows) - mover})")

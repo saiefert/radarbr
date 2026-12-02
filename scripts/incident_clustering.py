@@ -51,11 +51,74 @@ Responda APENAS com JSON: {"grupos": [[idx, ...], ...], "motivos": ["frase curta
 Cada idx recebido deve aparecer em exatamente um grupo (itens sem par formam grupo de um só)."""
 
 _STOP = {
-    "a", "o", "e", "de", "do", "da", "dos", "das", "em", "no", "na", "nos", "nas", "um", "uma", "com", "por", "para",
-    "pelo", "pela", "que", "se", "ao", "aos", "apos", "sao", "ser", "foi", "tem", "teve", "sobre", "entre", "mais",
-    "neste", "nesta", "nesse", "nessa", "este", "esta", "seu", "sua", "como", "ja", "ate", "sem", "dois", "duas", "tres",
-    "video", "veja", "parana", "pr", "pm", "pc", "policia", "homem", "mulher", "jovem", "suspeito", "suspeitos", "preso",
-    "presos", "prende", "morto", "morre", "morta", "cidade", "regiao",
+    "a",
+    "o",
+    "e",
+    "de",
+    "do",
+    "da",
+    "dos",
+    "das",
+    "em",
+    "no",
+    "na",
+    "nos",
+    "nas",
+    "um",
+    "uma",
+    "com",
+    "por",
+    "para",
+    "pelo",
+    "pela",
+    "que",
+    "se",
+    "ao",
+    "aos",
+    "apos",
+    "sao",
+    "ser",
+    "foi",
+    "tem",
+    "teve",
+    "sobre",
+    "entre",
+    "mais",
+    "neste",
+    "nesta",
+    "nesse",
+    "nessa",
+    "este",
+    "esta",
+    "seu",
+    "sua",
+    "como",
+    "ja",
+    "ate",
+    "sem",
+    "dois",
+    "duas",
+    "tres",
+    "video",
+    "veja",
+    "parana",
+    "pr",
+    "pm",
+    "pc",
+    "policia",
+    "homem",
+    "mulher",
+    "jovem",
+    "suspeito",
+    "suspeitos",
+    "preso",
+    "presos",
+    "prende",
+    "morto",
+    "morre",
+    "morta",
+    "cidade",
+    "regiao",
 }
 
 
@@ -148,7 +211,9 @@ def signature_tokens(item: dict[str, Any], city_nome: str = "") -> set[str]:
     return {w for w in txt.split() if len(w) > 2 and w not in _STOP and w not in city_tokens and not w.isdigit()}
 
 
-def heuristic_groups(items: list[dict[str, Any]], escopo: str, city_nome: str = "", threshold: float = 0.5) -> list[list[int]]:
+def heuristic_groups(
+    items: list[dict[str, Any]], escopo: str, city_nome: str = "", threshold: float = 0.5
+) -> list[list[int]]:
     """Fallback sem LLM e conservador: une pares com alta sobreposição de termos distintivos
     (Jaccard ou contenção do conjunto menor), respeitando a janela máxima de dias."""
     n = len(items)
@@ -228,7 +293,10 @@ def candidate_pairs(
     `focus`: só pares que envolvem esses itens (rodada horária: só as notícias NOVAS gastam tokens)."""
     max_span = MAX_SPAN_DAYS.get(escopo, 4)
     toks = [set().union(*(signature_tokens(items[i], city_nome) for i in g)) for g in groups]
-    tipos = [{str(items[i].get("tipo") or "") for i in g} - {"", "outro", "outro_evento", "outro_servico", "outro_clima"} for g in groups]
+    tipos = [
+        {str(items[i].get("tipo") or "") for i in g} - {"", "outro", "outro_evento", "outro_servico", "outro_clima"}
+        for g in groups
+    ]
     scored: list[tuple[float, int, int]] = []
     for a in range(len(groups)):
         for b in range(a + 1, len(groups)):
@@ -245,7 +313,9 @@ def candidate_pairs(
     return [(a, b) for _, a, b in scored[:limit]]
 
 
-def build_pairs_payload(items: list[dict[str, Any]], groups: list[list[int]], pairs: list[tuple[int, int]], city_label: str) -> str:
+def build_pairs_payload(
+    items: list[dict[str, Any]], groups: list[list[int]], pairs: list[tuple[int, int]], city_label: str
+) -> str:
     def side(g: list[int]) -> dict[str, Any]:
         titles: list[str] = []
         for i in g:
@@ -261,8 +331,10 @@ def build_pairs_payload(items: list[dict[str, Any]], groups: list[list[int]], pa
         return out
 
     payload = json.dumps(
-        {"cidade": sanitize_untrusted_text(city_label, max_len=80),
-         "pares": [{"par": n, "A": side(groups[a]), "B": side(groups[b])} for n, (a, b) in enumerate(pairs)]},
+        {
+            "cidade": sanitize_untrusted_text(city_label, max_len=80),
+            "pares": [{"par": n, "A": side(groups[a]), "B": side(groups[b])} for n, (a, b) in enumerate(pairs)],
+        },
         ensure_ascii=False,
     )
     return f"Decida cada par do bloco de DADOS NÃO CONFIÁVEIS abaixo.\n<untrusted_news_block>\n{payload}\n</untrusted_news_block>"
@@ -371,6 +443,7 @@ _PRECISION_RANK = {"rua": 0, "bairro": 1, "cidade": 2}
 def choose_canonical(group_items: list[dict[str, Any]]) -> int:
     """Índice (dentro do grupo) da ocorrência que representa o caso: melhor localização, depois a mais antiga
     (o fato em si costuma ser a primeira matéria), depois a com resumo mais informativo."""
+
     def key(i: int) -> tuple:
         it = group_items[i]
         return (
@@ -378,6 +451,7 @@ def choose_canonical(group_items: list[dict[str, Any]]) -> int:
             str(it.get("data_hora_utc") or it.get("data_local") or "9999"),
             -len(it.get("resumo") or ""),
         )
+
     return min(range(len(group_items)), key=key)
 
 
@@ -400,7 +474,9 @@ def pairs_of(groups: list[list[int]]) -> set[tuple[int, int]]:
     return out
 
 
-def pairwise_scores(predicted: list[list[int]], expected: list[list[int]], ambiguous: list[list[int]] | None = None) -> dict[str, float]:
+def pairwise_scores(
+    predicted: list[list[int]], expected: list[list[int]], ambiguous: list[list[int]] | None = None
+) -> dict[str, float]:
     """Precisão/recall/F1 sobre PARES "mesmo caso". Pares ambíguos (rotulador em dúvida) não contam."""
     amb = pairs_of(ambiguous or [])
     pred = pairs_of(predicted) - amb
@@ -409,4 +485,11 @@ def pairwise_scores(predicted: list[list[int]], expected: list[list[int]], ambig
     precision = tp / len(pred) if pred else 1.0
     recall = tp / len(gold) if gold else 1.0
     f1 = 2 * precision * recall / (precision + recall) if (precision + recall) else 0.0
-    return {"precision": precision, "recall": recall, "f1": f1, "tp": tp, "fp": len(pred - gold), "fn": len(gold - pred)}
+    return {
+        "precision": precision,
+        "recall": recall,
+        "f1": f1,
+        "tp": tp,
+        "fp": len(pred - gold),
+        "fn": len(gold - pred),
+    }

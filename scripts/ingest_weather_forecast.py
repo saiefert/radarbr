@@ -131,18 +131,20 @@ def build_periods(payload: dict[str, Any], now_utc: datetime) -> list[dict[str, 
         b = buckets[(data, name)]
         temps = b["temperature_2m"]
         hum = b["relative_humidity_2m"]
-        out.append({
-            "data": data,
-            "periodo": name,
-            "temp_min": _round(min(temps)) if temps else None,
-            "temp_max": _round(max(temps)) if temps else None,
-            "chance_chuva": _round(max(b["precipitation_probability"])) if b["precipitation_probability"] else None,
-            "precipitacao_mm": _round(sum(b["precipitation"]), 1) if b["precipitation"] else 0.0,
-            "umidade": _round(sum(hum) / len(hum)) if hum else None,
-            "vento_max_kmh": _round(max(b["wind_speed_10m"])) if b["wind_speed_10m"] else None,
-            # Código WMO mais significativo do período (códigos maiores = condição mais severa)
-            "weather_code": _round(max(b["weather_code"])) if b["weather_code"] else None,
-        })
+        out.append(
+            {
+                "data": data,
+                "periodo": name,
+                "temp_min": _round(min(temps)) if temps else None,
+                "temp_max": _round(max(temps)) if temps else None,
+                "chance_chuva": _round(max(b["precipitation_probability"])) if b["precipitation_probability"] else None,
+                "precipitacao_mm": _round(sum(b["precipitation"]), 1) if b["precipitation"] else 0.0,
+                "umidade": _round(sum(hum) / len(hum)) if hum else None,
+                "vento_max_kmh": _round(max(b["wind_speed_10m"])) if b["wind_speed_10m"] else None,
+                # Código WMO mais significativo do período (códigos maiores = condição mais severa)
+                "weather_code": _round(max(b["weather_code"])) if b["weather_code"] else None,
+            }
+        )
     return out
 
 
@@ -156,17 +158,19 @@ def build_daily(payload: dict[str, Any]) -> list[dict[str, Any]]:
 
     out: list[dict[str, Any]] = []
     for i, d in enumerate(times):
-        out.append({
-            "data": d,
-            "temp_min": _round(col("temperature_2m_min", i)),
-            "temp_max": _round(col("temperature_2m_max", i)),
-            "chance_chuva": _round(col("precipitation_probability_max", i)),
-            "precipitacao_mm": _round(col("precipitation_sum", i), 1),
-            "umidade_min": _round(col("relative_humidity_2m_min", i)),
-            "umidade_max": _round(col("relative_humidity_2m_max", i)),
-            "vento_max_kmh": _round(col("wind_speed_10m_max", i)),
-            "weather_code": _round(col("weather_code", i)),
-        })
+        out.append(
+            {
+                "data": d,
+                "temp_min": _round(col("temperature_2m_min", i)),
+                "temp_max": _round(col("temperature_2m_max", i)),
+                "chance_chuva": _round(col("precipitation_probability_max", i)),
+                "precipitacao_mm": _round(col("precipitation_sum", i), 1),
+                "umidade_min": _round(col("relative_humidity_2m_min", i)),
+                "umidade_max": _round(col("relative_humidity_2m_max", i)),
+                "vento_max_kmh": _round(col("wind_speed_10m_max", i)),
+                "weather_code": _round(col("weather_code", i)),
+            }
+        )
     return out
 
 
@@ -183,7 +187,9 @@ def build_forecast_row(city: dict[str, Any], payload: dict[str, Any], now_utc: d
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="RadarBR — Previsão do tempo (Open-Meteo) a cada 6 horas.")
-    parser.add_argument("--min-pop", type=int, default=100_000, help="População mínima (além de capitais e cidades com fontes).")
+    parser.add_argument(
+        "--min-pop", type=int, default=100_000, help="População mínima (além de capitais e cidades com fontes)."
+    )
     parser.add_argument("--cidade", default="", help="Slug de uma cidade específica.")
     parser.add_argument("--keep-days", type=int, default=30, help="Mantém histórico de previsões por N dias.")
     parser.add_argument("--dry-run", action="store_true", help="Não grava no Supabase.")
@@ -226,13 +232,18 @@ def main() -> int:
         for r in rows[:3]:
             p0 = r["periodos_json"][0] if r["periodos_json"] else {}
             d0 = r["diario_json"][0] if r["diario_json"] else {}
-            print(f"  {r['city_slug']} | {p0.get('data')} {p0.get('periodo')} {p0.get('temp_min')}–{p0.get('temp_max')}°C "
-                  f"chuva {p0.get('chance_chuva')}% | hoje {d0.get('temp_min')}/{d0.get('temp_max')}°C")
+            print(
+                f"  {r['city_slug']} | {p0.get('data')} {p0.get('periodo')} {p0.get('temp_min')}–{p0.get('temp_max')}°C "
+                f"chuva {p0.get('chance_chuva')}% | hoje {d0.get('temp_min')}/{d0.get('temp_max')}°C"
+            )
         return 0
 
     run_id = None
     try:
-        created = sb.post("/rest/v1/ingestion_runs", {"worker_name": args.worker_name, "regiao": "brasil", "escopo": "clima", "status": "running"})
+        created = sb.post(
+            "/rest/v1/ingestion_runs",
+            {"worker_name": args.worker_name, "regiao": "brasil", "escopo": "clima", "status": "running"},
+        )
         if isinstance(created, list) and created:
             run_id = created[0].get("run_id")
     except Exception:

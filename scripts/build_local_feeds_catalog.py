@@ -42,16 +42,48 @@ MAX_BYTES = 2_000_000
 
 # Pasta do estado no Guia de Mídia -> UF
 STATE_FOLDERS = {
-    "acre": "AC", "alagoas": "AL", "amapa": "AP", "amazonas": "AM", "bahia": "BA", "ceara": "CE",
-    "distrito-federal": "DF", "espirito-santo": "ES", "goias": "GO", "maranhao": "MA", "mato-grosso": "MT",
-    "mato-grosso-do-sul": "MS", "minas-gerais": "MG", "para": "PA", "paraiba": "PB", "parana": "PR",
-    "pernambuco": "PE", "piaui": "PI", "rio-de-janeiro": "RJ", "rio-grande-do-norte": "RN",
-    "rio-grande-do-sul": "RS", "rondonia": "RO", "roraima": "RR", "santa-catarina": "SC", "sao-paulo": "SP",
-    "sergipe": "SE", "tocantins": "TO",
+    "acre": "AC",
+    "alagoas": "AL",
+    "amapa": "AP",
+    "amazonas": "AM",
+    "bahia": "BA",
+    "ceara": "CE",
+    "distrito-federal": "DF",
+    "espirito-santo": "ES",
+    "goias": "GO",
+    "maranhao": "MA",
+    "mato-grosso": "MT",
+    "mato-grosso-do-sul": "MS",
+    "minas-gerais": "MG",
+    "para": "PA",
+    "paraiba": "PB",
+    "parana": "PR",
+    "pernambuco": "PE",
+    "piaui": "PI",
+    "rio-de-janeiro": "RJ",
+    "rio-grande-do-norte": "RN",
+    "rio-grande-do-sul": "RS",
+    "rondonia": "RO",
+    "roraima": "RR",
+    "santa-catarina": "SC",
+    "sao-paulo": "SP",
+    "sergipe": "SE",
+    "tocantins": "TO",
 }
 EXCLUDED_HOST_SUFFIXES = (".gov.br", ".leg.br", ".jus.br", ".mp.br")
-EXCLUDED_HOSTS = ("facebook.com", "instagram.com", "youtube.com", "youtu.be", "twitter.com", "x.com",
-                  "tiktok.com", "whatsapp.com", "ge.globo.com", "wikipedia.org", "google.com")
+EXCLUDED_HOSTS = (
+    "facebook.com",
+    "instagram.com",
+    "youtube.com",
+    "youtu.be",
+    "twitter.com",
+    "x.com",
+    "tiktok.com",
+    "whatsapp.com",
+    "ge.globo.com",
+    "wikipedia.org",
+    "google.com",
+)
 
 _guia_lock = threading.Lock()
 _guia_last = 0.0
@@ -90,7 +122,7 @@ def _state_folder(url: str) -> str | None:
 
 
 def _city_name_from_anchor(text: str) -> str:
-    """"Notícias de Barueri" / "Jornais de Barueri" / "Barueri" -> "Barueri"."""
+    """ "Notícias de Barueri" / "Jornais de Barueri" / "Barueri" -> "Barueri"."""
     return re.sub(r"^(?:not[ií]cias|jornais)\s+d[aeo]s?\s+", "", text.strip(), flags=re.I).strip()
 
 
@@ -136,8 +168,15 @@ def discover_city_pages() -> tuple[dict[tuple[str, str], str], dict[tuple[str, s
         folder = _state_folder(u)
         if folder and folder not in per_state and u.endswith(".htm"):
             per_state[folder] = u
-    extra = [GUIA_BASE + p for p in ("jornais/saopaulo/capital.htm", "jornais/saopaulo/interior.htm",
-                                     "jornais/saopaulo/litoral.htm", "jornais/saopaulo/grandesp.htm")]
+    extra = [
+        GUIA_BASE + p
+        for p in (
+            "jornais/saopaulo/capital.htm",
+            "jornais/saopaulo/interior.htm",
+            "jornais/saopaulo/litoral.htm",
+            "jornais/saopaulo/grandesp.htm",
+        )
+    ]
     pages: dict[tuple[str, str], str] = {}
     table_outlets: dict[tuple[str, str], list[dict[str, str]]] = {}
     to_visit = list(per_state.values()) + extra + index_pages
@@ -182,8 +221,12 @@ def find_city_page(pages: dict[tuple[str, str], str], uf: str, nome: str, slug: 
         return pages[(uf, longer[0])]
     folder = next((f for f, u in STATE_FOLDERS.items() if u == uf), None)
     name_slug = slug.rsplit("-", 1)[0]
-    for path in (f"{folder}/jornais-de-{name_slug}.htm", f"{folder}/jornais-{name_slug}.htm",
-                 f"{folder}/jornais-de-{slug}.htm", f"{folder}/jornais-{slug}.htm"):
+    for path in (
+        f"{folder}/jornais-de-{name_slug}.htm",
+        f"{folder}/jornais-{name_slug}.htm",
+        f"{folder}/jornais-de-{slug}.htm",
+        f"{folder}/jornais-{slug}.htm",
+    ):
         try:
             guia_get(GUIA_BASE + path)
             return GUIA_BASE + path
@@ -198,8 +241,12 @@ def _is_news_outlet(href: str) -> bool:
     if not href.startswith("http"):
         return False
     host = urllib.parse.urlparse(href).netloc.lower()
-    return not (not host or "guiademidia" in host or host.endswith(EXCLUDED_HOST_SUFFIXES)
-                or any(host == h or host.endswith("." + h) for h in EXCLUDED_HOSTS))
+    return not (
+        not host
+        or "guiademidia" in host
+        or host.endswith(EXCLUDED_HOST_SUFFIXES)
+        or any(host == h or host.endswith("." + h) for h in EXCLUDED_HOSTS)
+    )
 
 
 def outlets_from_city_page(url: str) -> list[dict[str, str]]:
@@ -222,6 +269,7 @@ def outlets_from_city_page(url: str) -> list[dict[str, str]]:
 # ---------------------------------------------------------------------------
 # Descoberta e validação de feeds
 # ---------------------------------------------------------------------------
+
 
 def _feed_candidates(site: str, page_html: str) -> list[str]:
     cands: list[str] = []
@@ -308,17 +356,22 @@ def discover_feed(outlet: dict[str, str], max_age_days: int) -> dict[str, Any]:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Catálogo de feeds diretos de jornais locais (Guia de Mídia).")
-    parser.add_argument("--min-pop", type=int, default=100_000, help="Municípios com população >= N (além das capitais).")
+    parser.add_argument(
+        "--min-pop", type=int, default=100_000, help="Municípios com população >= N (além das capitais)."
+    )
     parser.add_argument("--only-city", default="", help="Só esta cidade (slug).")
-    parser.add_argument("--max-age-days", type=int, default=14, help="Feed precisa ter item publicado nos últimos N dias.")
+    parser.add_argument(
+        "--max-age-days", type=int, default=14, help="Feed precisa ter item publicado nos últimos N dias."
+    )
     parser.add_argument("--workers", type=int, default=16, help="Sites verificados em paralelo (domínios diferentes).")
     args = parser.parse_args()
 
     dev_vars = load_local_dev_vars()
     sb = SupabaseClient(get_env("SUPABASE_URL", dev_vars), get_env("SUPABASE_SERVICE_ROLE_KEY", dev_vars))
     cities = sb.get_all("/rest/v1/cities?select=slug,nome,uf,capital,populacao&ativa=eq.true", order="slug")
-    targets = [c for c in cities if c["capital"] or int(c.get("populacao") or 0) >= args.min_pop
-               or c["slug"] == "maringa-pr"]
+    targets = [
+        c for c in cities if c["capital"] or int(c.get("populacao") or 0) >= args.min_pop or c["slug"] == "maringa-pr"
+    ]
     if args.only_city:
         targets = [c for c in targets if c["slug"] == args.only_city]
 
@@ -368,8 +421,15 @@ def main() -> int:
                 continue  # mesmo feed listado com outro nome (ex.: G1 regional)
             if r.get("feed"):
                 feeds_da_cidade.add(r["feed"])
-                veiculos.append({"nome": o["nome"], "site": o["site"], "feed": r["feed"],
-                                 "itens": r["itens"], "mais_recente": r["mais_recente"]})
+                veiculos.append(
+                    {
+                        "nome": o["nome"],
+                        "site": o["site"],
+                        "feed": r["feed"],
+                        "itens": r["itens"],
+                        "mais_recente": r["mais_recente"],
+                    }
+                )
             else:
                 sem_feed.append({"nome": o["nome"], "site": o["site"]})
         catalog[slug].update({"veiculos": veiculos, "sem_feed": sem_feed})
@@ -377,7 +437,7 @@ def main() -> int:
 
     out = {
         "_comentario": "Gerado por scripts/build_local_feeds_catalog.py a partir de guiademidia.com.br. "
-                       "Feeds validados: >= 3 itens e item recente.",
+        "Feeds validados: >= 3 itens e item recente.",
         "gerado_em": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "sem_pagina_no_guia": sorted(missing),
         "cidades": dict(sorted(catalog.items())),

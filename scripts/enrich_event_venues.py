@@ -32,7 +32,11 @@ def curated_bases(city_slug: str) -> list[str]:
     if not path.exists():
         return []
     cur = (json.loads(path.read_text(encoding="utf-8")).get("cidades") or {}).get(city_slug) or {}
-    domains = list(cur.get("portais_gerais") or []) + list(cur.get("policiais_e_bairros") or []) + list(cur.get("prefeitura_e_agenda") or [])
+    domains = (
+        list(cur.get("portais_gerais") or [])
+        + list(cur.get("policiais_e_bairros") or [])
+        + list(cur.get("prefeitura_e_agenda") or [])
+    )
     bases = [f"https://{d.strip().lower()}" for d in domains if d.strip()]
     for rss in cur.get("rss_diretos") or []:
         parts = urllib.parse.urlsplit(str(rss.get("url") or ""))
@@ -63,22 +67,30 @@ def main() -> int:
     sb = SupabaseClient(sb_url, sb_key)
 
     since = (datetime.now(timezone.utc) - timedelta(days=max(1, args.days))).strftime("%Y-%m-%d")
-    city_filter = f"&city_slug=eq.{urllib.parse.quote(args.cidade.strip().lower())}" if args.cidade else "&city_slug=not.is.null"
-    rows = sb.get(
-        "/rest/v1/occurrences?select=id,city_slug,titulo,resumo,local_nome,endereco,bairro,precisao,link_principal"
-        f"&escopo=eq.evento&precisao=in.(cidade,bairro)&local_nome=is.null&data_local=gte.{since}{city_filter}"
-        f"&order=data_local.desc&limit={max(1, args.limit)}"
-    ) or []
+    city_filter = (
+        f"&city_slug=eq.{urllib.parse.quote(args.cidade.strip().lower())}" if args.cidade else "&city_slug=not.is.null"
+    )
+    rows = (
+        sb.get(
+            "/rest/v1/occurrences?select=id,city_slug,titulo,resumo,local_nome,endereco,bairro,precisao,link_principal"
+            f"&escopo=eq.evento&precisao=in.(cidade,bairro)&local_nome=is.null&data_local=gte.{since}{city_filter}"
+            f"&order=data_local.desc&limit={max(1, args.limit)}"
+        )
+        or []
+    )
     rows = [r for r in rows if not (r.get("endereco") or "").strip()]
     if not rows:
         print("Nenhum evento sem local encontrado.")
         return 0
 
     slugs = sorted({r["city_slug"] for r in rows})
-    cities = sb.get(
-        "/rest/v1/cities?select=slug,nome,uf,lat,lng,timezone,bbox_json"
-        f"&slug=in.({','.join(urllib.parse.quote(s) for s in slugs)})"
-    ) or []
+    cities = (
+        sb.get(
+            "/rest/v1/cities?select=slug,nome,uf,lat,lng,timezone,bbox_json"
+            f"&slug=in.({','.join(urllib.parse.quote(s) for s in slugs)})"
+        )
+        or []
+    )
     city_by_slug = {c["slug"]: c for c in cities}
 
     google_key = get_env("GOOGLE_MAPS_API_KEY", dev_vars) if args.use_google else ""
@@ -102,20 +114,37 @@ def main() -> int:
         city = city_by_slug.get(r["city_slug"])
         if not city:
             continue
-        item = {"titulo": r["titulo"] or "", "resumo": r.get("resumo") or "", "texto": "", "link": r.get("link_principal") or "", "source_url": ""}
+        item = {
+            "titulo": r["titulo"] or "",
+            "resumo": r.get("resumo") or "",
+            "texto": "",
+            "link": r.get("link_principal") or "",
+            "source_url": "",
+        }
         venue, excerpt = enrich_event_venue(
-            item, {"titulo": item["titulo"], "resumo": item["resumo"]}, city, resolver,
-            bases_by_city.get(r["city_slug"]), memory=memory,
+            item,
+            {"titulo": item["titulo"], "resumo": item["resumo"]},
+            city,
+            resolver,
+            bases_by_city.get(r["city_slug"]),
+            memory=memory,
         )
         if not venue:
             continue
         done.add(r["id"])
         geo = geocoder.geocode(
-            city=city, bairro=r.get("bairro") or "", endereco="", local_nome=venue,
-            titulo=item["titulo"], resumo=item["resumo"], seed_id=r["id"],
+            city=city,
+            bairro=r.get("bairro") or "",
+            endereco="",
+            local_nome=venue,
+            titulo=item["titulo"],
+            resumo=item["resumo"],
+            seed_id=r["id"],
         )
         exact = geo["precisao"] == "rua"
-        print(f"  {'✓' if exact else '~'} {r['city_slug']} | {venue[:55]:55} | {geo['precisao']}/{geo['geo_fonte']} | {item['titulo'][:60]}")
+        print(
+            f"  {'✓' if exact else '~'} {r['city_slug']} | {venue[:55]:55} | {geo['precisao']}/{geo['geo_fonte']} | {item['titulo'][:60]}"
+        )
         if args.dry_run:
             updated += 1
             continue

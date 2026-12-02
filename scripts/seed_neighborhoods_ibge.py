@@ -604,9 +604,12 @@ def regeocode_city_level_occurrences(sb: SupabaseClient, dry_run: bool = False) 
     upgraded = 0
     for city_slug, occs in by_city.items():
         q = urllib.parse.quote(city_slug)
-        nb_rows = sb.get(
-            f"/rest/v1/neighborhoods?select=nome_normalizado,nome_exibicao,lat,lng,aliases&city_slug=eq.{q}&limit=2000"
-        ) or []
+        nb_rows = (
+            sb.get(
+                f"/rest/v1/neighborhoods?select=nome_normalizado,nome_exibicao,lat,lng,aliases&city_slug=eq.{q}&limit=2000"
+            )
+            or []
+        )
         if not nb_rows:
             continue
 
@@ -623,9 +626,7 @@ def regeocode_city_level_occurrences(sb: SupabaseClient, dry_run: bool = False) 
         entries.sort(key=lambda x: len(x[0]), reverse=True)
 
         for occ in occs:
-            raw_pool = " ".join(
-                str(occ.get(k) or "") for k in ("bairro", "endereco", "titulo", "resumo")
-            )
+            raw_pool = " ".join(str(occ.get(k) or "") for k in ("bairro", "endereco", "titulo", "resumo"))
             pool = f" {normalize_text(raw_pool)} "
             matched = None
             for norm_name, disp_name, b_lat, b_lng in entries:
@@ -649,7 +650,9 @@ def regeocode_city_level_occurrences(sb: SupabaseClient, dry_run: bool = False) 
                     },
                 )
 
-    print(f"Re-geocodificação concluída: {upgraded} ocorrências promovidas de 'cidade' para 'bairro'{' (dry-run)' if dry_run else ''}.")
+    print(
+        f"Re-geocodificação concluída: {upgraded} ocorrências promovidas de 'cidade' para 'bairro'{' (dry-run)' if dry_run else ''}."
+    )
     return upgraded
 
 
@@ -658,8 +661,12 @@ def main() -> int:
     parser.add_argument("--only-city", default="", help="Slug específico de uma cidade.")
     parser.add_argument("--min-existing", type=int, default=30, help="Pula cidades que já possuem >= N bairros.")
     parser.add_argument("--force", action="store_true", help="Insere/mescla mesmo para cidades já populadas.")
-    parser.add_argument("--update-polygons", action="store_true", help="Atualiza polygon_json em bairros já existentes no Supabase.")
-    parser.add_argument("--regeocode-recent", action="store_true", help="Promove pins 'cidade' para 'bairro' após o seed.")
+    parser.add_argument(
+        "--update-polygons", action="store_true", help="Atualiza polygon_json em bairros já existentes no Supabase."
+    )
+    parser.add_argument(
+        "--regeocode-recent", action="store_true", help="Promove pins 'cidade' para 'bairro' após o seed."
+    )
     parser.add_argument("--dry-run", action="store_true", help="Não grava no Supabase.")
     parser.add_argument("--sem-osm", action="store_true", help="Não consulta o OpenStreetMap (só malhas do IBGE).")
     parser.add_argument(
@@ -680,13 +687,17 @@ def main() -> int:
     sb = SupabaseClient(sb_url, sb_key)
     # Filtra pelos slugs alvo: a tabela cities tem os 5.570 municípios (um limit=100 só trazia cidades com "A")
     slugs_csv = ",".join(sorted(CITY_IBGE_CODES))
-    cities = sb.get(
-        f"/rest/v1/cities?select=slug,nome,uf,lat,lng,ativa,codigo_ibge&ativa=eq.true&slug=in.({slugs_csv})&order=nome.asc"
-    ) or []
+    cities = (
+        sb.get(
+            f"/rest/v1/cities?select=slug,nome,uf,lat,lng,ativa,codigo_ibge&ativa=eq.true&slug=in.({slugs_csv})&order=nome.asc"
+        )
+        or []
+    )
     if args.min_pop:
         known = {c["slug"] for c in cities}
         cities += [
-            c for c in sb.get_all(
+            c
+            for c in sb.get_all(
                 f"/rest/v1/cities?select=slug,nome,uf,lat,lng,ativa,codigo_ibge&ativa=eq.true&populacao=gte.{int(args.min_pop)}",
                 order="slug",
             )
@@ -777,7 +788,9 @@ def main() -> int:
         total_sent += len(rows)
         poly_cnt = sum(1 for r in rows if r.get("polygon_json"))
         fontes = ",".join(sorted({r["fonte"] for r in rows})) or "-"
-        print(f"[OK]   {slug:20s} | {len(rows):3d} bairros ({poly_cnt:3d} polígonos) | fonte {fontes} | tinha {existing_counts.get(slug, 0)}")
+        print(
+            f"[OK]   {slug:20s} | {len(rows):3d} bairros ({poly_cnt:3d} polígonos) | fonte {fontes} | tinha {existing_counts.get(slug, 0)}"
+        )
 
     print(f"\nTotal de bairros enviados: {total_sent}{' (dry-run)' if args.dry_run else ''}.")
 

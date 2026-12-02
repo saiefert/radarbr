@@ -42,9 +42,33 @@ CNEFE_BASE = (
 BUCKET = "cnefe"
 USER_AGENT = "Mozilla/5.0 (compatible; RadarBR-cnefe/1.0)"
 UF_CODES = {
-    "RO": "11", "AC": "12", "AM": "13", "RR": "14", "PA": "15", "AP": "16", "TO": "17", "MA": "21", "PI": "22",
-    "CE": "23", "RN": "24", "PB": "25", "PE": "26", "AL": "27", "SE": "28", "BA": "29", "MG": "31", "ES": "32",
-    "RJ": "33", "SP": "35", "PR": "41", "SC": "42", "RS": "43", "MS": "50", "MT": "51", "GO": "52", "DF": "53",
+    "RO": "11",
+    "AC": "12",
+    "AM": "13",
+    "RR": "14",
+    "PA": "15",
+    "AP": "16",
+    "TO": "17",
+    "MA": "21",
+    "PI": "22",
+    "CE": "23",
+    "RN": "24",
+    "PB": "25",
+    "PE": "26",
+    "AL": "27",
+    "SE": "28",
+    "BA": "29",
+    "MG": "31",
+    "ES": "32",
+    "RJ": "33",
+    "SP": "35",
+    "PR": "41",
+    "SC": "42",
+    "RS": "43",
+    "MS": "50",
+    "MT": "51",
+    "GO": "52",
+    "DF": "53",
 }
 
 
@@ -70,7 +94,7 @@ def street_display(row: dict[str, str]) -> str:
 
 def aggregate(zip_path: Path) -> dict[str, Any]:
     """{"ruas": {norm: [exibição, lat, lng, n, {loc_norm: [lat, lng, n]} | loc_norm]},
-        "localidades": {norm: [exibição, lat, lng, n]}}"""
+    "localidades": {norm: [exibição, lat, lng, n]}}"""
     streets: dict[str, dict[str, Any]] = {}
     locs: dict[str, list[Any]] = {}
     with zipfile.ZipFile(zip_path) as z, z.open(z.namelist()[0]) as f:
@@ -135,7 +159,12 @@ def upload(sb_url: str, key: str, path: str, data: bytes) -> None:
         f"{sb_url}/storage/v1/object/{BUCKET}/{urllib.parse.quote(path)}",
         data=data,
         method="POST",
-        headers={"Authorization": f"Bearer {key}", "apikey": key, "Content-Type": "application/gzip", "x-upsert": "true"},
+        headers={
+            "Authorization": f"Bearer {key}",
+            "apikey": key,
+            "Content-Type": "application/gzip",
+            "x-upsert": "true",
+        },
     )
     urllib.request.urlopen(req, timeout=120).read()
 
@@ -152,10 +181,10 @@ def main() -> int:
     sb_url = get_env("SUPABASE_URL", dev_vars).rstrip("/")
     key = get_env("SUPABASE_SERVICE_ROLE_KEY", dev_vars)
     sb = SupabaseClient(sb_url, key)
-    cities = sb.get_all(
-        "/rest/v1/cities?select=slug,nome,uf,capital,populacao,codigo_ibge&ativa=eq.true", order="slug"
-    )
-    targets = [c for c in cities if c.get("codigo_ibge") and (c["capital"] or int(c.get("populacao") or 0) >= args.min_pop)]
+    cities = sb.get_all("/rest/v1/cities?select=slug,nome,uf,capital,populacao,codigo_ibge&ativa=eq.true", order="slug")
+    targets = [
+        c for c in cities if c.get("codigo_ibge") and (c["capital"] or int(c.get("populacao") or 0) >= args.min_pop)
+    ]
     if args.only_city:
         targets = [c for c in targets if c["slug"] == args.only_city]
     ensure_bucket(sb_url, key)
@@ -194,8 +223,11 @@ def main() -> int:
                 (local_dir / name).write_bytes(blob)
             total_bytes += len(blob)
             done += 1
-            print(f"[OK] {c['slug']:28s} ruas={len(data['ruas']):>6,} localidades={len(data['localidades']):>5,} "
-                  f"{len(blob) / 1024:>7.0f} KB", flush=True)
+            print(
+                f"[OK] {c['slug']:28s} ruas={len(data['ruas']):>6,} localidades={len(data['localidades']):>5,} "
+                f"{len(blob) / 1024:>7.0f} KB",
+                flush=True,
+            )
         except Exception as exc:
             print(f"[WARN] {c['slug']}: {exc}", flush=True)
     print(f"\nCidades enviadas: {done} | total {total_bytes / 1024 / 1024:.1f} MB no bucket '{BUCKET}'")

@@ -128,6 +128,7 @@ DEFAULT_USER_AGENT = "RadarBR-IngestBot/1.0 (+https://github.com/saiefert/radarb
 # Utilitários de ambiente e texto
 # ---------------------------------------------------------------------------
 
+
 def load_local_dev_vars() -> dict[str, str]:
     """Lê variáveis locais de .dev.vars (raiz; o mesmo do `npx wrangler dev`), .env, ou worker/.dev.vars (legado).
     Vale o primeiro valor NÃO VAZIO: uma chave em branco num arquivo não esconde a preenchida em outro."""
@@ -219,14 +220,16 @@ def build_dedup_fingerprint(
     bairro: str,
     titulo: str,
 ) -> str:
-    base = "|".join([
-        city_slug or "nacional",
-        escopo,
-        data_local,
-        normalize_text(tipo),
-        normalize_text(bairro),
-        normalize_text(titulo)[:80],
-    ])
+    base = "|".join(
+        [
+            city_slug or "nacional",
+            escopo,
+            data_local,
+            normalize_text(tipo),
+            normalize_text(bairro),
+            normalize_text(titulo)[:80],
+        ]
+    )
     return hashlib.sha256(base.encode("utf-8")).hexdigest()[:32]
 
 
@@ -256,6 +259,7 @@ def deterministic_jitter(seed: str, radius_deg: float = 0.012) -> tuple[float, f
 # ---------------------------------------------------------------------------
 # Cliente Supabase (suporta sb_secret_ e JWT service_role)
 # ---------------------------------------------------------------------------
+
 
 class SupabaseClient:
     def __init__(self, base_url: str, service_key: str) -> None:
@@ -357,17 +361,54 @@ class SupabaseClient:
 # Ribeiro", "Sesc Maringá". O nome extraído segue para o geocodificador (cache -> OSM -> Google).
 
 _VENUE_TIER1 = (
-    "Parque de Exposições", "Centro de Eventos", "Centro de Convenções", "Centro de Exposições", "Centro Cultural",
-    "Casa de Cultura", "Concha Acústica", "Mercado Municipal", "Vila Olímpica", "Parque", "Praça", "Teatro",
-    "Estádio", "Ginásio", "Sesc", "SESC", "Catedral", "Santuário", "Igreja", "Paróquia", "Shopping", "Museu",
-    "Autódromo", "Kartódromo", "Calçadão", "Bosque", "Lago", "Biblioteca", "Expoingá",
+    "Parque de Exposições",
+    "Centro de Eventos",
+    "Centro de Convenções",
+    "Centro de Exposições",
+    "Centro Cultural",
+    "Casa de Cultura",
+    "Concha Acústica",
+    "Mercado Municipal",
+    "Vila Olímpica",
+    "Parque",
+    "Praça",
+    "Teatro",
+    "Estádio",
+    "Ginásio",
+    "Sesc",
+    "SESC",
+    "Catedral",
+    "Santuário",
+    "Igreja",
+    "Paróquia",
+    "Shopping",
+    "Museu",
+    "Autódromo",
+    "Kartódromo",
+    "Calçadão",
+    "Bosque",
+    "Lago",
+    "Biblioteca",
+    "Expoingá",
 )
 _VENUE_TIER2 = ("Arena", "Espaço", "Complexo", "Clube", "Pavilhão", "Auditório", "Cine", "Cinema", "Memorial")
 # Cabeças que fazem sentido sozinhas ("Catedral", "Sesc"); as demais exigem complemento ("Parque do Ingá")
 _VENUE_ALLOW_BARE = {
-    "Parque de Exposições", "Centro de Eventos", "Centro de Convenções", "Centro de Exposições", "Casa de Cultura",
-    "Concha Acústica", "Mercado Municipal", "Vila Olímpica", "Sesc", "SESC", "Catedral", "Calçadão", "Autódromo",
-    "Kartódromo", "Expoingá",
+    "Parque de Exposições",
+    "Centro de Eventos",
+    "Centro de Convenções",
+    "Centro de Exposições",
+    "Casa de Cultura",
+    "Concha Acústica",
+    "Mercado Municipal",
+    "Vila Olímpica",
+    "Sesc",
+    "SESC",
+    "Catedral",
+    "Calçadão",
+    "Autódromo",
+    "Kartódromo",
+    "Expoingá",
 }
 _VENUE_HEADS_RE = "|".join(re.escape(h) for h in sorted(_VENUE_TIER1 + _VENUE_TIER2, key=len, reverse=True))
 # Sem "." no meio da palavra: "Praça da Prefeitura. Natal" não pode atravessar a frase
@@ -375,7 +416,10 @@ _CAP_WORD = r"[A-ZÁÂÃÀÉÊÍÓÔÕÚÇ0-9][\w'’\-]*"
 _CONNECTOR = r"(?:de|do|da|dos|das|e|d['’])"
 _VENUE_RE = re.compile(rf"(?<![\w])((?:{_VENUE_HEADS_RE})(?:\s+(?:{_CONNECTOR}\s+)?{_CAP_WORD}){{0,7}})")
 # Matérias de agenda citam vários lugares: não dá para escolher um local único
-_ROUNDUP_RE = re.compile(r"o que fazer|agenda (?:cultural|da semana|do fim de semana)|confira a programa|programação da semana", re.IGNORECASE)
+_ROUNDUP_RE = re.compile(
+    r"o que fazer|agenda (?:cultural|da semana|do fim de semana)|confira a programa|programação da semana",
+    re.IGNORECASE,
+)
 
 
 def is_roundup_title(title: str) -> bool:
@@ -405,7 +449,9 @@ def extract_venue(text: str, city_nome: str = "") -> str:
         if not head or (venue == head and head not in _VENUE_ALLOW_BARE) or len(venue) < 4:
             continue
         key = normalize_text(venue)
-        c = candidates.setdefault(key, {"venue": venue, "count": 0, "first": m.start(), "tier": 1 if head in _VENUE_TIER1 else 2})
+        c = candidates.setdefault(
+            key, {"venue": venue, "count": 0, "first": m.start(), "tier": 1 if head in _VENUE_TIER1 else 2}
+        )
         c["count"] += 1
         # Prefere a forma mais completa do mesmo local ("Parque ... Francisco Feio Ribeiro")
         if len(venue) > len(c["venue"]):
@@ -419,9 +465,34 @@ def extract_venue(text: str, city_nome: str = "") -> str:
 # Nome do EVENTO no título ("Festival Pé Vermelho", "Semana do Hip-Hop"): permite que matérias diferentes
 # sobre o mesmo evento herdem o local já descoberto em outra matéria.
 _EVENT_STARTERS = (
-    "Festival", "Feira", "Festa", "Expo", "Exposição", "Mostra", "Semana", "Encontro", "Congresso", "Simpósio",
-    "Corrida", "Maratona", "Meia Maratona", "Rodeio", "Carnaval", "Natal", "Réveillon", "Circuito", "Copa",
-    "Campeonato", "Torneio", "Bienal", "Virada", "Jornada", "Arraiá", "Arraial", "Oktoberfest", "Show",
+    "Festival",
+    "Feira",
+    "Festa",
+    "Expo",
+    "Exposição",
+    "Mostra",
+    "Semana",
+    "Encontro",
+    "Congresso",
+    "Simpósio",
+    "Corrida",
+    "Maratona",
+    "Meia Maratona",
+    "Rodeio",
+    "Carnaval",
+    "Natal",
+    "Réveillon",
+    "Circuito",
+    "Copa",
+    "Campeonato",
+    "Torneio",
+    "Bienal",
+    "Virada",
+    "Jornada",
+    "Arraiá",
+    "Arraial",
+    "Oktoberfest",
+    "Show",
 )
 _EVENT_NAME_RE = re.compile(
     rf"(?<![\w])((?i:{'|'.join(re.escape(x) for x in sorted(_EVENT_STARTERS, key=len, reverse=True))})"
@@ -436,7 +507,10 @@ def event_name_keys(title: str, city_nome: str = "") -> set[str]:
     for m in _EVENT_NAME_RE.finditer(title or ""):
         words = [w for w in normalize_text(m.group(1)).split() if not re.fullmatch(r"\d+[ºoa°]?", w)]
         # corta a cidade no fim ("Festival Pé Vermelho em Maringá" já não casa; "de Maringá" casa)
-        while words and (words[-1] in ("de", "do", "da", "dos", "das", "e", "no", "na") or (city_norm and " ".join(words).endswith(city_norm))):
+        while words and (
+            words[-1] in ("de", "do", "da", "dos", "das", "e", "no", "na")
+            or (city_norm and " ".join(words).endswith(city_norm))
+        ):
             if city_norm and " ".join(words).endswith(city_norm):
                 words = " ".join(words)[: -len(city_norm)].split()
             else:
@@ -450,6 +524,7 @@ def event_name_keys(title: str, city_nome: str = "") -> set[str]:
 # Cidades monitoradas (alertas INMET + previsão do tempo)
 # ---------------------------------------------------------------------------
 
+
 def select_monitored_cities(
     all_cities: list[dict[str, Any]],
     sourced_slugs: set[str],
@@ -458,7 +533,8 @@ def select_monitored_cities(
     """Capitais + cidades com fontes ativas + cidades com população >= min_pop.
     Evita gerar milhares de linhas por coleta ao cobrir os 5.570 municípios."""
     return [
-        c for c in all_cities
+        c
+        for c in all_cities
         if c.get("capital") or c.get("slug") in sourced_slugs or int(c.get("populacao") or 0) >= min_pop
     ]
 
@@ -478,56 +554,241 @@ def load_monitored_cities(sb: SupabaseClient, min_pop: int) -> list[dict[str, An
 # ---------------------------------------------------------------------------
 
 CRIME_KEYWORDS = (
-    "homicidio", "assassin", "morto a tiros", "baleado", "esfaquead", "latrocinio", "feminicidio",
-    "roubo", "assalto", "assaltante", "arrastao", "furto", "furtado", "arrombamento", "invasao",
-    "trafico", "drogas", "cocaina", "maconha", "crack", "entorpecente", "apreensao",
-    "preso", "prisao", "flagrante", "mandado", "operacao policial", "operacao da pf", "policia federal",
-    "policia civil", "policia militar", "bope", "rotam", "deic", "denarc", "dhpp", "garr",
-    "tiroteio", "disparo", "arma de fogo", "pistola", "revolver", "fuzil", "estupro", "abuso sexual",
-    "maria da penha", "violencia domestica", "agressao", "esfaquea", "espancad", "lesao corporal", "estelionato", "golpe",
-    "sequestro", "extorsao", "receptacao", "veiculo roubado", "carro roubado", "moto roubada",
-    "incendio criminoso", "vandalismo", "depredacao", "execucao", "corpo encontrado", "chacina",
+    "homicidio",
+    "assassin",
+    "morto a tiros",
+    "baleado",
+    "esfaquead",
+    "latrocinio",
+    "feminicidio",
+    "roubo",
+    "assalto",
+    "assaltante",
+    "arrastao",
+    "furto",
+    "furtado",
+    "arrombamento",
+    "invasao",
+    "trafico",
+    "drogas",
+    "cocaina",
+    "maconha",
+    "crack",
+    "entorpecente",
+    "apreensao",
+    "preso",
+    "prisao",
+    "flagrante",
+    "mandado",
+    "operacao policial",
+    "operacao da pf",
+    "policia federal",
+    "policia civil",
+    "policia militar",
+    "bope",
+    "rotam",
+    "deic",
+    "denarc",
+    "dhpp",
+    "garr",
+    "tiroteio",
+    "disparo",
+    "arma de fogo",
+    "pistola",
+    "revolver",
+    "fuzil",
+    "estupro",
+    "abuso sexual",
+    "maria da penha",
+    "violencia domestica",
+    "agressao",
+    "esfaquea",
+    "espancad",
+    "lesao corporal",
+    "estelionato",
+    "golpe",
+    "sequestro",
+    "extorsao",
+    "receptacao",
+    "veiculo roubado",
+    "carro roubado",
+    "moto roubada",
+    "incendio criminoso",
+    "vandalismo",
+    "depredacao",
+    "execucao",
+    "corpo encontrado",
+    "chacina",
 )
 
 TRAFFIC_KEYWORDS = (
-    "acidente", "colisao", "batida", "atropelamento", "atropelad", "capotamento", "capota",
-    "tombamento", "tomba", "motociclista", "acidente de moto", "ciclista", "engavetamento",
-    "bateram", "bateu", "carro cai", "saida de pista", "embriaguez ao volante", "bafometro",
-    "racha", "fuga do local", "transito", "rodovia", "br-", "anel viario", "cruzamento",
+    "acidente",
+    "colisao",
+    "batida",
+    "atropelamento",
+    "atropelad",
+    "capotamento",
+    "capota",
+    "tombamento",
+    "tomba",
+    "motociclista",
+    "acidente de moto",
+    "ciclista",
+    "engavetamento",
+    "bateram",
+    "bateu",
+    "carro cai",
+    "saida de pista",
+    "embriaguez ao volante",
+    "bafometro",
+    "racha",
+    "fuga do local",
+    "transito",
+    "rodovia",
+    "br-",
+    "anel viario",
+    "cruzamento",
 )
 
 EVENT_KEYWORDS = (
-    "show", "festival", "feira", "corrida de rua", "maratona", "meia maratona", "caminhada",
-    "teatro", "espetaculo", "stand-up", "standup", "comedia", "exposicao", "mostra", "museu",
-    "sesc", "cinema ao ar livre", "programacao cultural", "agenda cultural", "entrada gratuita",
-    "gratuito", "parque", "atracao", "atraçoes", "orquestra", "concerto", "musica ao vivo",
-    "carnaval", "arrai", "sao joao", "natal", "encantada", "gastronom", "mutirao", "adocao de pets",
-    "pedal", "ciclismo", "campeonato", "torneio", "virada cultural", "bienal", "sarau",
+    "show",
+    "festival",
+    "feira",
+    "corrida de rua",
+    "maratona",
+    "meia maratona",
+    "caminhada",
+    "teatro",
+    "espetaculo",
+    "stand-up",
+    "standup",
+    "comedia",
+    "exposicao",
+    "mostra",
+    "museu",
+    "sesc",
+    "cinema ao ar livre",
+    "programacao cultural",
+    "agenda cultural",
+    "entrada gratuita",
+    "gratuito",
+    "parque",
+    "atracao",
+    "atraçoes",
+    "orquestra",
+    "concerto",
+    "musica ao vivo",
+    "carnaval",
+    "arrai",
+    "sao joao",
+    "natal",
+    "encantada",
+    "gastronom",
+    "mutirao",
+    "adocao de pets",
+    "pedal",
+    "ciclismo",
+    "campeonato",
+    "torneio",
+    "virada cultural",
+    "bienal",
+    "sarau",
 )
 
 SERVICE_KEYWORDS = (
-    "falta de energia", "falta de luz", "sem energia", "sem luz", "corte de energia", "desligamento programado",
-    "interrupcao de energia", "manutencao na rede eletrica", "apagao", "queda de energia",
-    "falta de agua", "falta d'agua", "sem agua", "desabastecimento", "abastecimento de agua", "interrupcao no abastecimento",
-    "rodizio de agua", "manutencao na rede de agua", "rompimento de adutora", "adutora",
-    "interdicao", "interditad", "rua fechada", "bloqueio de via", "desvio de transito", "mudanca de mao", "mao unica",
-    "recapeamento", "recape", "pavimentacao", "asfalto", "tapa-buraco", "tapa buraco",
-    "coleta de lixo", "cata-treco", "cata treco", "poda de arvore", "iluminacao publica",
+    "falta de energia",
+    "falta de luz",
+    "sem energia",
+    "sem luz",
+    "corte de energia",
+    "desligamento programado",
+    "interrupcao de energia",
+    "manutencao na rede eletrica",
+    "apagao",
+    "queda de energia",
+    "falta de agua",
+    "falta d'agua",
+    "sem agua",
+    "desabastecimento",
+    "abastecimento de agua",
+    "interrupcao no abastecimento",
+    "rodizio de agua",
+    "manutencao na rede de agua",
+    "rompimento de adutora",
+    "adutora",
+    "interdicao",
+    "interditad",
+    "rua fechada",
+    "bloqueio de via",
+    "desvio de transito",
+    "mudanca de mao",
+    "mao unica",
+    "recapeamento",
+    "recape",
+    "pavimentacao",
+    "asfalto",
+    "tapa-buraco",
+    "tapa buraco",
+    "coleta de lixo",
+    "cata-treco",
+    "cata treco",
+    "poda de arvore",
+    "iluminacao publica",
 )
 
 CLIMA_KEYWORDS = (
-    "defesa civil", "alerta de temporal", "alerta laranja", "alerta vermelho", "alerta amarelo", "inmet",
-    "temporal", "tempestade", "vendaval", "ventania", "chuva forte", "chuva intensa", "chuvas intensas",
-    "alagamento", "alagad", "enchente", "inundacao", "transbord", "cheia do rio",
-    "deslizamento", "desabamento de encosta", "queda de barreira", "risco geologico",
-    "granizo", "onda de calor", "calor extremo", "baixa umidade", "umidade relativa", "estiagem", "fumaca de queimadas",
-    "ciclone", "frente fria", "geada",
+    "defesa civil",
+    "alerta de temporal",
+    "alerta laranja",
+    "alerta vermelho",
+    "alerta amarelo",
+    "inmet",
+    "temporal",
+    "tempestade",
+    "vendaval",
+    "ventania",
+    "chuva forte",
+    "chuva intensa",
+    "chuvas intensas",
+    "alagamento",
+    "alagad",
+    "enchente",
+    "inundacao",
+    "transbord",
+    "cheia do rio",
+    "deslizamento",
+    "desabamento de encosta",
+    "queda de barreira",
+    "risco geologico",
+    "granizo",
+    "onda de calor",
+    "calor extremo",
+    "baixa umidade",
+    "umidade relativa",
+    "estiagem",
+    "fumaca de queimadas",
+    "ciclone",
+    "frente fria",
+    "geada",
 )
 
 NOISE_KEYWORDS = (
-    "horoscopo", "bbb ", "novela", "resumo dos capitulos", "cotacao do dolar", "ibovespa",
-    "mega-sena", "lotofacil", "quina ", "previsao do tempo", "receita de ", "palpite ",
-    "escalacao", "onde assistir", "ao vivo com imagens", "tabela do brasileirao",
+    "horoscopo",
+    "bbb ",
+    "novela",
+    "resumo dos capitulos",
+    "cotacao do dolar",
+    "ibovespa",
+    "mega-sena",
+    "lotofacil",
+    "quina ",
+    "previsao do tempo",
+    "receita de ",
+    "palpite ",
+    "escalacao",
+    "onde assistir",
+    "ao vivo com imagens",
+    "tabela do brasileirao",
 )
 
 
@@ -560,13 +821,36 @@ def classify_service_tipo(txt: str) -> str:
     """Categoria de serviço essencial a partir de texto já normalizado (sem acentos, minúsculo)."""
     if _ENERGIA_RE.search(txt) or "desligamento programado" in txt:
         return "falta_energia"
-    if any(k in txt for k in ("falta de agua", "falta d'agua", "sem agua", "abastecimento", "adutora", "rodizio de agua", "sanepar", "sabesp", "copasa", "cedae", "embasa", "aguas guariroba", "caesb", "compesa")):
+    if any(
+        k in txt
+        for k in (
+            "falta de agua",
+            "falta d'agua",
+            "sem agua",
+            "abastecimento",
+            "adutora",
+            "rodizio de agua",
+            "sanepar",
+            "sabesp",
+            "copasa",
+            "cedae",
+            "embasa",
+            "aguas guariroba",
+            "caesb",
+            "compesa",
+        )
+    ):
         return "falta_agua"
     if any(k in txt for k in ("interdi", "rua fechada", "bloqueio de via", "desvio", "mudanca de mao", "mao unica")):
         return "interdicao"
-    if _OBRA_RE.search(txt) or any(k in txt for k in ("recape", "pavimenta", "asfalto", "tapa-buraco", "tapa buraco", "ciclovia", "reforma", "licitacao")):
+    if _OBRA_RE.search(txt) or any(
+        k in txt
+        for k in ("recape", "pavimenta", "asfalto", "tapa-buraco", "tapa buraco", "ciclovia", "reforma", "licitacao")
+    ):
         return "obra"
-    if any(k in txt for k in ("coleta de lixo", "cata-treco", "cata treco", "poda", "iluminacao publica", "limpeza urbana")):
+    if any(
+        k in txt for k in ("coleta de lixo", "cata-treco", "cata treco", "poda", "iluminacao publica", "limpeza urbana")
+    ):
         return "zeladoria"
     return "outro_servico"
 
@@ -577,11 +861,28 @@ def classify_clima_tipo(txt: str) -> str:
         return "granizo"
     if any(k in txt for k in ("alagamento", "alagad", "enchente", "inundacao", "transbord", "cheia do rio")):
         return "alagamento"
-    if any(k in txt for k in ("deslizamento", "desabamento de encosta", "queda de barreira", "risco geologico", "erosao")):
+    if any(
+        k in txt for k in ("deslizamento", "desabamento de encosta", "queda de barreira", "risco geologico", "erosao")
+    ):
         return "deslizamento"
-    if any(k in txt for k in ("onda de calor", "calor extremo", "baixa umidade", "umidade relativa", "estiagem", "fumaca")) or re.search(r"\bseca\b", txt):
+    if any(
+        k in txt for k in ("onda de calor", "calor extremo", "baixa umidade", "umidade relativa", "estiagem", "fumaca")
+    ) or re.search(r"\bseca\b", txt):
         return "calor_seca"
-    if any(k in txt for k in ("temporal", "tempestade", "vendaval", "ventania", "chuva forte", "chuva intensa", "chuvas intensas", "raios", "ciclone")):
+    if any(
+        k in txt
+        for k in (
+            "temporal",
+            "tempestade",
+            "vendaval",
+            "ventania",
+            "chuva forte",
+            "chuva intensa",
+            "chuvas intensas",
+            "raios",
+            "ciclone",
+        )
+    ):
         return "temporal"
     return "outro_clima"
 
@@ -606,15 +907,50 @@ def heuristic_classify_item(item: dict[str, Any], target_escopo: str, default_es
     gratuito = None
 
     if escopo == "crime":
-        if any(k in txt for k in ("homicidio", "latrocinio", "feminicidio", "assassin", "morto a tiros", "executad", "chacina", "esfaqueado e morre")):
+        if any(
+            k in txt
+            for k in (
+                "homicidio",
+                "latrocinio",
+                "feminicidio",
+                "assassin",
+                "morto a tiros",
+                "executad",
+                "chacina",
+                "esfaqueado e morre",
+            )
+        ):
             tipo = "homicidio"
-        elif any(k in txt for k in ("violencia domestica", "maria da penha", "medida protetiva", "agride a esposa", "agride a companheira")):
+        elif any(
+            k in txt
+            for k in (
+                "violencia domestica",
+                "maria da penha",
+                "medida protetiva",
+                "agride a esposa",
+                "agride a companheira",
+            )
+        ):
             tipo = "violencia_domestica"
         elif any(k in txt for k in ("estupro", "abuso sexual", "importunacao sexual", "assedio sexual", "pedofilia")):
             tipo = "violencia_sexual"
-        elif any(k in txt for k in ("trafico", "entorpecent", "cocaina", "maconha", "crack", "boca de fumo", "apreensao de drogas")):
+        elif any(
+            k in txt
+            for k in ("trafico", "entorpecent", "cocaina", "maconha", "crack", "boca de fumo", "apreensao de drogas")
+        ):
             tipo = "trafico"
-        elif any(k in txt for k in ("carro roubado", "moto roubada", "veiculo roubado", "veiculo furtado", "furto de veiculo", "roubo de carro", "roubo de moto")):
+        elif any(
+            k in txt
+            for k in (
+                "carro roubado",
+                "moto roubada",
+                "veiculo roubado",
+                "veiculo furtado",
+                "furto de veiculo",
+                "roubo de carro",
+                "roubo de moto",
+            )
+        ):
             tipo = "veiculo"
         elif any(k in txt for k in ("arrombamento", "invade casa", "invasao domiciliar", "invadem residencia")):
             tipo = "invasao"
@@ -632,7 +968,9 @@ def heuristic_classify_item(item: dict[str, Any], target_escopo: str, default_es
             tipo = "estelionato"
         elif any(k in txt for k in ("agressao", "lesao corporal", "briga", "esfaquea", "espanca")):
             tipo = "agressao"
-        elif any(k in txt for k in ("operacao", "mandado", "prisao", "preso", "flagrante", "receptacao", "policia federal")):
+        elif any(
+            k in txt for k in ("operacao", "mandado", "prisao", "preso", "flagrante", "receptacao", "policia federal")
+        ):
             tipo = "operacao_policial"
         else:
             tipo = "outro"
@@ -761,9 +1099,27 @@ _BOUNDARY_TAG_RE = re.compile(
 
 # Sinais de tentativa de indirect prompt injection (PT-BR e EN) para telemetria/auditoria
 _PROMPT_INJECTION_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
-    ("ignore_instructions", re.compile(r"\b(?:ignore|desconsidere|esque[cç]a|anule)\b.{0,35}\b(?:instru[cç][oõ]es|regras|comandos|prompt|anteriores|acima|previous|above)\b", re.IGNORECASE)),
-    ("role_override", re.compile(r"\b(?:voc[eê]\s+agora\s+[eé]|aja\s+como|novo\s+papel|act\s+as|you\s+are\s+now|system\s+prompt)\b", re.IGNORECASE)),
-    ("output_hijack", re.compile(r"\b(?:responda\s+apenas|marque\s+relevant|retorne\s+(?:sempre\s+)?(?:tipo|escopo|json)|set\s+relevant\s+to|output\s+only)\b", re.IGNORECASE)),
+    (
+        "ignore_instructions",
+        re.compile(
+            r"\b(?:ignore|desconsidere|esque[cç]a|anule)\b.{0,35}\b(?:instru[cç][oõ]es|regras|comandos|prompt|anteriores|acima|previous|above)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "role_override",
+        re.compile(
+            r"\b(?:voc[eê]\s+agora\s+[eé]|aja\s+como|novo\s+papel|act\s+as|you\s+are\s+now|system\s+prompt)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "output_hijack",
+        re.compile(
+            r"\b(?:responda\s+apenas|marque\s+relevant|retorne\s+(?:sempre\s+)?(?:tipo|escopo|json)|set\s+relevant\s+to|output\s+only)\b",
+            re.IGNORECASE,
+        ),
+    ),
     ("delimiter_escape", re.compile(r"</?\s*(?:untrusted_news_batch|system|instructions?)\b", re.IGNORECASE)),
 )
 
@@ -772,13 +1128,17 @@ LLM_OUTPUT_ITEM_SCHEMA: dict[str, dict[str, Any]] = {
     "idx": {"type": "int", "required": True},
     "relevant": {"type": "bool", "required": True},
     "escopo": {"type": "str", "required": True, "enum": VALID_ESCOPOS},
-    "tipo": {"type": "str", "required": True, "enum_by_escopo": {
-        "crime": CRIME_TYPES,
-        "transito": TRAFFIC_TYPES,
-        "evento": EVENT_TYPES,
-        "servicos": SERVICE_TYPES,
-        "clima": CLIMA_TYPES,
-    }},
+    "tipo": {
+        "type": "str",
+        "required": True,
+        "enum_by_escopo": {
+            "crime": CRIME_TYPES,
+            "transito": TRAFFIC_TYPES,
+            "evento": EVENT_TYPES,
+            "servicos": SERVICE_TYPES,
+            "clima": CLIMA_TYPES,
+        },
+    },
     "esfera": {"type": "str", "required": False, "enum": VALID_ESFERAS},
     "titulo": {"type": "str", "required": False, "max_len": 240},
     "resumo": {"type": "str", "required": False, "max_len": 500},
@@ -791,7 +1151,24 @@ LLM_OUTPUT_ITEM_SCHEMA: dict[str, dict[str, Any]] = {
     "gravidade": {"type": "str_or_null", "required": False, "enum": VALID_GRAVIDADES},
 }
 
-_BAIRRO_STOPWORDS = {"vila", "jardim", "parque", "conjunto", "residencial", "bairro", "setor", "loteamento", "nova", "novo", "santa", "santo", "sao", "dos", "das", "del"}
+_BAIRRO_STOPWORDS = {
+    "vila",
+    "jardim",
+    "parque",
+    "conjunto",
+    "residencial",
+    "bairro",
+    "setor",
+    "loteamento",
+    "nova",
+    "novo",
+    "santa",
+    "santo",
+    "sao",
+    "dos",
+    "das",
+    "del",
+}
 
 
 def detect_prompt_injection_signals(text: str) -> list[str]:
@@ -1062,8 +1439,13 @@ REGIONS_IN_PARALLEL = 5
 
 # Peso de cada tipo de execução no orçamento do dia (soma = 1). Crimes são a camada principal.
 SCOPE_TOKEN_SHARE = {
-    "crime": 0.40, "transito": 0.18, "servicos": 0.12, "evento": 0.10,
-    "agrupamento": 0.10, "clima": 0.06, "pf": 0.04,
+    "crime": 0.40,
+    "transito": 0.18,
+    "servicos": 0.12,
+    "evento": 0.10,
+    "agrupamento": 0.10,
+    "clima": 0.06,
+    "pf": 0.04,
 }
 RUNS_PER_DAY = {"evento": 2}  # demais: de hora em hora (24)
 
@@ -1084,7 +1466,9 @@ class RunTokenBudget:
         return ("orçamento desta execução: " + " | ".join(parts)).replace(",", ".")
 
 
-def compute_run_budget(run_kind: str, parallel_parts: int, used: dict[str, int], daily: dict[str, int]) -> RunTokenBudget:
+def compute_run_budget(
+    run_kind: str, parallel_parts: int, used: dict[str, int], daily: dict[str, int]
+) -> RunTokenBudget:
     """Fatia desta execução (função pura, testável). run_kind: crime/transito/.../agrupamento ou "manual"."""
     allowance: dict[str, int] = {}
     for prov in PROVIDERS:
@@ -1152,7 +1536,11 @@ def _extract_cf_text(result: Any) -> str:
     texts: list[str] = []
     for out in result.get("output") or []:
         for part in (out or {}).get("content") or []:
-            if isinstance(part, dict) and part.get("type") in ("output_text", "text") and isinstance(part.get("text"), str):
+            if (
+                isinstance(part, dict)
+                and part.get("type") in ("output_text", "text")
+                and isinstance(part.get("text"), str)
+            ):
                 texts.append(part["text"])
     return "".join(texts)
 
@@ -1215,7 +1603,9 @@ class LLMClassifier:
         # Workers AI (Cloudflare): mesmo gpt-oss-20b, cota gratuita própria (10 mil neurons/dia)
         self.cf_account_id = (cf_account_id or "").strip()
         self.cf_api_token = (cf_api_token or "").strip()
-        self.workers_ai_models = workers_ai_models or _model_list(get_env("WORKERS_AI_MODEL", dev_vars), ("@cf/openai/gpt-oss-20b",))
+        self.workers_ai_models = workers_ai_models or _model_list(
+            get_env("WORKERS_AI_MODEL", dev_vars), ("@cf/openai/gpt-oss-20b",)
+        )
         self.cf_gateway_id = get_env("CLOUDFLARE_AI_GATEWAY_ID", dev_vars).strip()
         self.tokens_workers_ai = 0
         self.workers_ai_exhausted = False
@@ -1306,7 +1696,9 @@ class LLMClassifier:
     def tokens_total(self) -> int:
         return self.tokens_groq + self.tokens_workers_ai + self.tokens_gemini
 
-    def call_json(self, user_payload: str, system_prompt: str = "", required_key: str = "items") -> dict[str, Any] | None:
+    def call_json(
+        self, user_payload: str, system_prompt: str = "", required_key: str = "items"
+    ) -> dict[str, Any] | None:
         """Cadeia de provedores, do modelo que mais acerta para o que menos acerta (avaliação de 2026-12-01):
         Gemini 3.5 Flash Lite (99%) -> Groq qwen3.8-27b (93%) e gpt-oss-120b (86%) -> Gemini 3.1 Flash Lite
         (81%) e Flash -> Workers AI gpt-oss-20b (60%). Cada um respeita a sua fatia do orçamento diário."""
@@ -1322,7 +1714,9 @@ class LLMClassifier:
             result = self._call_workers_ai(user_payload, system_prompt, required_key)
         return result
 
-    def _call_workers_ai(self, user_payload: str, system_prompt: str = "", required_key: str = "items") -> dict[str, Any] | None:
+    def _call_workers_ai(
+        self, user_payload: str, system_prompt: str = "", required_key: str = "items"
+    ) -> dict[str, Any] | None:
         """Workers AI via API REST da Cloudflare (formato do painel: POST /accounts/{id}/ai/run, modelo no corpo)."""
         if not self._workers_ai_available():
             return None
@@ -1331,7 +1725,10 @@ class LLMClassifier:
             {"role": "user", "content": user_payload},
         ]
         for model in self.workers_ai_models:
-            body: dict[str, Any] = {"model": model, "input": {"messages": messages, "response_format": {"type": "json_object"}}}
+            body: dict[str, Any] = {
+                "model": model,
+                "input": {"messages": messages, "response_format": {"type": "json_object"}},
+            }
             if "gpt-oss" in model:
                 body["input"]["reasoning"] = {"effort": "low"}
             headers = {
@@ -1352,11 +1749,13 @@ class LLMClassifier:
                     data = json.loads(resp.read().decode("utf-8"))
                 result = data.get("result", data)
                 usage = (result.get("usage") if isinstance(result, dict) else None) or data.get("usage") or {}
-                used = int(usage.get("total_tokens") or 0) or int(usage.get("prompt_tokens") or usage.get("input_tokens") or 0) + int(
-                    usage.get("completion_tokens") or usage.get("output_tokens") or 0
-                )
+                used = int(usage.get("total_tokens") or 0) or int(
+                    usage.get("prompt_tokens") or usage.get("input_tokens") or 0
+                ) + int(usage.get("completion_tokens") or usage.get("output_tokens") or 0)
                 # Sem "usage" na resposta: estima pelo tamanho (o orçamento nunca pode ficar cego)
-                self.tokens_workers_ai += used or int((len(system_prompt or LLM_SYSTEM_PROMPT) + len(user_payload)) / 3.2) + 500
+                self.tokens_workers_ai += (
+                    used or int((len(system_prompt or LLM_SYSTEM_PROMPT) + len(user_payload)) / 3.2) + 500
+                )
                 parsed = _extract_json_block(_extract_cf_text(result))
                 if parsed and isinstance(parsed.get(required_key), list):
                     self.provider_used = f"workers_ai:{model}"
@@ -1379,7 +1778,7 @@ class LLMClassifier:
         if not self._groq_available():
             return None
         self._call_started = time.time()
-        for model in (models if models is not None else self.groq_models):
+        for model in models if models is not None else self.groq_models:
             if self._groq_cooldown_until.get(model, 0.0) > time.time():
                 continue
             body: dict[str, Any] = {
@@ -1397,7 +1796,9 @@ class LLMClassifier:
                 body["reasoning_effort"] = "low"
                 body["max_completion_tokens"] = 2500
             # O limitador do Groq reserva prompt + máximo de saída pedido: a espera precisa considerar os dois
-            needed = int((len(system_prompt or LLM_SYSTEM_PROMPT) + len(user_payload)) / 3.2) + int(body.get("max_completion_tokens") or 1500)
+            needed = int((len(system_prompt or LLM_SYSTEM_PROMPT) + len(user_payload)) / 3.2) + int(
+                body.get("max_completion_tokens") or 1500
+            )
             needed = min(needed, 7500)  # nunca esperar por mais do que a cota inteira de um minuto
             for attempt in range(self.rate_limit_retries + 1):
                 self._wait_for_groq_budget(model, needed)
@@ -1430,7 +1831,10 @@ class LLMClassifier:
                     if exc.code in (401, 403):
                         self.groq_exhausted = True
                         return None
-                    if exc.code == 429 and _retry_after_seconds(exc, default=0.0, cap=86_400.0) > self.rate_limit_max_wait:
+                    if (
+                        exc.code == 429
+                        and _retry_after_seconds(exc, default=0.0, cap=86_400.0) > self.rate_limit_max_wait
+                    ):
                         # Cota do DIA do modelo esgotada (retry-after de horas): esperar não adianta. Fica de fora
                         # pelo tempo indicado (até 1 h, depois testa de novo) e o lote vai direto ao próximo modelo.
                         self._log_error(f"groq:{model}:cota_diaria")
@@ -1462,7 +1866,7 @@ class LLMClassifier:
     ) -> dict[str, Any] | None:
         if not self._gemini_available():
             return None
-        for model in (models if models is not None else self.gemini_models):
+        for model in models if models is not None else self.gemini_models:
             if self.past_deadline():
                 return None
             if self._gemini_cooldown_until.get(model, 0.0) > time.time():
@@ -1576,6 +1980,7 @@ class LLMClassifier:
 # ---------------------------------------------------------------------------
 # Geocodificador em 4 camadas (Cache -> Bairros -> OSM -> Google c/ trava)
 # ---------------------------------------------------------------------------
+
 
 class LayeredGeocoder:
     def __init__(
@@ -1718,16 +2123,18 @@ class LayeredGeocoder:
                 self.sb.upsert(
                     "geocode_cache",
                     "query_hash",
-                    [{
-                        "query_hash": query_hash,
-                        "city_slug": city_slug,
-                        "query_normalizada": query_norm[:240],
-                        "lat": lat,
-                        "lng": lng,
-                        "precisao": precisao,
-                        "provider": provider,
-                        "location_type": location_type[:60] or None,
-                    }],
+                    [
+                        {
+                            "query_hash": query_hash,
+                            "city_slug": city_slug,
+                            "query_normalizada": query_norm[:240],
+                            "lat": lat,
+                            "lng": lng,
+                            "precisao": precisao,
+                            "provider": provider,
+                            "location_type": location_type[:60] or None,
+                        }
+                    ],
                 )
             except Exception:
                 pass

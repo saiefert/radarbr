@@ -27,7 +27,9 @@ def _run_llm_once(clf: LLMClassifier, data: dict, mode: str = "full") -> dict[st
     clusterer = IncidentClusterer(clf)
     agg = {"tp": 0, "fp": 0, "fn": 0, "fallback": 0}
     for block in data["blocks"]:
-        pred, method, _ = clusterer.group(block["items"], block["escopo"], block["city_label"], block.get("city_nome", ""), mode=mode)
+        pred, method, _ = clusterer.group(
+            block["items"], block["escopo"], block["city_label"], block.get("city_nome", ""), mode=mode
+        )
         sc = pairwise_scores(pred, block["groups"], block.get("ambiguous"))
         for k in ("tp", "fp", "fn"):
             agg[k] += int(sc[k])
@@ -60,7 +62,9 @@ def compare_models(args: argparse.Namespace) -> int:
                 print(f"    {model}: {', '.join(sorted(set(clf.errors)))}")
             time.sleep(15)  # respeita o limite por minuto do plano gratuito
         n = len(f1s)
-        print(f"| `{model}` | {n} | {sum(ps)/n:.0%} | {sum(rs)/n:.0%} | {sum(f1s)/n:.0%} | {min(f1s):.0%} | {fallbacks} | {tokens} |")
+        print(
+            f"| `{model}` | {n} | {sum(ps) / n:.0%} | {sum(rs) / n:.0%} | {sum(f1s) / n:.0%} | {min(f1s):.0%} | {fallbacks} | {tokens} |"
+        )
     return 0
 
 
@@ -69,9 +73,18 @@ def main() -> int:
     parser.add_argument("--dataset", default=str(ROOT / "evals" / "incident_clusters.json"))
     parser.add_argument("--providers", default="heuristic", help="heuristic,llm")
     parser.add_argument("--verbose", action="store_true")
-    parser.add_argument("--groq-models", default="", help="Compara modelos do Groq isoladamente (ex.: openai/gpt-oss-20b,qwen/qwen3.8-27b).")
+    parser.add_argument(
+        "--groq-models",
+        default="",
+        help="Compara modelos do Groq isoladamente (ex.: openai/gpt-oss-20b,qwen/qwen3.8-27b).",
+    )
     parser.add_argument("--repeat", type=int, default=1, help="Repetições por modelo (mede a estabilidade).")
-    parser.add_argument("--mode", default="full", choices=["full", "pares"], help="full = etapas 1+2; pares = heurística + só verificação de pares (econômico).")
+    parser.add_argument(
+        "--mode",
+        default="full",
+        choices=["full", "pares"],
+        help="full = etapas 1+2; pares = heurística + só verificação de pares (econômico).",
+    )
     args = parser.parse_args()
 
     if args.groq_models:
@@ -87,7 +100,9 @@ def main() -> int:
     for prov in providers:
         clusterer = None
         if prov == "llm":
-            clf = LLMClassifier(groq_key=get_env("GROQ_API_KEY", dev_vars), gemini_key=get_env("GEMINI_API_KEY", dev_vars))
+            clf = LLMClassifier(
+                groq_key=get_env("GROQ_API_KEY", dev_vars), gemini_key=get_env("GEMINI_API_KEY", dev_vars)
+            )
             if not clf.enabled:
                 print("| llm | — | — | sem GROQ_API_KEY/GEMINI_API_KEY | | | | | |")
                 continue
@@ -104,16 +119,24 @@ def main() -> int:
             for k in ("tp", "fp", "fn"):
                 agg[k] += int(sc[k])
             label = prov if method == ("heuristica" if prov == "heuristic" else "llm") else f"{prov}→{method}"
-            print(f"| `{label}` | {block['id']} | {len(items)} | {sc['precision']:.0%} | {sc['recall']:.0%} | {sc['f1']:.0%} | "
-                  f"{sc['fp']} | {sc['fn']} | {time.time() - t0:.1f}s |")
+            print(
+                f"| `{label}` | {block['id']} | {len(items)} | {sc['precision']:.0%} | {sc['recall']:.0%} | {sc['f1']:.0%} | "
+                f"{sc['fp']} | {sc['fn']} | {time.time() - t0:.1f}s |"
+            )
             if args.verbose:
                 for g in pred:
                     if len(g) > 1:
-                        print(f"    grupo {g}: " + " || ".join(items[i]["titulo"][:55] for i in g[:4]) + (" ..." if len(g) > 4 else ""))
+                        print(
+                            f"    grupo {g}: "
+                            + " || ".join(items[i]["titulo"][:55] for i in g[:4])
+                            + (" ..." if len(g) > 4 else "")
+                        )
                 for m in motivos[:5]:
                     print(f"    motivo: {m}")
         if prov == "llm" and clusterer is not None:
-            print(f"| `llm` tokens | groq={clusterer.classifier.tokens_groq} gemini={clusterer.classifier.tokens_gemini} | | | | | | violações={clusterer.violations} | |")
+            print(
+                f"| `llm` tokens | groq={clusterer.classifier.tokens_groq} gemini={clusterer.classifier.tokens_gemini} | | | | | | violações={clusterer.violations} | |"
+            )
             print(f"  modelo usado: {clusterer.classifier.provider_used or '—'}")
             if clusterer.classifier.errors:
                 print("  falhas de IA:", ", ".join(sorted(set(clusterer.classifier.errors))[:12]))

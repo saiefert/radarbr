@@ -33,7 +33,9 @@ STREET_RE = re.compile(
 )
 _UFS = "AC|AL|AM|AP|BA|CE|DF|ES|GO|MA|MG|MS|MT|PA|PB|PE|PI|PR|RJ|RN|RO|RR|RS|SC|SE|SP|TO|BR"
 HIGHWAY_RE = re.compile(rf"\b(?:{_UFS})[-\s]?\d{{2,3}}\b(?:\s*,?\s*(?:no\s+|na\s+altura\s+do\s+)?km\s*\d{{1,4}})?")
-CORNER_RE = re.compile(rf"\besquina\s+(?:com\s+)?(?:a\s+|o\s+)?({_STREET_TYPES}\s+{_NAME_WORD}(?:\s+(?:{_CONNECTOR}\s+)?{_NAME_WORD}){{0,4}})")
+CORNER_RE = re.compile(
+    rf"\besquina\s+(?:com\s+)?(?:a\s+|o\s+)?({_STREET_TYPES}\s+{_NAME_WORD}(?:\s+(?:{_CONNECTOR}\s+)?{_NAME_WORD}){{0,4}})"
+)
 # Nomes que parecem logradouro mas não são lugar da ocorrência
 _STREET_STOP = re.compile(r"^(?:Rua|Avenida|Av\.?|Estrada|Praça)\s+(?:Sem|Principal|Nova|Velha)$", re.I)
 
@@ -110,7 +112,7 @@ def extract_address(*texts: str) -> str:
         if m:
             street = _clean_street(m.group(0))
             if street:
-                corner = CORNER_RE.search(text[m.end(): m.end() + 120])
+                corner = CORNER_RE.search(text[m.end() : m.end() + 120])
                 if corner:
                     street = f"{street} com {_clean_street(corner.group(1))}"
                 return street[:160]
@@ -149,7 +151,7 @@ def find_neighborhood(
                 end = idx + len(needle)
                 if end < len(folded) and folded[end].isalnum():
                     continue  # "zona 1" dentro de "zona 10"
-                if norm_name in _GENERIC_NAMES and _GENERIC_FOLLOWERS.match(original[end:end + 6]):
+                if norm_name in _GENERIC_NAMES and _GENERIC_FOLLOWERS.match(original[end : end + 6]):
                     continue  # "Centro de Detenção", "Industrial de ..."
                 if strict:
                     first = original[idx + 1]
@@ -159,9 +161,7 @@ def find_neighborhood(
     return _fuzzy_neighborhood(entries, f"{title} {summary}")
 
 
-def _fuzzy_neighborhood(
-    entries: list[tuple[str, str, float, float]], text: str
-) -> tuple[str, float, float] | None:
+def _fuzzy_neighborhood(entries: list[tuple[str, str, float, float]], text: str) -> tuple[str, float, float] | None:
     """Último recurso (só título + resumo): 1 letra de diferença em nomes de 8+ letras
     ("Jardim Alvorda" -> "Jardim Alvorada"). Nomes curtos ficam de fora: erro de 1 letra vira outro bairro."""
     tokens = _fold(text).split()
@@ -170,7 +170,7 @@ def _fuzzy_neighborhood(
             continue
         n_words = len(norm_name.split())
         for i in range(len(tokens) - n_words + 1):
-            window = " ".join(t.strip(".,;:!?()\"'") for t in tokens[i:i + n_words])
+            window = " ".join(t.strip(".,;:!?()\"'") for t in tokens[i : i + n_words])
             if window != norm_name and bounded_edit_distance(window, norm_name, 1) <= 1:
                 return disp, lat, lng
     return None
@@ -181,27 +181,104 @@ def _fuzzy_neighborhood(
 # ---------------------------------------------------------------------------
 
 _STREET_TYPE_WORDS = {
-    "rua", "avenida", "travessa", "alameda", "estrada", "praca", "largo", "viaduto", "ponte", "marginal",
-    "rodovia", "via", "vila", "beco", "viela", "passagem", "ladeira", "acesso", "servidao", "quadra", "anel",
-    "contorno", "parque", "jardim",
+    "rua",
+    "avenida",
+    "travessa",
+    "alameda",
+    "estrada",
+    "praca",
+    "largo",
+    "viaduto",
+    "ponte",
+    "marginal",
+    "rodovia",
+    "via",
+    "vila",
+    "beco",
+    "viela",
+    "passagem",
+    "ladeira",
+    "acesso",
+    "servidao",
+    "quadra",
+    "anel",
+    "contorno",
+    "parque",
+    "jardim",
 }
 _TITLE_WORDS = {
-    "doutor", "doutora", "presidente", "governador", "professor", "professora", "coronel", "general", "marechal",
-    "senador", "deputado", "vereador", "prefeito", "engenheiro", "padre", "santo", "santa", "sao", "nossa",
-    "senhora", "capitao", "tenente", "brigadeiro", "desembargador", "ministro", "dom", "frei", "irma", "monsenhor",
-    "major", "sargento", "cabo", "almirante", "comendador", "pastor", "pioneiro", "dona", "dr", "dra",
+    "doutor",
+    "doutora",
+    "presidente",
+    "governador",
+    "professor",
+    "professora",
+    "coronel",
+    "general",
+    "marechal",
+    "senador",
+    "deputado",
+    "vereador",
+    "prefeito",
+    "engenheiro",
+    "padre",
+    "santo",
+    "santa",
+    "sao",
+    "nossa",
+    "senhora",
+    "capitao",
+    "tenente",
+    "brigadeiro",
+    "desembargador",
+    "ministro",
+    "dom",
+    "frei",
+    "irma",
+    "monsenhor",
+    "major",
+    "sargento",
+    "cabo",
+    "almirante",
+    "comendador",
+    "pastor",
+    "pioneiro",
+    "dona",
+    "dr",
+    "dra",
 }
 # Abreviações do noticiário -> forma do CNEFE (texto já normalizado: minúsculas, sem acento)
 _STREET_ABBREV = [
-    (r"\bav\b\.?", "avenida"), (r"\br\b\.", "rua"), (r"\btv\b\.?", "travessa"), (r"\bal\b\.", "alameda"),
-    (r"\bpca\b\.?", "praca"), (r"\best\b\.", "estrada"), (r"\brod\b\.", "rodovia"),
-    (r"\bdr\b\.?", "doutor"), (r"\bdra\b\.?", "doutora"), (r"\bpres\b\.?", "presidente"),
-    (r"\bgov\b\.?", "governador"), (r"\bprof\b\.?", "professor"), (r"\bprofa\b\.?", "professora"),
-    (r"\bcel\b\.?", "coronel"), (r"\bgal\b\.?", "general"), (r"\bgen\b\.?", "general"),
-    (r"\bmal\b\.", "marechal"), (r"\bsen\b\.", "senador"), (r"\bdep\b\.?", "deputado"),
-    (r"\bver\b\.", "vereador"), (r"\beng\b\.?", "engenheiro"), (r"\bpe\b\.", "padre"), (r"\bsto\b\.?", "santo"),
-    (r"\bsta\b\.?", "santa"), (r"\bcap\b\.?", "capitao"), (r"\bten\b\.?", "tenente"), (r"\bbrig\b\.?", "brigadeiro"),
-    (r"\bdes\b\.?", "desembargador"), (r"\bmin\b\.?", "ministro"), (r"\bn\.?\s*s(?:ra)?\b\.?", "nossa senhora"),
+    (r"\bav\b\.?", "avenida"),
+    (r"\br\b\.", "rua"),
+    (r"\btv\b\.?", "travessa"),
+    (r"\bal\b\.", "alameda"),
+    (r"\bpca\b\.?", "praca"),
+    (r"\best\b\.", "estrada"),
+    (r"\brod\b\.", "rodovia"),
+    (r"\bdr\b\.?", "doutor"),
+    (r"\bdra\b\.?", "doutora"),
+    (r"\bpres\b\.?", "presidente"),
+    (r"\bgov\b\.?", "governador"),
+    (r"\bprof\b\.?", "professor"),
+    (r"\bprofa\b\.?", "professora"),
+    (r"\bcel\b\.?", "coronel"),
+    (r"\bgal\b\.?", "general"),
+    (r"\bgen\b\.?", "general"),
+    (r"\bmal\b\.", "marechal"),
+    (r"\bsen\b\.", "senador"),
+    (r"\bdep\b\.?", "deputado"),
+    (r"\bver\b\.", "vereador"),
+    (r"\beng\b\.?", "engenheiro"),
+    (r"\bpe\b\.", "padre"),
+    (r"\bsto\b\.?", "santo"),
+    (r"\bsta\b\.?", "santa"),
+    (r"\bcap\b\.?", "capitao"),
+    (r"\bten\b\.?", "tenente"),
+    (r"\bbrig\b\.?", "brigadeiro"),
+    (r"\bdes\b\.?", "desembargador"),
+    (r"\bmin\b\.?", "ministro"),
+    (r"\bn\.?\s*s(?:ra)?\b\.?", "nossa senhora"),
 ]
 _STREET_ABBREV_RE = [(re.compile(p), r) for p, r in _STREET_ABBREV]
 # Rua que atravessa vários bairros: o centro dela só vale como "rua" se for curta
@@ -249,8 +326,12 @@ class StreetIndex:
         core = street_core(norm)
         cands = self.by_core.get(core) or []
         if not cands and len(core) >= 8:
-            cands = [k for c, ks in self.by_core.items() if abs(len(c) - len(core)) <= 1
-                     and bounded_edit_distance(c, core, 1) <= 1 for k in ks]
+            cands = [
+                k
+                for c, ks in self.by_core.items()
+                if abs(len(c) - len(core)) <= 1 and bounded_edit_distance(c, core, 1) <= 1
+                for k in ks
+            ]
         if not cands:
             return None
         if len(cands) == 1:
@@ -279,8 +360,14 @@ class StreetIndex:
             seg_key = by_loc.get(b)
             if seg_key is None and len(b) >= 8 and not re.search(r"\d", b):
                 # 1 letra de diferença só em nomes longos SEM número ("Zona 7" nunca vira "Zona 3")
-                seg_key = next((orig for lk, orig in by_loc.items()
-                                if not re.search(r"\d", lk) and bounded_edit_distance(lk, b, 1) <= 1), None)
+                seg_key = next(
+                    (
+                        orig
+                        for lk, orig in by_loc.items()
+                        if not re.search(r"\d", lk) and bounded_edit_distance(lk, b, 1) <= 1
+                    ),
+                    None,
+                )
             if seg_key:
                 s_lat, s_lng, _ = segments[seg_key]
                 loc = (self.localidades.get(seg_key) or [seg_key.title()])[0]

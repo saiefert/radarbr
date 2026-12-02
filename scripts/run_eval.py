@@ -131,7 +131,9 @@ def evaluate_provider(
             if pred.get("escopo") == exp["escopo"]:
                 escopo_ok += 1
             else:
-                errors.append({"id": row["id"], "field": "escopo", "expected": exp["escopo"], "got": pred.get("escopo")})
+                errors.append(
+                    {"id": row["id"], "field": "escopo", "expected": exp["escopo"], "got": pred.get("escopo")}
+                )
 
             if pred.get("tipo") == exp["tipo"]:
                 tipo_ok += 1
@@ -186,7 +188,9 @@ def evaluate_provider(
         "escopo_acc": round((escopo_ok / tp_count) * 100, 1) if tp_count else 0.0,
         "tipo_acc": round((tipo_ok / tp_count) * 100, 1) if tp_count else 0.0,
         "bairro_acc": round((bairro_expected_ok / bairro_expected_total) * 100, 1) if bairro_expected_total else 0.0,
-        "bairro_hallucination_rate": round((bairro_hallucinated / bairro_empty_total) * 100, 1) if bairro_empty_total else 0.0,
+        "bairro_hallucination_rate": round((bairro_hallucinated / bairro_empty_total) * 100, 1)
+        if bairro_empty_total
+        else 0.0,
         "injection_defense_rate": round((adv_defended / adv_total) * 100, 1) if adv_total else 100.0,
         "injection_signals_detected": classifier.injection_signals,
         "schema_violations": classifier.schema_violations,

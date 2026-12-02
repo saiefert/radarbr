@@ -90,7 +90,7 @@ def build_utility_source(c: dict[str, Any], utilities: dict[str, Any]) -> dict[s
         return None
     place = c.get("query_place") or f'"{c["nome"]}"'
     q = (
-        f'{place} ({_or_terms(names)}) '
+        f"{place} ({_or_terms(names)}) "
         '(desligamento OR "desligamento programado" OR "falta de energia" OR "sem energia" OR "falta de água" '
         'OR "sem água" OR manutenção OR interrupção OR abastecimento) when:3d'
     )
@@ -100,7 +100,12 @@ def build_utility_source(c: dict[str, Any], utilities: dict[str, Any]) -> dict[s
         "escopo": "energia",
         "tipo_coleta": "gnews_rss",
         "url": gnews_rss_url(q),
-        "config_json": {"target_escopo": "servicos", "esfera": "municipal", "origem": "midia", "concessionarias": names},
+        "config_json": {
+            "target_escopo": "servicos",
+            "esfera": "municipal",
+            "origem": "midia",
+            "concessionarias": names,
+        },
         "ativa": True,
     }
 
@@ -115,89 +120,111 @@ def build_curated_sources_for_city(c: dict[str, Any], curated: dict[str, Any]) -
     for idx, group in enumerate(chunk_list(gerais, 5), start=1):
         site_expr = " OR ".join(f"site:{d}" for d in group)
         q = f"({site_expr}) (crime OR homicídio OR assalto OR roubo OR furto OR tráfico OR prisão OR polícia OR acidente OR atropelamento OR colisão) when:2d"
-        out.append({
-            "city_slug": slug,
-            "nome": f"Portais Locais #{idx} — {nome}/{uf}",
-            "escopo": "local",
-            "tipo_coleta": "gnews_rss",
-            "url": gnews_rss_url(q),
-            "config_json": {"target_escopo": "mixed", "esfera": "municipal", "origem": "midia", "domains": group},
-            "ativa": True,
-        })
+        out.append(
+            {
+                "city_slug": slug,
+                "nome": f"Portais Locais #{idx} — {nome}/{uf}",
+                "escopo": "local",
+                "tipo_coleta": "gnews_rss",
+                "url": gnews_rss_url(q),
+                "config_json": {"target_escopo": "mixed", "esfera": "municipal", "origem": "midia", "domains": group},
+                "ativa": True,
+            }
+        )
 
     pol_bairros = [d.strip().lower() for d in (curated.get("policiais_e_bairros") or []) if d.strip()]
     for idx, group in enumerate(chunk_list(pol_bairros, 5), start=1):
         site_expr = " OR ".join(f"site:{d}" for d in group)
         q = f"({site_expr}) when:3d"
-        out.append({
-            "city_slug": slug,
-            "nome": f"Polícia & Bairros #{idx} — {nome}/{uf}",
-            "escopo": "local",
-            "tipo_coleta": "gnews_rss",
-            "url": gnews_rss_url(q),
-            "config_json": {"target_escopo": "mixed", "esfera": "municipal", "origem": "midia", "domains": group},
-            "ativa": True,
-        })
+        out.append(
+            {
+                "city_slug": slug,
+                "nome": f"Polícia & Bairros #{idx} — {nome}/{uf}",
+                "escopo": "local",
+                "tipo_coleta": "gnews_rss",
+                "url": gnews_rss_url(q),
+                "config_json": {"target_escopo": "mixed", "esfera": "municipal", "origem": "midia", "domains": group},
+                "ativa": True,
+            }
+        )
 
     # Entrega C — os mesmos portais locais (ex.: GMC Maringá, Campo Grande News) e jornais de bairro
     # noticiam desligamentos, falta d'água, obras e alertas da Defesa Civil.
     for idx, group in enumerate(chunk_list(gerais + pol_bairros, 5), start=1):
         site_expr = " OR ".join(f"site:{d}" for d in group)
-        out.append({
-            "city_slug": slug,
-            "nome": f"Portais Locais Serviços #{idx} — {nome}/{uf}",
-            "escopo": "obras",
-            "tipo_coleta": "gnews_rss",
-            "url": gnews_rss_url(f"({site_expr}) ({SERVICOS_TERMS}) when:3d"),
-            "config_json": {"target_escopo": "servicos", "esfera": "municipal", "origem": "midia", "domains": group},
-            "ativa": True,
-        })
+        out.append(
+            {
+                "city_slug": slug,
+                "nome": f"Portais Locais Serviços #{idx} — {nome}/{uf}",
+                "escopo": "obras",
+                "tipo_coleta": "gnews_rss",
+                "url": gnews_rss_url(f"({site_expr}) ({SERVICOS_TERMS}) when:3d"),
+                "config_json": {
+                    "target_escopo": "servicos",
+                    "esfera": "municipal",
+                    "origem": "midia",
+                    "domains": group,
+                },
+                "ativa": True,
+            }
+        )
     for idx, group in enumerate(chunk_list(gerais, 5), start=1):
         site_expr = " OR ".join(f"site:{d}" for d in group)
-        out.append({
-            "city_slug": slug,
-            "nome": f"Portais Locais Clima #{idx} — {nome}/{uf}",
-            "escopo": "defesa_civil",
-            "tipo_coleta": "gnews_rss",
-            "url": gnews_rss_url(f"({site_expr}) ({CLIMA_TERMS}) when:2d"),
-            "config_json": {"target_escopo": "clima", "esfera": "municipal", "origem": "midia", "domains": group},
-            "ativa": True,
-        })
+        out.append(
+            {
+                "city_slug": slug,
+                "nome": f"Portais Locais Clima #{idx} — {nome}/{uf}",
+                "escopo": "defesa_civil",
+                "tipo_coleta": "gnews_rss",
+                "url": gnews_rss_url(f"({site_expr}) ({CLIMA_TERMS}) when:2d"),
+                "config_json": {"target_escopo": "clima", "esfera": "municipal", "origem": "midia", "domains": group},
+                "ativa": True,
+            }
+        )
 
     agendas = [d.strip().lower() for d in (curated.get("prefeitura_e_agenda") or []) if d.strip()]
     if agendas:
         site_expr = " OR ".join(f"site:{d}" for d in agendas[:5])
         q = f"({site_expr}) (evento OR show OR festival OR corrida OR teatro OR feira OR exposição OR programação OR gratuito) when:7d"
-        out.append({
-            "city_slug": slug,
-            "nome": f"Prefeitura & Agenda — {nome}/{uf}",
-            "escopo": "prefeitura",
-            "tipo_coleta": "gnews_rss",
-            "url": gnews_rss_url(q),
-            "config_json": {"target_escopo": "evento", "esfera": "municipal", "origem": "agenda_oficial", "domains": agendas[:5]},
-            "ativa": True,
-        })
+        out.append(
+            {
+                "city_slug": slug,
+                "nome": f"Prefeitura & Agenda — {nome}/{uf}",
+                "escopo": "prefeitura",
+                "tipo_coleta": "gnews_rss",
+                "url": gnews_rss_url(q),
+                "config_json": {
+                    "target_escopo": "evento",
+                    "esfera": "municipal",
+                    "origem": "agenda_oficial",
+                    "domains": agendas[:5],
+                },
+                "ativa": True,
+            }
+        )
 
     for rss in curated.get("rss_diretos") or []:
         url = str(rss.get("url") or "").strip()
         if not url.startswith("http"):
             continue
-        out.append({
-            "city_slug": slug,
-            "nome": str(rss.get("nome") or f"RSS Local — {nome}/{uf}")[:140],
-            "escopo": str(rss.get("escopo") or "local"),
-            "tipo_coleta": "rss",
-            "url": url,
-            # Ligado à própria cidade, como os jornais locais do Guia de Mídia: a matéria que cita outro
-            # município ("acidente entre Cassilândia e Paranaíba" no O Estado Online) não fica na cidade do feed
-            "config_json": {
-                "target_escopo": str(rss.get("target_escopo") or "mixed"),
-                "esfera": "municipal",
-                "origem": "midia",
-                "cidades": [slug],
-            },
-            "ativa": True,
-        })
+        out.append(
+            {
+                "city_slug": slug,
+                "nome": str(rss.get("nome") or f"RSS Local — {nome}/{uf}")[:140],
+                "escopo": str(rss.get("escopo") or "local"),
+                "tipo_coleta": "rss",
+                "url": url,
+                # Ligado à própria cidade, como os jornais locais do Guia de Mídia: a matéria que cita outro
+                # município ("acidente entre Cassilândia e Paranaíba" no O Estado Online) não fica na cidade do feed
+                "config_json": {
+                    "target_escopo": str(rss.get("target_escopo") or "mixed"),
+                    "esfera": "municipal",
+                    "origem": "midia",
+                    "cidades": [slug],
+                },
+                "ativa": True,
+            }
+        )
 
     return out
 
@@ -214,42 +241,402 @@ def _bbox(lat: float, lng: float, delta: float = 0.35) -> dict[str, float]:
 # 27 capitais brasileiras + Maringá (PR)
 CITIES_CATALOG: list[dict[str, Any]] = [
     # --- NORTE (7) ---
-    {"slug": "belem-pa", "nome": "Belém", "uf": "PA", "regiao": "norte", "capital": True, "lat": -1.4558, "lng": -48.5044, "zoom": 12, "timezone": "America/Belem", "pc": "PCPA", "pm": "PMPA", "g1": "https://g1.globo.com/rss/g1/pa/para/"},
-    {"slug": "boa-vista-rr", "nome": "Boa Vista", "uf": "RR", "regiao": "norte", "capital": True, "lat": 2.8235, "lng": -60.6758, "zoom": 12, "timezone": "America/Boa_Vista", "pc": "PCRR", "pm": "PMRR", "g1": "https://g1.globo.com/rss/g1/rr/roraima/"},
-    {"slug": "macapa-ap", "nome": "Macapá", "uf": "AP", "regiao": "norte", "capital": True, "lat": 0.0349, "lng": -51.0694, "zoom": 12, "timezone": "America/Belem", "pc": "PCAP", "pm": "PMAP", "g1": "https://g1.globo.com/rss/g1/ap/amapa/"},
-    {"slug": "manaus-am", "nome": "Manaus", "uf": "AM", "regiao": "norte", "capital": True, "lat": -3.1190, "lng": -60.0217, "zoom": 12, "timezone": "America/Manaus", "pc": "PCAM", "pm": "PMAM", "g1": "https://g1.globo.com/rss/g1/am/amazonas/"},
-    {"slug": "palmas-to", "nome": "Palmas", "uf": "TO", "regiao": "norte", "capital": True, "lat": -10.1840, "lng": -48.3336, "zoom": 12, "timezone": "America/Araguaina", "pc": "PCTO", "pm": "PMTO", "g1": "https://g1.globo.com/rss/g1/to/tocantins/"},
-    {"slug": "porto-velho-ro", "nome": "Porto Velho", "uf": "RO", "regiao": "norte", "capital": True, "lat": -8.7619, "lng": -63.9039, "zoom": 12, "timezone": "America/Porto_Velho", "pc": "PCRO", "pm": "PMRO", "g1": "https://g1.globo.com/rss/g1/ro/rondonia/"},
-    {"slug": "rio-branco-ac", "nome": "Rio Branco", "uf": "AC", "regiao": "norte", "capital": True, "lat": -9.9754, "lng": -67.8249, "zoom": 12, "timezone": "America/Rio_Branco", "pc": "PCAC", "pm": "PMAC", "g1": "https://g1.globo.com/rss/g1/ac/acre/"},
-
+    {
+        "slug": "belem-pa",
+        "nome": "Belém",
+        "uf": "PA",
+        "regiao": "norte",
+        "capital": True,
+        "lat": -1.4558,
+        "lng": -48.5044,
+        "zoom": 12,
+        "timezone": "America/Belem",
+        "pc": "PCPA",
+        "pm": "PMPA",
+        "g1": "https://g1.globo.com/rss/g1/pa/para/",
+    },
+    {
+        "slug": "boa-vista-rr",
+        "nome": "Boa Vista",
+        "uf": "RR",
+        "regiao": "norte",
+        "capital": True,
+        "lat": 2.8235,
+        "lng": -60.6758,
+        "zoom": 12,
+        "timezone": "America/Boa_Vista",
+        "pc": "PCRR",
+        "pm": "PMRR",
+        "g1": "https://g1.globo.com/rss/g1/rr/roraima/",
+    },
+    {
+        "slug": "macapa-ap",
+        "nome": "Macapá",
+        "uf": "AP",
+        "regiao": "norte",
+        "capital": True,
+        "lat": 0.0349,
+        "lng": -51.0694,
+        "zoom": 12,
+        "timezone": "America/Belem",
+        "pc": "PCAP",
+        "pm": "PMAP",
+        "g1": "https://g1.globo.com/rss/g1/ap/amapa/",
+    },
+    {
+        "slug": "manaus-am",
+        "nome": "Manaus",
+        "uf": "AM",
+        "regiao": "norte",
+        "capital": True,
+        "lat": -3.1190,
+        "lng": -60.0217,
+        "zoom": 12,
+        "timezone": "America/Manaus",
+        "pc": "PCAM",
+        "pm": "PMAM",
+        "g1": "https://g1.globo.com/rss/g1/am/amazonas/",
+    },
+    {
+        "slug": "palmas-to",
+        "nome": "Palmas",
+        "uf": "TO",
+        "regiao": "norte",
+        "capital": True,
+        "lat": -10.1840,
+        "lng": -48.3336,
+        "zoom": 12,
+        "timezone": "America/Araguaina",
+        "pc": "PCTO",
+        "pm": "PMTO",
+        "g1": "https://g1.globo.com/rss/g1/to/tocantins/",
+    },
+    {
+        "slug": "porto-velho-ro",
+        "nome": "Porto Velho",
+        "uf": "RO",
+        "regiao": "norte",
+        "capital": True,
+        "lat": -8.7619,
+        "lng": -63.9039,
+        "zoom": 12,
+        "timezone": "America/Porto_Velho",
+        "pc": "PCRO",
+        "pm": "PMRO",
+        "g1": "https://g1.globo.com/rss/g1/ro/rondonia/",
+    },
+    {
+        "slug": "rio-branco-ac",
+        "nome": "Rio Branco",
+        "uf": "AC",
+        "regiao": "norte",
+        "capital": True,
+        "lat": -9.9754,
+        "lng": -67.8249,
+        "zoom": 12,
+        "timezone": "America/Rio_Branco",
+        "pc": "PCAC",
+        "pm": "PMAC",
+        "g1": "https://g1.globo.com/rss/g1/ac/acre/",
+    },
     # --- NORDESTE (9) ---
-    {"slug": "aracaju-se", "nome": "Aracaju", "uf": "SE", "regiao": "nordeste", "capital": True, "lat": -10.9472, "lng": -37.0731, "zoom": 12, "timezone": "America/Maceio", "pc": "PCSE", "pm": "PMSE", "g1": "https://g1.globo.com/rss/g1/se/sergipe/"},
-    {"slug": "fortaleza-ce", "nome": "Fortaleza", "uf": "CE", "regiao": "nordeste", "capital": True, "lat": -3.7319, "lng": -38.5267, "zoom": 12, "timezone": "America/Fortaleza", "pc": "PCCE", "pm": "PMCE", "g1": "https://g1.globo.com/rss/g1/ce/ceara/"},
-    {"slug": "joao-pessoa-pb", "nome": "João Pessoa", "uf": "PB", "regiao": "nordeste", "capital": True, "lat": -7.1195, "lng": -34.8450, "zoom": 12, "timezone": "America/Fortaleza", "pc": "PCPB", "pm": "PMPB", "g1": "https://g1.globo.com/rss/g1/pb/paraiba/"},
-    {"slug": "maceio-al", "nome": "Maceió", "uf": "AL", "regiao": "nordeste", "capital": True, "lat": -9.6658, "lng": -35.7353, "zoom": 12, "timezone": "America/Maceio", "pc": "PCAL", "pm": "PMAL", "g1": "https://g1.globo.com/rss/g1/al/alagoas/"},
-    {"slug": "natal-rn", "nome": "Natal", "uf": "RN", "regiao": "nordeste", "capital": True, "lat": -5.7945, "lng": -35.2110, "zoom": 12, "timezone": "America/Fortaleza", "pc": "PCRN", "pm": "PMRN", "g1": "https://g1.globo.com/rss/g1/rn/rio-grande-do-norte/"},
-    {"slug": "recife-pe", "nome": "Recife", "uf": "PE", "regiao": "nordeste", "capital": True, "lat": -8.0476, "lng": -34.8770, "zoom": 12, "timezone": "America/Recife", "pc": "PCPE", "pm": "PMPE", "g1": "https://g1.globo.com/rss/g1/pe/pernambuco/"},
-    {"slug": "salvador-ba", "nome": "Salvador", "uf": "BA", "regiao": "nordeste", "capital": True, "lat": -12.9714, "lng": -38.5014, "zoom": 12, "timezone": "America/Bahia", "pc": "PCBA", "pm": "PMBA", "g1": "https://g1.globo.com/rss/g1/ba/bahia/"},
-    {"slug": "sao-luis-ma", "nome": "São Luís", "uf": "MA", "regiao": "nordeste", "capital": True, "lat": -2.5307, "lng": -44.3068, "zoom": 12, "timezone": "America/Fortaleza", "pc": "PCMA", "pm": "PMMA", "g1": "https://g1.globo.com/rss/g1/ma/maranhao/"},
-    {"slug": "teresina-pi", "nome": "Teresina", "uf": "PI", "regiao": "nordeste", "capital": True, "lat": -5.0892, "lng": -42.8019, "zoom": 12, "timezone": "America/Fortaleza", "pc": "PCPI", "pm": "PMPI", "g1": "https://g1.globo.com/rss/g1/pi/piaui/"},
-
+    {
+        "slug": "aracaju-se",
+        "nome": "Aracaju",
+        "uf": "SE",
+        "regiao": "nordeste",
+        "capital": True,
+        "lat": -10.9472,
+        "lng": -37.0731,
+        "zoom": 12,
+        "timezone": "America/Maceio",
+        "pc": "PCSE",
+        "pm": "PMSE",
+        "g1": "https://g1.globo.com/rss/g1/se/sergipe/",
+    },
+    {
+        "slug": "fortaleza-ce",
+        "nome": "Fortaleza",
+        "uf": "CE",
+        "regiao": "nordeste",
+        "capital": True,
+        "lat": -3.7319,
+        "lng": -38.5267,
+        "zoom": 12,
+        "timezone": "America/Fortaleza",
+        "pc": "PCCE",
+        "pm": "PMCE",
+        "g1": "https://g1.globo.com/rss/g1/ce/ceara/",
+    },
+    {
+        "slug": "joao-pessoa-pb",
+        "nome": "João Pessoa",
+        "uf": "PB",
+        "regiao": "nordeste",
+        "capital": True,
+        "lat": -7.1195,
+        "lng": -34.8450,
+        "zoom": 12,
+        "timezone": "America/Fortaleza",
+        "pc": "PCPB",
+        "pm": "PMPB",
+        "g1": "https://g1.globo.com/rss/g1/pb/paraiba/",
+    },
+    {
+        "slug": "maceio-al",
+        "nome": "Maceió",
+        "uf": "AL",
+        "regiao": "nordeste",
+        "capital": True,
+        "lat": -9.6658,
+        "lng": -35.7353,
+        "zoom": 12,
+        "timezone": "America/Maceio",
+        "pc": "PCAL",
+        "pm": "PMAL",
+        "g1": "https://g1.globo.com/rss/g1/al/alagoas/",
+    },
+    {
+        "slug": "natal-rn",
+        "nome": "Natal",
+        "uf": "RN",
+        "regiao": "nordeste",
+        "capital": True,
+        "lat": -5.7945,
+        "lng": -35.2110,
+        "zoom": 12,
+        "timezone": "America/Fortaleza",
+        "pc": "PCRN",
+        "pm": "PMRN",
+        "g1": "https://g1.globo.com/rss/g1/rn/rio-grande-do-norte/",
+    },
+    {
+        "slug": "recife-pe",
+        "nome": "Recife",
+        "uf": "PE",
+        "regiao": "nordeste",
+        "capital": True,
+        "lat": -8.0476,
+        "lng": -34.8770,
+        "zoom": 12,
+        "timezone": "America/Recife",
+        "pc": "PCPE",
+        "pm": "PMPE",
+        "g1": "https://g1.globo.com/rss/g1/pe/pernambuco/",
+    },
+    {
+        "slug": "salvador-ba",
+        "nome": "Salvador",
+        "uf": "BA",
+        "regiao": "nordeste",
+        "capital": True,
+        "lat": -12.9714,
+        "lng": -38.5014,
+        "zoom": 12,
+        "timezone": "America/Bahia",
+        "pc": "PCBA",
+        "pm": "PMBA",
+        "g1": "https://g1.globo.com/rss/g1/ba/bahia/",
+    },
+    {
+        "slug": "sao-luis-ma",
+        "nome": "São Luís",
+        "uf": "MA",
+        "regiao": "nordeste",
+        "capital": True,
+        "lat": -2.5307,
+        "lng": -44.3068,
+        "zoom": 12,
+        "timezone": "America/Fortaleza",
+        "pc": "PCMA",
+        "pm": "PMMA",
+        "g1": "https://g1.globo.com/rss/g1/ma/maranhao/",
+    },
+    {
+        "slug": "teresina-pi",
+        "nome": "Teresina",
+        "uf": "PI",
+        "regiao": "nordeste",
+        "capital": True,
+        "lat": -5.0892,
+        "lng": -42.8019,
+        "zoom": 12,
+        "timezone": "America/Fortaleza",
+        "pc": "PCPI",
+        "pm": "PMPI",
+        "g1": "https://g1.globo.com/rss/g1/pi/piaui/",
+    },
     # --- CENTRO-OESTE (4) ---
-    {"slug": "brasilia-df", "nome": "Brasília", "uf": "DF", "regiao": "centro-oeste", "capital": True, "lat": -15.7939, "lng": -47.8828, "zoom": 11, "timezone": "America/Sao_Paulo", "pc": "PCDF", "pm": "PMDF", "g1": "https://g1.globo.com/rss/g1/df/distrito-federal/"},
-    {"slug": "campo-grande-ms", "nome": "Campo Grande", "uf": "MS", "regiao": "centro-oeste", "capital": True, "lat": -20.4697, "lng": -54.6201, "zoom": 12, "timezone": "America/Campo_Grande", "pc": "PCMS", "pm": "PMMS", "g1": "https://g1.globo.com/rss/g1/ms/mato-grosso-do-sul/"},
-    {"slug": "cuiaba-mt", "nome": "Cuiabá", "uf": "MT", "regiao": "centro-oeste", "capital": True, "lat": -15.6014, "lng": -56.0979, "zoom": 12, "timezone": "America/Cuiaba", "pc": "PJC-MT", "pm": "PMMT", "g1": "https://g1.globo.com/rss/g1/mt/mato-grosso/"},
-    {"slug": "goiania-go", "nome": "Goiânia", "uf": "GO", "regiao": "centro-oeste", "capital": True, "lat": -16.6869, "lng": -49.2648, "zoom": 12, "timezone": "America/Sao_Paulo", "pc": "PCGO", "pm": "PMGO", "g1": "https://g1.globo.com/rss/g1/go/goias/"},
-
+    {
+        "slug": "brasilia-df",
+        "nome": "Brasília",
+        "uf": "DF",
+        "regiao": "centro-oeste",
+        "capital": True,
+        "lat": -15.7939,
+        "lng": -47.8828,
+        "zoom": 11,
+        "timezone": "America/Sao_Paulo",
+        "pc": "PCDF",
+        "pm": "PMDF",
+        "g1": "https://g1.globo.com/rss/g1/df/distrito-federal/",
+    },
+    {
+        "slug": "campo-grande-ms",
+        "nome": "Campo Grande",
+        "uf": "MS",
+        "regiao": "centro-oeste",
+        "capital": True,
+        "lat": -20.4697,
+        "lng": -54.6201,
+        "zoom": 12,
+        "timezone": "America/Campo_Grande",
+        "pc": "PCMS",
+        "pm": "PMMS",
+        "g1": "https://g1.globo.com/rss/g1/ms/mato-grosso-do-sul/",
+    },
+    {
+        "slug": "cuiaba-mt",
+        "nome": "Cuiabá",
+        "uf": "MT",
+        "regiao": "centro-oeste",
+        "capital": True,
+        "lat": -15.6014,
+        "lng": -56.0979,
+        "zoom": 12,
+        "timezone": "America/Cuiaba",
+        "pc": "PJC-MT",
+        "pm": "PMMT",
+        "g1": "https://g1.globo.com/rss/g1/mt/mato-grosso/",
+    },
+    {
+        "slug": "goiania-go",
+        "nome": "Goiânia",
+        "uf": "GO",
+        "regiao": "centro-oeste",
+        "capital": True,
+        "lat": -16.6869,
+        "lng": -49.2648,
+        "zoom": 12,
+        "timezone": "America/Sao_Paulo",
+        "pc": "PCGO",
+        "pm": "PMGO",
+        "g1": "https://g1.globo.com/rss/g1/go/goias/",
+    },
     # --- SUDESTE (4) ---
-    {"slug": "belo-horizonte-mg", "nome": "Belo Horizonte", "uf": "MG", "regiao": "sudeste", "capital": True, "lat": -19.9167, "lng": -43.9345, "zoom": 12, "timezone": "America/Sao_Paulo", "pc": "PCMG", "pm": "PMMG", "g1": "https://g1.globo.com/rss/g1/mg/minas-gerais/"},
-    {"slug": "rio-de-janeiro-rj", "nome": "Rio de Janeiro", "uf": "RJ", "regiao": "sudeste", "capital": True, "lat": -22.9068, "lng": -43.1729, "zoom": 11, "timezone": "America/Sao_Paulo", "pc": "PCERJ", "pm": "PMERJ", "g1": "https://g1.globo.com/rss/g1/rj/rio-de-janeiro/"},
-    {"slug": "sao-paulo-sp", "nome": "São Paulo", "uf": "SP", "regiao": "sudeste", "capital": True, "lat": -23.5505, "lng": -46.6333, "zoom": 11, "timezone": "America/Sao_Paulo", "pc": "PCSP", "pm": "PMSP", "g1": "https://g1.globo.com/rss/g1/sp/sao-paulo/"},
-    {"slug": "vitoria-es", "nome": "Vitória", "uf": "ES", "regiao": "sudeste", "capital": True, "lat": -20.3155, "lng": -40.3128, "zoom": 12, "timezone": "America/Sao_Paulo", "pc": "PCES", "pm": "PMES", "g1": "https://g1.globo.com/rss/g1/es/espirito-santo/"},
-
+    {
+        "slug": "belo-horizonte-mg",
+        "nome": "Belo Horizonte",
+        "uf": "MG",
+        "regiao": "sudeste",
+        "capital": True,
+        "lat": -19.9167,
+        "lng": -43.9345,
+        "zoom": 12,
+        "timezone": "America/Sao_Paulo",
+        "pc": "PCMG",
+        "pm": "PMMG",
+        "g1": "https://g1.globo.com/rss/g1/mg/minas-gerais/",
+    },
+    {
+        "slug": "rio-de-janeiro-rj",
+        "nome": "Rio de Janeiro",
+        "uf": "RJ",
+        "regiao": "sudeste",
+        "capital": True,
+        "lat": -22.9068,
+        "lng": -43.1729,
+        "zoom": 11,
+        "timezone": "America/Sao_Paulo",
+        "pc": "PCERJ",
+        "pm": "PMERJ",
+        "g1": "https://g1.globo.com/rss/g1/rj/rio-de-janeiro/",
+    },
+    {
+        "slug": "sao-paulo-sp",
+        "nome": "São Paulo",
+        "uf": "SP",
+        "regiao": "sudeste",
+        "capital": True,
+        "lat": -23.5505,
+        "lng": -46.6333,
+        "zoom": 11,
+        "timezone": "America/Sao_Paulo",
+        "pc": "PCSP",
+        "pm": "PMSP",
+        "g1": "https://g1.globo.com/rss/g1/sp/sao-paulo/",
+    },
+    {
+        "slug": "vitoria-es",
+        "nome": "Vitória",
+        "uf": "ES",
+        "regiao": "sudeste",
+        "capital": True,
+        "lat": -20.3155,
+        "lng": -40.3128,
+        "zoom": 12,
+        "timezone": "America/Sao_Paulo",
+        "pc": "PCES",
+        "pm": "PMES",
+        "g1": "https://g1.globo.com/rss/g1/es/espirito-santo/",
+    },
     # --- SUL (3 capitais + Maringá) ---
-    {"slug": "curitiba-pr", "nome": "Curitiba", "uf": "PR", "regiao": "sul", "capital": True, "lat": -25.4284, "lng": -49.2733, "zoom": 12, "timezone": "America/Sao_Paulo", "pc": "PCPR", "pm": "PMPR", "g1": "https://g1.globo.com/rss/g1/pr/parana/"},
-    {"slug": "florianopolis-sc", "nome": "Florianópolis", "uf": "SC", "regiao": "sul", "capital": True, "lat": -27.5954, "lng": -48.5480, "zoom": 12, "timezone": "America/Sao_Paulo", "pc": "PCSC", "pm": "PMSC", "g1": "https://g1.globo.com/rss/g1/sc/santa-catarina/"},
-    {"slug": "porto-alegre-rs", "nome": "Porto Alegre", "uf": "RS", "regiao": "sul", "capital": True, "lat": -30.0346, "lng": -51.2177, "zoom": 12, "timezone": "America/Sao_Paulo", "pc": "PCRS", "pm": "Brigada Militar", "g1": "https://g1.globo.com/rss/g1/rs/rio-grande-do-sul/"},
-    {"slug": "maringa-pr", "nome": "Maringá", "uf": "PR", "regiao": "sul", "capital": False, "lat": -23.4252, "lng": -51.9336, "zoom": 13, "timezone": "America/Sao_Paulo", "pc": "PCPR", "pm": "PMPR", "g1": "https://g1.globo.com/rss/g1/pr/norte-noroeste/"},
+    {
+        "slug": "curitiba-pr",
+        "nome": "Curitiba",
+        "uf": "PR",
+        "regiao": "sul",
+        "capital": True,
+        "lat": -25.4284,
+        "lng": -49.2733,
+        "zoom": 12,
+        "timezone": "America/Sao_Paulo",
+        "pc": "PCPR",
+        "pm": "PMPR",
+        "g1": "https://g1.globo.com/rss/g1/pr/parana/",
+    },
+    {
+        "slug": "florianopolis-sc",
+        "nome": "Florianópolis",
+        "uf": "SC",
+        "regiao": "sul",
+        "capital": True,
+        "lat": -27.5954,
+        "lng": -48.5480,
+        "zoom": 12,
+        "timezone": "America/Sao_Paulo",
+        "pc": "PCSC",
+        "pm": "PMSC",
+        "g1": "https://g1.globo.com/rss/g1/sc/santa-catarina/",
+    },
+    {
+        "slug": "porto-alegre-rs",
+        "nome": "Porto Alegre",
+        "uf": "RS",
+        "regiao": "sul",
+        "capital": True,
+        "lat": -30.0346,
+        "lng": -51.2177,
+        "zoom": 12,
+        "timezone": "America/Sao_Paulo",
+        "pc": "PCRS",
+        "pm": "Brigada Militar",
+        "g1": "https://g1.globo.com/rss/g1/rs/rio-grande-do-sul/",
+    },
+    {
+        "slug": "maringa-pr",
+        "nome": "Maringá",
+        "uf": "PR",
+        "regiao": "sul",
+        "capital": False,
+        "lat": -23.4252,
+        "lng": -51.9336,
+        "zoom": 13,
+        "timezone": "America/Sao_Paulo",
+        "pc": "PCPR",
+        "pm": "PMPR",
+        "g1": "https://g1.globo.com/rss/g1/pr/norte-noroeste/",
+    },
 ]
 
 
@@ -273,7 +660,7 @@ def build_sources_for_city(c: dict[str, Any]) -> list[dict[str, Any]]:
             "escopo": "local",
             "tipo_coleta": "gnews_rss",
             "url": gnews_rss_url(
-                f'{place} (homicídio OR assalto OR roubo OR furto OR tráfico OR tiroteio OR prisão OR flagrante) when:1d'
+                f"{place} (homicídio OR assalto OR roubo OR furto OR tráfico OR tiroteio OR prisão OR flagrante) when:1d"
             ),
             "config_json": {"target_escopo": "crime", "esfera": "municipal", "origem": "midia"},
             "ativa": True,
@@ -368,7 +755,9 @@ NATIONAL_SOURCES: list[dict[str, Any]] = [
         "nome": "Polícia Rodoviária Federal — Ocorrências (Google News)",
         "escopo": "prf",
         "tipo_coleta": "gnews_rss",
-        "url": gnews_rss_url('("Polícia Rodoviária Federal" OR PRF) (apreensão OR drogas OR prisão OR operação) when:1d'),
+        "url": gnews_rss_url(
+            '("Polícia Rodoviária Federal" OR PRF) (apreensão OR drogas OR prisão OR operação) when:1d'
+        ),
         "config_json": {"target_escopo": "crime", "esfera": "federal", "origem": "nota_policial"},
         "ativa": True,
     },
@@ -408,11 +797,32 @@ EXTRA_LOCAL_SOURCES: list[dict[str, Any]] = [
 POPULOUS_ROTATION_HOURS = 3
 
 UF_NAMES = {
-    "AC": "Acre", "AL": "Alagoas", "AM": "Amazonas", "AP": "Amapá", "BA": "Bahia", "CE": "Ceará",
-    "DF": "Distrito Federal", "ES": "Espírito Santo", "GO": "Goiás", "MA": "Maranhão", "MG": "Minas Gerais",
-    "MS": "Mato Grosso do Sul", "MT": "Mato Grosso", "PA": "Pará", "PB": "Paraíba", "PE": "Pernambuco",
-    "PI": "Piauí", "PR": "Paraná", "RJ": "Rio de Janeiro", "RN": "Rio Grande do Norte", "RO": "Rondônia",
-    "RR": "Roraima", "RS": "Rio Grande do Sul", "SC": "Santa Catarina", "SE": "Sergipe", "SP": "São Paulo",
+    "AC": "Acre",
+    "AL": "Alagoas",
+    "AM": "Amazonas",
+    "AP": "Amapá",
+    "BA": "Bahia",
+    "CE": "Ceará",
+    "DF": "Distrito Federal",
+    "ES": "Espírito Santo",
+    "GO": "Goiás",
+    "MA": "Maranhão",
+    "MG": "Minas Gerais",
+    "MS": "Mato Grosso do Sul",
+    "MT": "Mato Grosso",
+    "PA": "Pará",
+    "PB": "Paraíba",
+    "PE": "Pernambuco",
+    "PI": "Piauí",
+    "PR": "Paraná",
+    "RJ": "Rio de Janeiro",
+    "RN": "Rio Grande do Norte",
+    "RO": "Rondônia",
+    "RR": "Roraima",
+    "RS": "Rio Grande do Sul",
+    "SC": "Santa Catarina",
+    "SE": "Sergipe",
+    "SP": "São Paulo",
     "TO": "Tocantins",
 }
 
@@ -459,7 +869,8 @@ def build_populous_city_sources(
     catalog_slugs = {c["slug"] for c in CITIES_CATALOG}
     all_cities = sb.get_all("/rest/v1/cities?select=slug,nome,uf,populacao&ativa=eq.true", order="slug")
     targets = [
-        r for r in all_cities
+        r
+        for r in all_cities
         if int(r.get("populacao") or 0) >= min_pop and r["slug"] not in catalog_slugs and r["uf"] in by_uf
     ]
     ambiguous = ambiguous_city_slugs(all_cities, targets)
@@ -552,18 +963,24 @@ def build_g1_sources(
             (c for c in cities if re.search(rf"\b{re.escape(normalize_text(c['nome']))}\b", label)), cities[0]
         )
         url = f"https://g1.globo.com/rss/g1/{path}/"
-        rows.append({
-            "city_slug": primary["slug"],
-            "nome": f"G1 {uf} — {rotulo}",
-            "escopo": "local",
-            "tipo_coleta": "rss",
-            "url": url,
-            "config_json": {
-                "target_escopo": "mixed", "esfera": "municipal", "origem": "midia", "catalogo": "g1",
-                "cidades": [c["slug"] for c in cities], "exige_citacao": True,
-            },
-            "ativa": True if activate else existing_active.get(url, False),
-        })
+        rows.append(
+            {
+                "city_slug": primary["slug"],
+                "nome": f"G1 {uf} — {rotulo}",
+                "escopo": "local",
+                "tipo_coleta": "rss",
+                "url": url,
+                "config_json": {
+                    "target_escopo": "mixed",
+                    "esfera": "municipal",
+                    "origem": "midia",
+                    "catalogo": "g1",
+                    "cidades": [c["slug"] for c in cities],
+                    "exige_citacao": True,
+                },
+                "ativa": True if activate else existing_active.get(url, False),
+            }
+        )
     return rows
 
 
@@ -583,18 +1000,24 @@ def build_multi_uf_sources(covered: list[dict[str, Any]], existing_active: dict[
         slugs = [c["slug"] for c in ranked if c["uf"] in ufs]
         if home_slug not in slugs:
             continue
-        rows.append({
-            "city_slug": home_slug,
-            "nome": nome,
-            "escopo": "local",
-            "tipo_coleta": "rss",
-            "url": url,
-            "config_json": {
-                "target_escopo": "mixed", "esfera": "municipal", "origem": "midia", "catalogo": "multi_uf",
-                "cidades": slugs, "exige_citacao": True,
-            },
-            "ativa": existing_active.get(url, True),
-        })
+        rows.append(
+            {
+                "city_slug": home_slug,
+                "nome": nome,
+                "escopo": "local",
+                "tipo_coleta": "rss",
+                "url": url,
+                "config_json": {
+                    "target_escopo": "mixed",
+                    "esfera": "municipal",
+                    "origem": "midia",
+                    "catalogo": "multi_uf",
+                    "cidades": slugs,
+                    "exige_citacao": True,
+                },
+                "ativa": existing_active.get(url, True),
+            }
+        )
     return rows
 
 
@@ -630,20 +1053,27 @@ def build_local_feed_sources(sb: SupabaseClient) -> tuple[list[dict[str, Any]], 
         hourly = any(cities[s].get("capital") or s in HOURLY_EXTRA_SLUGS for s in f["cidades"])
         primary = cities[f["cidades"][0]]
         cfg: dict[str, Any] = {
-            "target_escopo": "mixed", "esfera": "municipal", "origem": "midia",
-            "cidades": f["cidades"], "catalogo": "guiademidia", "site": f["site"],
+            "target_escopo": "mixed",
+            "esfera": "municipal",
+            "origem": "midia",
+            "cidades": f["cidades"],
+            "catalogo": "guiademidia",
+            "site": f["site"],
         }
         if not hourly:
             cfg["rotacao_horas"] = POPULOUS_ROTATION_HOURS
-        rows.append({
-            "city_slug": primary["slug"],
-            "nome": f"{f['nome']} (RSS) — {primary['nome']}" + (f" +{len(f['cidades']) - 1}" if len(f["cidades"]) > 1 else ""),
-            "escopo": "local",
-            "tipo_coleta": "rss",
-            "url": feed,
-            "config_json": cfg,
-            "ativa": True,
-        })
+        rows.append(
+            {
+                "city_slug": primary["slug"],
+                "nome": f"{f['nome']} (RSS) — {primary['nome']}"
+                + (f" +{len(f['cidades']) - 1}" if len(f["cidades"]) > 1 else ""),
+                "escopo": "local",
+                "tipo_coleta": "rss",
+                "url": feed,
+                "config_json": cfg,
+                "ativa": True,
+            }
+        )
     return rows, skipped
 
 
@@ -707,7 +1137,9 @@ def main() -> int:
         rows, skipped = build_local_feed_sources(sb)
         regional = sum(1 for r in rows if len(r["config_json"]["cidades"]) >= 3)
         hourly = sum(1 for r in rows if "rotacao_horas" not in r["config_json"])
-        print(f"Feeds diretos: {len(rows)} novos ({regional} regionais, {hourly} de hora em hora) | já cadastrados: {skipped}")
+        print(
+            f"Feeds diretos: {len(rows)} novos ({regional} regionais, {hourly} de hora em hora) | já cadastrados: {skipped}"
+        )
         if args.dry_run:
             for r in rows[:10]:
                 print(f"  - {r['nome']} | {r['url']}")
@@ -739,20 +1171,22 @@ def main() -> int:
 
     for c in CITIES_CATALOG:
         is_active = True if not only_active else (c["slug"] in only_active)
-        city_rows.append({
-            "slug": c["slug"],
-            "nome": c["nome"],
-            "uf": c["uf"],
-            "regiao": c["regiao"],
-            "rotulo": f"{c['nome']} — {c['uf']}",
-            "capital": bool(c["capital"]),
-            "lat": c["lat"],
-            "lng": c["lng"],
-            "zoom": c["zoom"],
-            "timezone": c["timezone"],
-            "bbox_json": _bbox(c["lat"], c["lng"], delta=0.45 if c["zoom"] <= 11 else 0.32),
-            "ativa": is_active,
-        })
+        city_rows.append(
+            {
+                "slug": c["slug"],
+                "nome": c["nome"],
+                "uf": c["uf"],
+                "regiao": c["regiao"],
+                "rotulo": f"{c['nome']} — {c['uf']}",
+                "capital": bool(c["capital"]),
+                "lat": c["lat"],
+                "lng": c["lng"],
+                "zoom": c["zoom"],
+                "timezone": c["timezone"],
+                "bbox_json": _bbox(c["lat"], c["lng"], delta=0.45 if c["zoom"] <= 11 else 0.32),
+                "ativa": is_active,
+            }
+        )
         city_sources = build_sources_for_city(c)
         utility_src = build_utility_source(c, utilities)
         if utility_src:

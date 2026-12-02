@@ -21,15 +21,21 @@ CUIABA = {"slug": "cuiaba-mt", "nome": "Cuiabá"}
 class TextMentionsCityTests(unittest.TestCase):
     def test_article_about_another_city_is_rejected(self) -> None:
         # Casos reais que a busca de São Paulo gravou em SP
-        self.assertFalse(text_mentions_city(
-            "Polícia Militar prende em flagrante suspeito de homicídio na zona rural de Cuiabá", SAO_PAULO, []
-        ))
-        self.assertFalse(text_mentions_city(
-            "Polícias Militar e Civil apreendem grande quantidade de drogas em ações no Sul de Minas", SAO_PAULO, []
-        ))
-        self.assertFalse(text_mentions_city(
-            "Feminicídio, homicídio, tráfico e estupro: foragidos da Justiça são presos em MT", SAO_PAULO, []
-        ))
+        self.assertFalse(
+            text_mentions_city(
+                "Polícia Militar prende em flagrante suspeito de homicídio na zona rural de Cuiabá", SAO_PAULO, []
+            )
+        )
+        self.assertFalse(
+            text_mentions_city(
+                "Polícias Militar e Civil apreendem grande quantidade de drogas em ações no Sul de Minas", SAO_PAULO, []
+            )
+        )
+        self.assertFalse(
+            text_mentions_city(
+                "Feminicídio, homicídio, tráfico e estupro: foragidos da Justiça são presos em MT", SAO_PAULO, []
+            )
+        )
 
     def test_longer_city_name_does_not_count(self) -> None:
         self.assertFalse(text_mentions_city("Homem é preso em São Paulo do Potengi", SAO_PAULO, []))
@@ -37,16 +43,22 @@ class TextMentionsCityTests(unittest.TestCase):
     def test_city_or_neighbourhood_mention_is_kept(self) -> None:
         self.assertTrue(text_mentions_city("Homem é morto a tiros na zona leste de São Paulo", SAO_PAULO, []))
         self.assertTrue(text_mentions_city("Tiroteio deixa feridos em Pinheiros", SAO_PAULO, ["pinheiros"]))
-        self.assertTrue(text_mentions_city(
-            "Polícia Militar prende em flagrante suspeito de homicídio na zona rural de Cuiabá", CUIABA, []
-        ))
+        self.assertTrue(
+            text_mentions_city(
+                "Polícia Militar prende em flagrante suspeito de homicídio na zona rural de Cuiabá", CUIABA, []
+            )
+        )
 
     def test_only_open_google_news_searches_are_checked(self) -> None:
-        self.assertTrue(needs_city_mention({"city_slug": "sao-paulo-sp", "tipo_coleta": "gnews_rss", "config_json": {}}))
+        self.assertTrue(
+            needs_city_mention({"city_slug": "sao-paulo-sp", "tipo_coleta": "gnews_rss", "config_json": {}})
+        )
         # Portais locais curados (site:) e feeds diretos já são da cidade
-        self.assertFalse(needs_city_mention(
-            {"city_slug": "sao-paulo-sp", "tipo_coleta": "gnews_rss", "config_json": {"domains": ["agora.com.br"]}}
-        ))
+        self.assertFalse(
+            needs_city_mention(
+                {"city_slug": "sao-paulo-sp", "tipo_coleta": "gnews_rss", "config_json": {"domains": ["agora.com.br"]}}
+            )
+        )
         self.assertFalse(needs_city_mention({"city_slug": "maringa-pr", "tipo_coleta": "rss", "config_json": {}}))
         self.assertFalse(needs_city_mention({"city_slug": None, "tipo_coleta": "gnews_rss", "config_json": {}}))
 
@@ -66,6 +78,7 @@ def _no_neighbourhoods(_slug: str) -> list[str]:
 class DirectFeedCityTests(unittest.TestCase):
     def setUp(self) -> None:
         from ingest_worker import resolve_direct_feed_city
+
         self.resolve = resolve_direct_feed_city
 
     def _src(self, cidades: list[str]) -> dict:
@@ -73,23 +86,37 @@ class DirectFeedCityTests(unittest.TestCase):
 
     def test_regional_feed_goes_to_the_city_cited(self) -> None:
         src = self._src(["londrina-pr", "cambe-pr", "apucarana-pr"])
-        city = self.resolve(src, CITIES["londrina-pr"], "Acidente deixa dois feridos em Cambé", CITIES, _no_neighbourhoods)
+        city = self.resolve(
+            src, CITIES["londrina-pr"], "Acidente deixa dois feridos em Cambé", CITIES, _no_neighbourhoods
+        )
         self.assertEqual(city["slug"], "cambe-pr")
 
     def test_regional_feed_without_citation_is_dropped(self) -> None:
         src = self._src(["londrina-pr", "cambe-pr", "apucarana-pr"])
-        self.assertIsNone(self.resolve(src, CITIES["londrina-pr"], "Homem é preso com drogas", CITIES, _no_neighbourhoods))
+        self.assertIsNone(
+            self.resolve(src, CITIES["londrina-pr"], "Homem é preso com drogas", CITIES, _no_neighbourhoods)
+        )
 
     def test_local_paper_keeps_uncited_news(self) -> None:
         src = self._src(["londrina-pr"])
-        city = self.resolve(src, CITIES["londrina-pr"], "Homem é preso no Jardim Bandeirantes", CITIES, _no_neighbourhoods)
+        city = self.resolve(
+            src, CITIES["londrina-pr"], "Homem é preso no Jardim Bandeirantes", CITIES, _no_neighbourhoods
+        )
         self.assertEqual(city["slug"], "londrina-pr")
 
     def test_state_feed_that_requires_citation_drops_uncited_news(self) -> None:
         # Editoria estadual do g1 com uma só cidade coberta na UF: sem citar a cidade, não é dela
-        src = {"city_slug": "curitiba-pr", "tipo_coleta": "rss", "config_json": {"cidades": ["curitiba-pr"], "exige_citacao": True}}
-        self.assertIsNone(self.resolve(src, CITIES["curitiba-pr"], "Homem é preso com drogas", CITIES, _no_neighbourhoods))
-        city = self.resolve(src, CITIES["curitiba-pr"], "Homem é preso com drogas em Curitiba", CITIES, _no_neighbourhoods)
+        src = {
+            "city_slug": "curitiba-pr",
+            "tipo_coleta": "rss",
+            "config_json": {"cidades": ["curitiba-pr"], "exige_citacao": True},
+        }
+        self.assertIsNone(
+            self.resolve(src, CITIES["curitiba-pr"], "Homem é preso com drogas", CITIES, _no_neighbourhoods)
+        )
+        city = self.resolve(
+            src, CITIES["curitiba-pr"], "Homem é preso com drogas em Curitiba", CITIES, _no_neighbourhoods
+        )
         self.assertEqual(city["slug"], "curitiba-pr")
 
     def test_local_paper_drops_news_about_another_city(self) -> None:
@@ -102,12 +129,36 @@ class DirectFeedCityTests(unittest.TestCase):
         # Casos reais dos feeds diretos de SP e Campo Grande: Natal-RN, Capitão-RS, Paulistas-MG e Mato Grosso-PB
         # são municípios, mas aqui não são o lugar da notícia
         cities = {
-            "sao-paulo-sp": {"slug": "sao-paulo-sp", "nome": "São Paulo", "uf": "SP", "capital": True, "populacao": 11_000_000},
-            "campo-grande-ms": {"slug": "campo-grande-ms", "nome": "Campo Grande", "uf": "MS", "capital": True, "populacao": 900_000},
+            "sao-paulo-sp": {
+                "slug": "sao-paulo-sp",
+                "nome": "São Paulo",
+                "uf": "SP",
+                "capital": True,
+                "populacao": 11_000_000,
+            },
+            "campo-grande-ms": {
+                "slug": "campo-grande-ms",
+                "nome": "Campo Grande",
+                "uf": "MS",
+                "capital": True,
+                "populacao": 900_000,
+            },
             "natal-rn": {"slug": "natal-rn", "nome": "Natal", "uf": "RN", "capital": True, "populacao": 750_000},
             "capitao-rs": {"slug": "capitao-rs", "nome": "Capitão", "uf": "RS", "capital": False, "populacao": 2_600},
-            "mato-grosso-pb": {"slug": "mato-grosso-pb", "nome": "Mato Grosso", "uf": "PB", "capital": False, "populacao": 2_700},
-            "fatima-do-sul-ms": {"slug": "fatima-do-sul-ms", "nome": "Fátima do Sul", "uf": "MS", "capital": False, "populacao": 19_000},
+            "mato-grosso-pb": {
+                "slug": "mato-grosso-pb",
+                "nome": "Mato Grosso",
+                "uf": "PB",
+                "capital": False,
+                "populacao": 2_700,
+            },
+            "fatima-do-sul-ms": {
+                "slug": "fatima-do-sul-ms",
+                "nome": "Fátima do Sul",
+                "uf": "MS",
+                "capital": False,
+                "populacao": 19_000,
+            },
         }
         sp = {"city_slug": "sao-paulo-sp", "tipo_coleta": "rss", "config_json": {"cidades": ["sao-paulo-sp"]}}
         cg = {"city_slug": "campo-grande-ms", "tipo_coleta": "rss", "config_json": {"cidades": ["campo-grande-ms"]}}
@@ -118,19 +169,28 @@ class DirectFeedCityTests(unittest.TestCase):
         ]:
             city = self.resolve(src, cities[src["city_slug"]], text, cities, _no_neighbourhoods)
             self.assertEqual(city["slug"], src["city_slug"], text)
-        self.assertIsNone(self.resolve(
-            cg, cities["campo-grande-ms"], "'Seriguela', chefe do CV em Fátima do Sul, morre em confronto com a PM",
-            cities, _no_neighbourhoods,
-        ))
+        self.assertIsNone(
+            self.resolve(
+                cg,
+                cities["campo-grande-ms"],
+                "'Seriguela', chefe do CV em Fátima do Sul, morre em confronto com a PM",
+                cities,
+                _no_neighbourhoods,
+            )
+        )
 
     def test_campo_grande_streets_and_neighbourhoods_named_after_places(self) -> None:
         # Jardim dos Estados: ruas com nome de estado; no Centro, ruas com nome de cidade do MS
         cities = {
             slug: {"slug": slug, "nome": nome, "uf": uf, "capital": slug == "campo-grande-ms", "populacao": 1}
             for slug, nome, uf in [
-                ("campo-grande-ms", "Campo Grande", "MS"), ("campo-grande-al", "Campo Grande", "AL"),
-                ("jardim-ms", "Jardim", "MS"), ("maracaju-ms", "Maracaju", "MS"), ("corumba-ms", "Corumbá", "MS"),
-                ("mato-grosso-pb", "Mato Grosso", "PB"), ("barra-ba", "Barra", "BA"),
+                ("campo-grande-ms", "Campo Grande", "MS"),
+                ("campo-grande-al", "Campo Grande", "AL"),
+                ("jardim-ms", "Jardim", "MS"),
+                ("maracaju-ms", "Maracaju", "MS"),
+                ("corumba-ms", "Corumbá", "MS"),
+                ("mato-grosso-pb", "Mato Grosso", "PB"),
+                ("barra-ba", "Barra", "BA"),
             ]
         }
         cg = {"city_slug": "campo-grande-ms", "tipo_coleta": "rss", "config_json": {"cidades": ["campo-grande-ms"]}}
@@ -155,9 +215,16 @@ class AffectedNeighbourhoodTests(unittest.TestCase):
     # (normalizado, exibição), do maior para o menor, como o geocodificador entrega
     ENTRIES = sorted(
         [
-            ("jardim america", "Jardim América"), ("america", "América"), ("centro", "Centro"),
-            ("bahia", "Bahia"), ("vila operaria", "Vila Operária"), ("zona 7", "Zona 07"), ("zona 07", "Zona 07"),
-            ("sao francisco", "São Francisco"), ("campo grande", "Campo Grande"), ("bom retiro", "Bom Retiro"),
+            ("jardim america", "Jardim América"),
+            ("america", "América"),
+            ("centro", "Centro"),
+            ("bahia", "Bahia"),
+            ("vila operaria", "Vila Operária"),
+            ("zona 7", "Zona 07"),
+            ("zona 07", "Zona 07"),
+            ("sao francisco", "São Francisco"),
+            ("campo grande", "Campo Grande"),
+            ("bom retiro", "Bom Retiro"),
         ],
         key=lambda e: len(e[0]),
         reverse=True,
@@ -165,6 +232,7 @@ class AffectedNeighbourhoodTests(unittest.TestCase):
 
     def extract(self, text: str) -> list[str]:
         from ingest_worker import extract_affected_neighbourhoods
+
         return extract_affected_neighbourhoods(text, self.ENTRIES, city_name="Campo Grande")
 
     def test_listed_neighbourhoods_come_out_in_order_and_once(self) -> None:
@@ -183,6 +251,7 @@ class AffectedNeighbourhoodTests(unittest.TestCase):
 
     def test_state_name_is_not_a_neighbourhood(self) -> None:
         from ingest_worker import extract_affected_neighbourhoods
+
         entries = [("santa catarina", "Santa Catarina"), ("trindade", "Trindade"), ("centro", "Centro")]
         text = "Queda de energia na UFSC, na Trindade, interrompe prova em Santa Catarina; Centro também ficou sem luz"
         self.assertEqual(extract_affected_neighbourhoods(text, entries, "Florianópolis"), ["Trindade", "Centro"])

@@ -39,10 +39,13 @@ def load_window(sb: SupabaseClient, days: int, cidade: str) -> list[dict[str, An
     rows: list[dict[str, Any]] = []
     offset = 0
     while True:
-        chunk = sb.get(
-            f"/rest/v1/occurrences?select=*&data_hora_utc=gte.{_q(since)}{city_filter}"
-            f"&escopo=in.({','.join(ESCOPOS)})&order=data_hora_utc.asc&limit=1000&offset={offset}"
-        ) or []
+        chunk = (
+            sb.get(
+                f"/rest/v1/occurrences?select=*&data_hora_utc=gte.{_q(since)}{city_filter}"
+                f"&escopo=in.({','.join(ESCOPOS)})&order=data_hora_utc.asc&limit=1000&offset={offset}"
+            )
+            or []
+        )
         rows.extend(chunk)
         if len(chunk) < 1000:
             break
@@ -69,7 +72,12 @@ def attach_alternative_titles(sb: SupabaseClient, rows: list[dict[str, Any]]) ->
     for i in range(0, len(ids), 80):
         chunk = ",".join(_q(x) for x in ids[i : i + 80])
         try:
-            srcs = sb.get(f"/rest/v1/occurrence_sources?select=occurrence_id,titulo&occurrence_id=in.({chunk})&titulo=not.is.null&limit=2000") or []
+            srcs = (
+                sb.get(
+                    f"/rest/v1/occurrence_sources?select=occurrence_id,titulo&occurrence_id=in.({chunk})&titulo=not.is.null&limit=2000"
+                )
+                or []
+            )
         except Exception:
             srcs = []
         for s in srcs:
@@ -116,26 +124,43 @@ def merge_group(sb: SupabaseClient, group_rows: list[dict[str, Any]], metodo: st
     audits: list[dict[str, Any]] = []
     for r in others:
         if r.get("link_principal") and r["link_principal"] != canon.get("link_principal"):
-            new_sources.append({
-                "occurrence_id": canon["id"], "fonte": (r.get("fonte_principal") or "")[:140] or "Fonte",
-                "link": r["link_principal"][:600], "origem": r.get("origem") or "midia",
-                "publicado_em": r.get("data_hora_utc"), "titulo": (r.get("titulo") or "")[:280],
-            })
+            new_sources.append(
+                {
+                    "occurrence_id": canon["id"],
+                    "fonte": (r.get("fonte_principal") or "")[:140] or "Fonte",
+                    "link": r["link_principal"][:600],
+                    "origem": r.get("origem") or "midia",
+                    "publicado_em": r.get("data_hora_utc"),
+                    "titulo": (r.get("titulo") or "")[:280],
+                }
+            )
         for s in src_by_occ.get(r["id"], []):
             if s.get("link") and s["link"] != canon.get("link_principal"):
-                new_sources.append({
-                    "occurrence_id": canon["id"], "fonte": s.get("fonte") or "Fonte", "link": s["link"],
-                    "origem": s.get("origem") or "midia", "publicado_em": s.get("publicado_em"),
-                    "titulo": s.get("titulo") or (r.get("titulo") or "")[:280],
-                })
+                new_sources.append(
+                    {
+                        "occurrence_id": canon["id"],
+                        "fonte": s.get("fonte") or "Fonte",
+                        "link": s["link"],
+                        "origem": s.get("origem") or "midia",
+                        "publicado_em": s.get("publicado_em"),
+                        "titulo": s.get("titulo") or (r.get("titulo") or "")[:280],
+                    }
+                )
         # O CHECK da tabela só aceita llm/heuristica/manual; a variante ("llm-pares") vai no motivo
-        metodo_db = "llm" if metodo.startswith("llm") else metodo if metodo in ("heuristica", "manual") else "heuristica"
+        metodo_db = (
+            "llm" if metodo.startswith("llm") else metodo if metodo in ("heuristica", "manual") else "heuristica"
+        )
         detalhe = f"[{metodo}] " if metodo != metodo_db else ""
-        audits.append({
-            "canonical_id": canon["id"], "merged_id": r["id"], "metodo": metodo_db,
-            "confianca": None, "motivo": (detalhe + (motivo or ""))[:300],
-            "snapshot_json": {"occurrence": db_row(r), "sources": src_by_occ.get(r["id"], [])},
-        })
+        audits.append(
+            {
+                "canonical_id": canon["id"],
+                "merged_id": r["id"],
+                "metodo": metodo_db,
+                "confianca": None,
+                "motivo": (detalhe + (motivo or ""))[:300],
+                "snapshot_json": {"occurrence": db_row(r), "sources": src_by_occ.get(r["id"], [])},
+            }
+        )
 
     # 1) auditoria primeiro (se algo falhar depois, nada se perde); 2) fontes; 3) remove duplicadas
     sb.post("/rest/v1/occurrence_merges", audits, prefer="return=minimal")
@@ -170,7 +195,9 @@ def undo(sb: SupabaseClient, canonical_id: str) -> int:
         sb.upsert("occurrence_sources", "occurrence_id,link", clean, ignore_duplicates=True)
     for link in moved_links:
         if link:
-            sb.request(f"/rest/v1/occurrence_sources?occurrence_id=eq.{_q(canonical_id)}&link=eq.{_q(link)}", method="DELETE")
+            sb.request(
+                f"/rest/v1/occurrence_sources?occurrence_id=eq.{_q(canonical_id)}&link=eq.{_q(link)}", method="DELETE"
+            )
     sb.request(f"/rest/v1/occurrence_merges?canonical_id=eq.{_q(canonical_id)}", method="DELETE")
     print(f"Desfeito: {len(restored_rows)} ocorrências restauradas a partir de {canonical_id}.")
     return len(restored_rows)
@@ -198,15 +225,21 @@ def main() -> int:
         undo(sb, args.undo.strip())
         return 0
 
-    classifier = None if args.no_llm else LLMClassifier(
-        get_env("GROQ_API_KEY", dev_vars),
-        get_env("GEMINI_API_KEY", dev_vars),
-        cf_account_id=get_env("CLOUDFLARE_ACCOUNT_ID", dev_vars),
-        cf_api_token=get_env("CLOUDFLARE_API_TOKEN", dev_vars),
+    classifier = (
+        None
+        if args.no_llm
+        else LLMClassifier(
+            get_env("GROQ_API_KEY", dev_vars),
+            get_env("GEMINI_API_KEY", dev_vars),
+            cf_account_id=get_env("CLOUDFLARE_ACCOUNT_ID", dev_vars),
+            cf_api_token=get_env("CLOUDFLARE_API_TOKEN", dev_vars),
+        )
     )
     if classifier is not None:
         # Rodada horária: fatia "agrupamento" do orçamento diário; --full (backfill) e --cidade contam como manual
-        budget = load_run_budget(None if args.dry_run else sb, "manual" if (args.full or args.cidade) else "agrupamento", 1, dev_vars)
+        budget = load_run_budget(
+            None if args.dry_run else sb, "manual" if (args.full or args.cidade) else "agrupamento", 1, dev_vars
+        )
         classifier.apply_budget(budget)
         if budget:
             print(budget.describe())
@@ -214,10 +247,22 @@ def main() -> int:
     rows = load_window(sb, max(1, args.days), args.cidade.strip().lower())
     new_since = None if args.full else (datetime.now(timezone.utc) - timedelta(hours=args.new_hours)).isoformat()
     blocks = build_blocks(rows, new_since)
-    cities = {c["slug"]: c for c in (sb.get("/rest/v1/cities?select=slug,nome,uf&slug=in.(" + ",".join(sorted({b[0] for b in blocks})) + ")") or [])} if blocks else {}
+    cities = (
+        {
+            c["slug"]: c
+            for c in (
+                sb.get("/rest/v1/cities?select=slug,nome,uf&slug=in.(" + ",".join(sorted({b[0] for b in blocks})) + ")")
+                or []
+            )
+        }
+        if blocks
+        else {}
+    )
 
-    print(f"Ocorrências na janela: {len(rows)} | blocos a revisar: {len(blocks)} | "
-          f"modo: {'LLM' if classifier and classifier.enabled else 'heurística'} | dry_run={args.dry_run}")
+    print(
+        f"Ocorrências na janela: {len(rows)} | blocos a revisar: {len(blocks)} | "
+        f"modo: {'LLM' if classifier and classifier.enabled else 'heurística'} | dry_run={args.dry_run}"
+    )
     merged_total = 0
     already: set[str] = set()  # fatias sobrepostas: uma ocorrência já fundida não entra de novo
     for slug, escopo, items in blocks:
@@ -249,22 +294,34 @@ def main() -> int:
             already.update(r["id"] for r in group_rows if r["id"] != canon["id"])
 
     tokens = classifier.tokens_total if classifier else 0
-    print(f"Concluído | ocorrências fundidas: {merged_total} | blocos LLM: {clusterer.llm_blocks} | "
-          f"heurística: {clusterer.heuristic_blocks} | violações: {clusterer.violations} | tokens: {tokens} | "
-          f"pares verificados: {clusterer.pairs_checked} (falhas: {clusterer.pair_call_failures})")
+    print(
+        f"Concluído | ocorrências fundidas: {merged_total} | blocos LLM: {clusterer.llm_blocks} | "
+        f"heurística: {clusterer.heuristic_blocks} | violações: {clusterer.violations} | tokens: {tokens} | "
+        f"pares verificados: {clusterer.pairs_checked} (falhas: {clusterer.pair_call_failures})"
+    )
     if classifier and classifier.errors:
         print("  Falhas de IA:", ", ".join(sorted(set(classifier.errors))[:12]))
     if not args.dry_run:
         try:
             run = {
-                "worker_name": args.worker_name, "regiao": args.cidade or "brasil", "escopo": "mixed", "status": "ok",
-                "finished_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "itens_lidos": len(rows),
-                "itens_llm": clusterer.llm_blocks, "novos": 0, "duplicados": merged_total,
+                "worker_name": args.worker_name,
+                "regiao": args.cidade or "brasil",
+                "escopo": "mixed",
+                "status": "ok",
+                "finished_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "itens_lidos": len(rows),
+                "itens_llm": clusterer.llm_blocks,
+                "novos": 0,
+                "duplicados": merged_total,
                 "tokens_groq": classifier.tokens_groq if classifier else 0,
                 "tokens_gemini": classifier.tokens_gemini if classifier else 0,
             }
             try:
-                sb.post("/rest/v1/ingestion_runs", {**run, "tokens_workers_ai": classifier.tokens_workers_ai if classifier else 0}, prefer="return=minimal")
+                sb.post(
+                    "/rest/v1/ingestion_runs",
+                    {**run, "tokens_workers_ai": classifier.tokens_workers_ai if classifier else 0},
+                    prefer="return=minimal",
+                )
             except RuntimeError as exc:
                 if "tokens_workers_ai" not in str(exc):
                     raise

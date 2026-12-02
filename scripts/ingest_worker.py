@@ -126,7 +126,9 @@ def prefetch_direct_feeds(sources: list[dict[str, Any]], args: argparse.Namespac
         if "news.google.com" in src["url"]:
             continue
         cfg = src.get("config_json") or {}
-        use_cache = not args.ignore_etag and not shares_feed_cache(str(cfg.get("target_escopo") or "crime"), args.escopo)
+        use_cache = not args.ignore_etag and not shares_feed_cache(
+            str(cfg.get("target_escopo") or "crime"), args.escopo
+        )
         jobs[src["id"]] = (
             src["url"],
             src.get("etag") if use_cache else None,
@@ -231,17 +233,19 @@ def parse_rss_or_atom(xml_bytes: bytes, source_name: str, tz_name: str, limit: i
             raw_desc = ""
 
         data_hora_utc, data_local, hora_local = parse_pub_date(raw_pub, tz_name)
-        parsed.append({
-            "titulo": titulo[:280],
-            "resumo": raw_desc[:600],
-            "link": link[:600],
-            "fonte": fonte[:140],
-            "data_hora_utc": data_hora_utc,
-            "data_local": data_local,
-            "hora_local": hora_local,
-            "texto": texto,
-            "source_url": source_url[:300] if source_url.startswith("http") else "",
-        })
+        parsed.append(
+            {
+                "titulo": titulo[:280],
+                "resumo": raw_desc[:600],
+                "link": link[:600],
+                "fonte": fonte[:140],
+                "data_hora_utc": data_hora_utc,
+                "data_local": data_local,
+                "hora_local": hora_local,
+                "texto": texto,
+                "source_url": source_url[:300] if source_url.startswith("http") else "",
+            }
+        )
     return parsed
 
 
@@ -252,7 +256,9 @@ _STREET_BEFORE = re.compile(
     r"\b(?:rua|r\.|avenida|av\.|travessa|tv\.|alameda|al\.|rodovia|rod\.|estrada|pra[cç]a|viaduto|ponte)\s+(?:d[aeo]s?\s+)?$",
     re.I,
 )
-_BODY_CUT = re.compile(r"\b(?:leia (?:tamb[eé]m|mais)|veja (?:tamb[eé]m|mais)|mat[eé]rias? relacionadas?|mais lidas)\b", re.I)
+_BODY_CUT = re.compile(
+    r"\b(?:leia (?:tamb[eé]m|mais)|veja (?:tamb[eé]m|mais)|mat[eé]rias? relacionadas?|mais lidas)\b", re.I
+)
 _LONGER_PROPER_NOUN = re.compile(r"\s+d[aeo]s?\s+[A-Z]")
 
 
@@ -262,8 +268,9 @@ def _deaccent(text: str) -> str:
     return "".join(c for c in nfd if not unicodedata.combining(c))
 
 
-def extract_affected_neighbourhoods(text: str, entries: list[tuple[str, str]], city_name: str = "",
-                                    limit: int = 60) -> list[str]:
+def extract_affected_neighbourhoods(
+    text: str, entries: list[tuple[str, str]], city_name: str = "", limit: int = 60
+) -> list[str]:
     """Bairros conhecidos da cidade citados no texto, na ordem em que aparecem (nome de exibição, sem repetir).
     O nome mais longo ganha ("Jardim América" antes de "América"); exige maiúscula (nome próprio); ignora rua com
     nome de bairro ("Rua Bahia"), palavra solta que abre nome maior ("Centro de Saúde") e o que vem depois de
@@ -282,9 +289,9 @@ def extract_affected_neighbourhoods(text: str, entries: list[tuple[str, str]], c
             s, e = m.span()
             if any(taken[s:e]) or not (plain[s].isupper() or plain[s].isdigit()):
                 continue
-            if _STREET_BEFORE.search(low[max(0, s - 25):s]):
+            if _STREET_BEFORE.search(low[max(0, s - 25) : s]):
                 continue
-            if len(words) == 1 and _LONGER_PROPER_NOUN.match(plain[e:e + 8]):
+            if len(words) == 1 and _LONGER_PROPER_NOUN.match(plain[e : e + 8]):
                 continue
             taken[s:e] = b"\x01" * (e - s)
             first_pos.setdefault(disp, s)
@@ -474,22 +481,88 @@ def text_mentions_city(text: str, city: dict[str, Any], neighborhood_names: list
 
 # --- Outro município citado (nome próprio, sem palavras comuns nem nomes de estado) -------------------------
 UF_NAMES = {
-    "AC": "Acre", "AL": "Alagoas", "AM": "Amazonas", "AP": "Amapá", "BA": "Bahia", "CE": "Ceará",
-    "DF": "Distrito Federal", "ES": "Espírito Santo", "GO": "Goiás", "MA": "Maranhão", "MG": "Minas Gerais",
-    "MS": "Mato Grosso do Sul", "MT": "Mato Grosso", "PA": "Pará", "PB": "Paraíba", "PE": "Pernambuco",
-    "PI": "Piauí", "PR": "Paraná", "RJ": "Rio de Janeiro", "RN": "Rio Grande do Norte", "RO": "Rondônia",
-    "RR": "Roraima", "RS": "Rio Grande do Sul", "SC": "Santa Catarina", "SE": "Sergipe", "SP": "São Paulo",
+    "AC": "Acre",
+    "AL": "Alagoas",
+    "AM": "Amazonas",
+    "AP": "Amapá",
+    "BA": "Bahia",
+    "CE": "Ceará",
+    "DF": "Distrito Federal",
+    "ES": "Espírito Santo",
+    "GO": "Goiás",
+    "MA": "Maranhão",
+    "MG": "Minas Gerais",
+    "MS": "Mato Grosso do Sul",
+    "MT": "Mato Grosso",
+    "PA": "Pará",
+    "PB": "Paraíba",
+    "PE": "Pernambuco",
+    "PI": "Piauí",
+    "PR": "Paraná",
+    "RJ": "Rio de Janeiro",
+    "RN": "Rio Grande do Norte",
+    "RO": "Rondônia",
+    "RR": "Roraima",
+    "RS": "Rio Grande do Sul",
+    "SC": "Santa Catarina",
+    "SE": "Sergipe",
+    "SP": "São Paulo",
     "TO": "Tocantins",
 }
 # Nomes de cidade que são palavras comuns: sozinhos não provam que a matéria é de lá
 WEAK_CITY_NAMES = {
-    "natal", "vitoria", "palmas", "bonito", "esperanca", "aurora", "liberdade", "paraiso", "gloria", "serra",
-    "salto", "formosa", "alvorada", "paulista", "trindade", "passos", "santos", "franca", "patos", "barreiras",
-    "cruz", "central", "independencia", "uniao", "progresso", "porto", "santa maria", "sao jose", "campinas",
-    "estrela", "triunfo", "vista alegre", "boa vista", "lagoa", "lajes", "brasil", "fortaleza",
-    "feliz natal", "registro", "mata", "paranaiba", "planalto", "pinhal", "colina", "ribeirao", "cachoeira", "rio negro",
+    "natal",
+    "vitoria",
+    "palmas",
+    "bonito",
+    "esperanca",
+    "aurora",
+    "liberdade",
+    "paraiso",
+    "gloria",
+    "serra",
+    "salto",
+    "formosa",
+    "alvorada",
+    "paulista",
+    "trindade",
+    "passos",
+    "santos",
+    "franca",
+    "patos",
+    "barreiras",
+    "cruz",
+    "central",
+    "independencia",
+    "uniao",
+    "progresso",
+    "porto",
+    "santa maria",
+    "sao jose",
+    "campinas",
+    "estrela",
+    "triunfo",
+    "vista alegre",
+    "boa vista",
+    "lagoa",
+    "lajes",
+    "brasil",
+    "fortaleza",
+    "feliz natal",
+    "registro",
+    "mata",
+    "paranaiba",
+    "planalto",
+    "pinhal",
+    "colina",
+    "ribeirao",
+    "cachoeira",
+    "rio negro",
     # Bairro ("Jardim dos Estados"), praia ("Barra da Tijuca"), patente ("Capitão") e time ("Palmeiras")
-    "jardim", "barra", "capitao", "palmeiras",
+    "jardim",
+    "barra",
+    "capitao",
+    "palmeiras",
 }
 # Município com nome de estado (Paraná-RN, Mato Grosso-PB, Tocantins-MG, Amazonas...) não prova nada
 STATE_NAME_NORMS = {normalize_text(n) for n in UF_NAMES.values()}
@@ -511,7 +584,9 @@ def is_weak_city_name(norm: str) -> bool:
     return norm in WEAK_CITY_NAMES or any(f" {norm} " in f" {st} " for st in STATE_NAME_NORMS)
 
 
-def other_city_cited(title: str, text: str, current: dict[str, Any], cities: Iterable[dict[str, Any]]) -> dict[str, Any] | None:
+def other_city_cited(
+    title: str, text: str, current: dict[str, Any], cities: Iterable[dict[str, Any]]
+) -> dict[str, Any] | None:
     """Município (diferente do atual) escrito como nome próprio no título/resumo; o de nome mais longo vence."""
     best = None
     norm_text = f" {normalize_text(text)} "
@@ -529,7 +604,7 @@ def other_city_cited(title: str, text: str, current: dict[str, Any], cities: Ite
             continue
         found = False
         for m in re.finditer(rf"(?<![\wÀ-ÿ'’]){re.escape(name)}(?![\wÀ-ÿ'’])", text):
-            before = text[max(0, m.start() - 25): m.start()]
+            before = text[max(0, m.start() - 25) : m.start()]
             if not PLACE_PREFIX.search(before) and not STREET_ARTICLE.search(before):
                 found = True
                 break
@@ -572,12 +647,57 @@ def resolve_direct_feed_city(
 
 
 PT_STOPWORDS = {
-    "para", "pelo", "pela", "pelos", "pelas", "com", "sem", "sob", "sobre", "entre",
-    "apos", "antes", "durante", "contra", "desde", "onde", "como", "mais", "menos",
-    "muito", "esta", "este", "esse", "essa", "isso", "aqui", "hoje", "ontem", "agora",
-    "policia", "civil", "militar", "federal", "homem", "mulher", "jovem", "suspeito",
-    "preso", "presa", "presos", "bairros", "bairro", "cidade", "regiao",
-    "acidente", "crime", "operacao", "noticia", "noticias", "brasil", "estado",
+    "para",
+    "pelo",
+    "pela",
+    "pelos",
+    "pelas",
+    "com",
+    "sem",
+    "sob",
+    "sobre",
+    "entre",
+    "apos",
+    "antes",
+    "durante",
+    "contra",
+    "desde",
+    "onde",
+    "como",
+    "mais",
+    "menos",
+    "muito",
+    "esta",
+    "este",
+    "esse",
+    "essa",
+    "isso",
+    "aqui",
+    "hoje",
+    "ontem",
+    "agora",
+    "policia",
+    "civil",
+    "militar",
+    "federal",
+    "homem",
+    "mulher",
+    "jovem",
+    "suspeito",
+    "preso",
+    "presa",
+    "presos",
+    "bairros",
+    "bairro",
+    "cidade",
+    "regiao",
+    "acidente",
+    "crime",
+    "operacao",
+    "noticia",
+    "noticias",
+    "brasil",
+    "estado",
 }
 
 
@@ -609,10 +729,13 @@ class EventVenueMemory:
         if self.sb is not None:
             since = (datetime.now(timezone.utc) - timedelta(days=self.days)).strftime("%Y-%m-%d")
             try:
-                rows = self.sb.get(
-                    "/rest/v1/occurrences?select=titulo,local_nome&escopo=eq.evento&local_nome=not.is.null"
-                    f"&city_slug=eq.{urllib.parse.quote(slug)}&data_local=gte.{since}&limit=500"
-                ) or []
+                rows = (
+                    self.sb.get(
+                        "/rest/v1/occurrences?select=titulo,local_nome&escopo=eq.evento&local_nome=not.is.null"
+                        f"&city_slug=eq.{urllib.parse.quote(slug)}&data_local=gte.{since}&limit=500"
+                    )
+                    or []
+                )
             except Exception:
                 rows = []
             for r in rows:
@@ -783,7 +906,9 @@ def record_source_scores(
     now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     for t in totals:
         src = sources_by_id.get(t.get("source_id"))
-        if not src or not should_auto_pause(src, int(t.get("avaliados") or 0), int(t.get("relevantes") or 0), min_items, min_rate):
+        if not src or not should_auto_pause(
+            src, int(t.get("avaliados") or 0), int(t.get("relevantes") or 0), min_items, min_rate
+        ):
             continue
         cfg = dict(src.get("config_json") or {})
         cfg["pausa_auto"] = {"em": now_iso, "dias": days, "avaliados": t["avaliados"], "relevantes": t["relevantes"]}
@@ -795,7 +920,9 @@ def record_source_scores(
 def main() -> int:
     started_at = time.time()
     parser = argparse.ArgumentParser(description="RadarBR — Worker de coleta automática horária.")
-    parser.add_argument("--regiao", default="all", choices=["all", "norte", "nordeste", "centro-oeste", "sudeste", "sul"])
+    parser.add_argument(
+        "--regiao", default="all", choices=["all", "norte", "nordeste", "centro-oeste", "sudeste", "sul"]
+    )
     parser.add_argument(
         "--fatia",
         default="",
@@ -804,10 +931,17 @@ def main() -> int:
         "(cada fatia recebe grandes e menores: jobs paralelos com tempo parecido).",
     )
     parser.add_argument("--cidade", default="", help="Slug específico de uma cidade (ex.: campo-grande-ms).")
-    parser.add_argument("--escopo", default="all", choices=["all", "crime", "transito", "evento", "servicos", "clima", "pf"])
+    parser.add_argument(
+        "--escopo", default="all", choices=["all", "crime", "transito", "evento", "servicos", "clima", "pf"]
+    )
     parser.add_argument("--max-per-source", type=int, default=12, help="Máximo de itens lidos por feed.")
     parser.add_argument("--max-llm", type=int, default=120, help="Máximo de itens enviados ao LLM por execução.")
-    parser.add_argument("--batch-size", type=int, default=15, help="Tamanho do lote por chamada LLM (lotes maiores diluem o prompt de sistema fixo).")
+    parser.add_argument(
+        "--batch-size",
+        type=int,
+        default=15,
+        help="Tamanho do lote por chamada LLM (lotes maiores diluem o prompt de sistema fixo).",
+    )
     parser.add_argument("--worker-name", default="local-ingest", help="Nome do worker salvo em ingestion_runs.")
     parser.add_argument("--no-llm", action="store_true", help="Usa apenas classificador heurístico local.")
     parser.add_argument("--no-osm", action="store_true", help="Desliga consultas ao Nominatim/OSM.")
@@ -840,7 +974,12 @@ def main() -> int:
         help="Aproveitamento mínimo (relevantes/avaliadas) em 7 dias para o feed direto seguir ativo.",
     )
     parser.add_argument("--ignore-etag", action="store_true", help="Ignora etag/last_modified salvos nas fontes.")
-    parser.add_argument("--max-age-days", type=int, default=None, help="Descarta itens publicados há mais de N dias (padrão: 7 para servicos/clima, sem limite nos demais).")
+    parser.add_argument(
+        "--max-age-days",
+        type=int,
+        default=None,
+        help="Descarta itens publicados há mais de N dias (padrão: 7 para servicos/clima, sem limite nos demais).",
+    )
     parser.add_argument("--dry-run", action="store_true", help="Executa coleta/classificação sem gravar no Supabase.")
     args = parser.parse_args()
 
@@ -911,8 +1050,7 @@ def main() -> int:
         raw_sources = []
 
     sources = [
-        s for s in raw_sources
-        if source_matches_scope(s, args.escopo) and int(s.get("falhas_consecutivas") or 0) < 12
+        s for s in raw_sources if source_matches_scope(s, args.escopo) and int(s.get("falhas_consecutivas") or 0) < 12
     ]
     # Rodízio só na coleta horária: eventos rodam 2x/dia (sempre nas mesmas horas) e coleta manual de uma
     # cidade deve trazer tudo
@@ -927,7 +1065,9 @@ def main() -> int:
     sources.sort(key=lambda s: (city_rank.get(s.get("city_slug") or "", 999999), int(s.get("id") or 0)))
 
     if not sources:
-        print(f"Nenhuma fonte ativa encontrada para regiao={args.regiao}, cidade={args.cidade or '-'}, escopo={args.escopo}.")
+        print(
+            f"Nenhuma fonte ativa encontrada para regiao={args.regiao}, cidade={args.cidade or '-'}, escopo={args.escopo}."
+        )
         return 0
 
     # 3. Abre telemetria em ingestion_runs
@@ -1027,7 +1167,9 @@ def main() -> int:
         if gnews_blocked_streak >= 5 and "news.google.com" in src_url:
             gnews_skipped += 1
             if gnews_skipped == 1:
-                stats["erros"].append("google_news: 5 bloqueios (429) seguidos; buscas restantes adiadas para a proxima hora")
+                stats["erros"].append(
+                    "google_news: 5 bloqueios (429) seguidos; buscas restantes adiadas para a proxima hora"
+                )
             continue
         city_slug = src.get("city_slug")
         city = cities_by_slug.get(city_slug) if city_slug else None
@@ -1115,8 +1257,12 @@ def main() -> int:
                 continue
             # Busca aberta por cidade no Google News: só fica se o texto citar a cidade ou um bairro dela
             # (antes do LLM, para não gastar tokens com matéria de outro lugar)
-            if city is not None and check_city_mention and not text_mentions_city(
-                f"{it['titulo']} {it.get('resumo', '')}", city, geocoder.neighborhood_names(city["slug"])
+            if (
+                city is not None
+                and check_city_mention
+                and not text_mentions_city(
+                    f"{it['titulo']} {it.get('resumo', '')}", city, geocoder.neighborhood_names(city["slug"])
+                )
             ):
                 stats["descartados"] += 1
                 stats["fora_da_cidade"] += 1
@@ -1173,10 +1319,13 @@ def main() -> int:
                         score[1] += sum(1 for c in classified if c.get("relevant", True))
                 else:
                     from radarbr_lib import heuristic_classify_item
+
                     if classifier.past_deadline():
                         stats["sem_ia_prazo"] += len(batch)  # prazo da execução vencido: o job não pode estourar
                     elif classifier.budget_limited:
-                        stats["sem_ia_orcamento"] += len(batch)  # fatia do dia esgotada: heurística (visível na telemetria)
+                        stats["sem_ia_orcamento"] += len(
+                            batch
+                        )  # fatia do dia esgotada: heurística (visível na telemetria)
                     classified = [heuristic_classify_item(it, target_escopo, default_esfera) for it in batch]
                 yield list(zip(batch, classified, strict=True))  # classify_batch devolve um resultado por item
 
@@ -1220,14 +1369,16 @@ def main() -> int:
                 if matched_occ_id:
                     stats["duplicados"] += 1
                     stats["fontes_agrupadas"] += 1
-                    new_occ_sources.append({
-                        "occurrence_id": matched_occ_id,
-                        "fonte": raw_it["fonte"][:140],
-                        "link": raw_it["link"][:600],
-                        "origem": default_origem,
-                        "publicado_em": raw_it["data_hora_utc"],
-                        "titulo": raw_it["titulo"][:280],
-                    })
+                    new_occ_sources.append(
+                        {
+                            "occurrence_id": matched_occ_id,
+                            "fonte": raw_it["fonte"][:140],
+                            "link": raw_it["link"][:600],
+                            "origem": default_origem,
+                            "publicado_em": raw_it["data_hora_utc"],
+                            "titulo": raw_it["titulo"][:280],
+                        }
+                    )
                     seen_links.add(raw_it["link"])
                     continue
 
@@ -1237,7 +1388,10 @@ def main() -> int:
                 # Evento sem local: tenta título/resumo e, se preciso, a matéria completa no feed do portal
                 if occ_escopo == "evento" and resolved_city and not (cls.get("local_nome") or cls.get("endereco")):
                     venue, excerpt = enrich_event_venue(
-                        raw_it, cls, resolved_city, article_resolver,
+                        raw_it,
+                        cls,
+                        resolved_city,
+                        article_resolver,
                         candidate_bases=[f"https://{d}" for d in (cfg.get("domains") or [])],
                         memory=venue_memory,
                     )
@@ -1293,7 +1447,9 @@ def main() -> int:
                     "hora_local": cls["hora_local"],
                     "data_fim_local": cls.get("data_fim_local"),
                     "hora_fim_local": None,
-                    "cidade_nome": resolved_city["nome"] if resolved_city else (cls.get("cidade_mencionada") or "Brasil"),
+                    "cidade_nome": resolved_city["nome"]
+                    if resolved_city
+                    else (cls.get("cidade_mencionada") or "Brasil"),
                     "uf": resolved_city["uf"] if resolved_city else None,
                     "local_nome": (cls.get("local_nome") or "")[:180] or None,
                     "bairro": (geo.get("bairro") or cls.get("bairro") or "")[:140],
@@ -1347,7 +1503,9 @@ def main() -> int:
                 # Banco ainda sem bairros_afetados (schema.sql não reaplicado): grava sem a lista
                 if "bairros_afetados" not in str(exc):
                     raise
-                sb.upsert("occurrences", "id", [{k: v for k, v in r.items() if k != "bairros_afetados"} for r in occ_rows])
+                sb.upsert(
+                    "occurrences", "id", [{k: v for k, v in r.items() if k != "bairros_afetados"} for r in occ_rows]
+                )
         if new_occ_sources:
             try:
                 sb.upsert("occurrence_sources", "occurrence_id,link", new_occ_sources, ignore_duplicates=True)
@@ -1418,7 +1576,9 @@ def run_notes(stats: dict[str, Any], classifier: LLMClassifier) -> list[str]:
     if stats.get("fora_da_cidade"):
         notes.append(f"fora_da_cidade: {stats['fora_da_cidade']} itens da busca sem citar a cidade (descartados)")
     if stats.get("sem_ia_orcamento"):
-        notes.append(f"orcamento: {stats['sem_ia_orcamento']} itens classificados pela heuristica (fatia diaria esgotada)")
+        notes.append(
+            f"orcamento: {stats['sem_ia_orcamento']} itens classificados pela heuristica (fatia diaria esgotada)"
+        )
     if stats.get("sem_ia_prazo"):
         notes.append(f"prazo: {stats['sem_ia_prazo']} itens classificados pela heuristica (prazo da LLM vencido)")
     if stats.get("fontes_pausadas"):

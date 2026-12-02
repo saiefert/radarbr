@@ -124,7 +124,11 @@ def esri_rings_to_geojson(rings: list[list[list[float]]]) -> dict[str, Any] | No
             owner.append(hole)
     if not outers:
         return None
-    return {"type": "Polygon", "coordinates": outers[0]} if len(outers) == 1 else {"type": "MultiPolygon", "coordinates": outers}
+    return (
+        {"type": "Polygon", "coordinates": outers[0]}
+        if len(outers) == 1
+        else {"type": "MultiPolygon", "coordinates": outers}
+    )
 
 
 def sample_points(geom: dict[str, Any], grid: int = SAMPLE_GRID) -> list[tuple[float, float]]:
@@ -184,8 +188,12 @@ def simplify_geom(geom: dict[str, Any], tol: float = 0.00015, decimals: int = 5)
 class AreaIndex:
     """Municípios cobertos (malha do IBGE) e bairros com desenho, para cruzar com a área de uma parada."""
 
-    def __init__(self, cities: list[dict[str, Any]], muni_geoms: dict[str, dict[str, Any]],
-                 neighborhoods: Iterable[dict[str, Any]]) -> None:
+    def __init__(
+        self,
+        cities: list[dict[str, Any]],
+        muni_geoms: dict[str, dict[str, Any]],
+        neighborhoods: Iterable[dict[str, Any]],
+    ) -> None:
         self.cities = {c["slug"]: c for c in cities}
         self.munis = [(slug, g, geom_bbox(g)) for slug, g in muni_geoms.items() if slug in self.cities]
         self.bairros: dict[str, list[tuple[str, dict[str, Any], tuple[float, float, float, float]]]] = {}
@@ -198,7 +206,9 @@ class AreaIndex:
         return next((s for s, g, b in self.munis if in_bbox(b, x, y) and geom_contains(g, x, y)), None)
 
     def bairro_at(self, city_slug: str, x: float, y: float) -> str | None:
-        return next((n for n, g, b in self.bairros.get(city_slug, []) if in_bbox(b, x, y) and geom_contains(g, x, y)), None)
+        return next(
+            (n for n, g, b in self.bairros.get(city_slug, []) if in_bbox(b, x, y) and geom_contains(g, x, y)), None
+        )
 
     def locate(self, geom: dict[str, Any]) -> dict[str, Any] | None:
         """Cidade coberta com a maior parte da área, bairros afetados (do maior para o menor) e um ponto da área."""
@@ -243,8 +253,15 @@ def fetch_sanepar(page: int = 100) -> list[dict[str, Any]]:
     offset = 0
     while True:
         params = {
-            "where": "1=1", "outFields": "*", "returnGeometry": "true", "outSR": "4326", "geometryPrecision": "6",
-            "orderByFields": "objectid", "resultOffset": str(offset), "resultRecordCount": str(page), "f": "json",
+            "where": "1=1",
+            "outFields": "*",
+            "returnGeometry": "true",
+            "outSR": "4326",
+            "geometryPrecision": "6",
+            "orderByFields": "objectid",
+            "resultOffset": str(offset),
+            "resultRecordCount": str(page),
+            "f": "json",
         }
         data = _http_json(f"{SANEPAR_QUERY_URL}?{urllib.parse.urlencode(params)}")
         feats = data.get("features") or []
@@ -352,7 +369,16 @@ _CELESC_END_RE = re.compile(
     re.S | re.I,
 )
 _STOP = {"de", "da", "do", "das", "dos", "e"}
-_STREET_PREFIX = {"R": "R.", "AV": "Av.", "TV": "Tv.", "SV": "Servidão", "RD": "Rod.", "EST": "Estr.", "AL": "Al.", "PC": "Pç."}
+_STREET_PREFIX = {
+    "R": "R.",
+    "AV": "Av.",
+    "TV": "Tv.",
+    "SV": "Servidão",
+    "RD": "Rod.",
+    "EST": "Estr.",
+    "AL": "Al.",
+    "PC": "Pç.",
+}
 
 
 def celesc_key(name: str) -> str:
@@ -382,8 +408,18 @@ def _causa(raw: str) -> tuple[str, bool]:
     return " ".join(text.split()), programado
 
 
-_ABBREV = {"JD": "JARDIM", "LT": "LOTEAMENTO", "PQ": "PARQUE", "RES": "RESIDENCIAL", "VL": "VILA", "CJ": "CONJUNTO",
-           "STA": "SANTA", "STO": "SANTO", "PRQ": "PARQUE", "LOT": "LOTEAMENTO"}
+_ABBREV = {
+    "JD": "JARDIM",
+    "LT": "LOTEAMENTO",
+    "PQ": "PARQUE",
+    "RES": "RESIDENCIAL",
+    "VL": "VILA",
+    "CJ": "CONJUNTO",
+    "STA": "SANTA",
+    "STO": "SANTO",
+    "PRQ": "PARQUE",
+    "LOT": "LOTEAMENTO",
+}
 
 
 def clean_celesc_bairro(raw: str, city_name: str = "") -> str:
@@ -405,8 +441,18 @@ def parse_celesc(page: str, city_name: str = "") -> list[dict[str, Any]]:
         m = _CELESC_CAUSA_RE.search(body)
         causa, programado = _causa(m.group(1)) if m else ("", False)
         for rua, de, ate, ini, fim in _CELESC_END_RE.findall(body):
-            out.append({"bairro": bairro, "causa": causa, "programado": programado, "rua": _street(rua),
-                        "de": int(de), "ate": int(ate), "ini": _parse_br(ini), "fim": _parse_br(fim)})
+            out.append(
+                {
+                    "bairro": bairro,
+                    "causa": causa,
+                    "programado": programado,
+                    "rua": _street(rua),
+                    "de": int(de),
+                    "ate": int(ate),
+                    "ini": _parse_br(ini),
+                    "fim": _parse_br(fim),
+                }
+            )
     return [r for r in out if r["ini"] and r["fim"]]
 
 
@@ -440,8 +486,9 @@ def match_neighbourhood(raw: str, candidates: list[dict[str, Any]]) -> dict[str,
     return best
 
 
-def build_celesc_rows(city: dict[str, Any], entries: list[dict[str, Any]], candidates: list[dict[str, Any]],
-                      now: datetime) -> list[dict[str, Any]]:
+def build_celesc_rows(
+    city: dict[str, Any], entries: list[dict[str, Any]], candidates: list[dict[str, Any]], now: datetime
+) -> list[dict[str, Any]]:
     """Um desligamento = mesma causa e mesmo horário no município, com os bairros e as ruas atingidas."""
     jobs: dict[tuple, list[dict[str, Any]]] = {}
     for e in entries:
@@ -467,42 +514,47 @@ def build_celesc_rows(city: dict[str, Any], entries: list[dict[str, Any]], candi
         onde = f"em {_join_names(bairros)}" + (f" de {city['nome']}" if len(bairros) > 3 else "")
         titulo = f"Desligamento {'programado ' if programado else ''}de energia {onde}"
         dia = ini.strftime("%d/%m")
-        horario = f"das {ini.strftime('%H:%M')} às {fim.strftime('%H:%M')} de {dia}" if fim.date() == ini.date() \
+        horario = (
+            f"das {ini.strftime('%H:%M')} às {fim.strftime('%H:%M')} de {dia}"
+            if fim.date() == ini.date()
             else f"de {ini.strftime('%d/%m %H:%M')} a {fim.strftime('%d/%m %H:%M')}"
+        )
         resumo = (
             f"{(causa or 'desligamento').capitalize()} {horario}. "
             f"Ruas: {'; '.join(ruas[:8])}{f' e mais {len(ruas) - 8}' if len(ruas) > 8 else ''}. "
             "A Celesc avisa que o desligamento pode ser cancelado com tempo ruim. Fonte: avisos de desligamento da Celesc."
         )
         digest = hashlib.md5(f"{causa}|{programado}".encode()).hexdigest()[:6]
-        rows.append({
-            "id": f"celesc-{city['slug']}-{ini.strftime('%Y%m%d%H%M')}-{fim.strftime('%Y%m%d%H%M')}-{digest}",
-            "city_slug": city["slug"],
-            "escopo": "servicos",
-            "esfera": "municipal",
-            "tipo": "falta_energia",
-            "titulo": titulo[:280],
-            "resumo": resumo[:1200],
-            "data_hora_utc": ini.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-            "data_local": ini.strftime("%Y-%m-%d"),
-            "hora_local": ini.strftime("%H:%M"),
-            "data_fim_local": fim.strftime("%Y-%m-%d"),
-            "hora_fim_local": fim.strftime("%H:%M"),
-            "cidade_nome": city["nome"],
-            "uf": "SC",
-            "bairro": bairros[0] if bairros else "",
-            "bairros_afetados": bairros,
-            "area_json": None,
-            "endereco": ruas[0][:300] if len(ruas) == 1 else "",
-            "lat": located["lat"] if located else city.get("lat"),
-            "lng": located["lng"] if located else city.get("lng"),
-            "precisao": "bairro" if located else "cidade",
-            "geo_fonte": "manual",
-            "origem": "concessionaria",
-            "fonte_principal": "Celesc",
-            "link_principal": CELESC_PUBLIC_LINK,
-            "extra_json": {"celesc": {"ruas": len(ruas), "causa": causa}},
-        })
+        rows.append(
+            {
+                "id": f"celesc-{city['slug']}-{ini.strftime('%Y%m%d%H%M')}-{fim.strftime('%Y%m%d%H%M')}-{digest}",
+                "city_slug": city["slug"],
+                "escopo": "servicos",
+                "esfera": "municipal",
+                "tipo": "falta_energia",
+                "titulo": titulo[:280],
+                "resumo": resumo[:1200],
+                "data_hora_utc": ini.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "data_local": ini.strftime("%Y-%m-%d"),
+                "hora_local": ini.strftime("%H:%M"),
+                "data_fim_local": fim.strftime("%Y-%m-%d"),
+                "hora_fim_local": fim.strftime("%H:%M"),
+                "cidade_nome": city["nome"],
+                "uf": "SC",
+                "bairro": bairros[0] if bairros else "",
+                "bairros_afetados": bairros,
+                "area_json": None,
+                "endereco": ruas[0][:300] if len(ruas) == 1 else "",
+                "lat": located["lat"] if located else city.get("lat"),
+                "lng": located["lng"] if located else city.get("lng"),
+                "precisao": "bairro" if located else "cidade",
+                "geo_fonte": "manual",
+                "origem": "concessionaria",
+                "fonte_principal": "Celesc",
+                "link_principal": CELESC_PUBLIC_LINK,
+                "extra_json": {"celesc": {"ruas": len(ruas), "causa": causa}},
+            }
+        )
     return rows
 
 
@@ -536,22 +588,32 @@ def fetch_muni_geoms(cities: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
     return out
 
 
-def collect_sanepar(sb: SupabaseClient, monitored: list[dict[str, Any]], now: datetime) -> tuple[list[dict[str, Any]], int]:
+def collect_sanepar(
+    sb: SupabaseClient, monitored: list[dict[str, Any]], now: datetime
+) -> tuple[list[dict[str, Any]], int]:
     cities_pr = [c for c in monitored if c.get("uf") == "PR"]
     muni = fetch_muni_geoms(cities_pr)
     slugs = ",".join(c["slug"] for c in cities_pr)
-    nbs = sb.get_all(
-        f"/rest/v1/neighborhoods?select=city_slug,nome_exibicao,polygon_json&city_slug=in.({slugs})&polygon_json=not.is.null",
-        order="id",
-    ) if slugs else []
+    nbs = (
+        sb.get_all(
+            f"/rest/v1/neighborhoods?select=city_slug,nome_exibicao,polygon_json&city_slug=in.({slugs})&polygon_json=not.is.null",
+            order="id",
+        )
+        if slugs
+        else []
+    )
     index = AreaIndex(cities_pr, muni, nbs)
     feats = fetch_sanepar()
     rows = [r for r in (build_sanepar_row(f, index, now) for f in feats) if r]
-    print(f"Sanepar: {len(feats)} paradas no mapa | {len(rows)} nas {len(cities_pr)} cidades cobertas do PR e na janela")
+    print(
+        f"Sanepar: {len(feats)} paradas no mapa | {len(rows)} nas {len(cities_pr)} cidades cobertas do PR e na janela"
+    )
     return rows, len(feats)
 
 
-def collect_celesc(sb: SupabaseClient, monitored: list[dict[str, Any]], now: datetime) -> tuple[list[dict[str, Any]], int]:
+def collect_celesc(
+    sb: SupabaseClient, monitored: list[dict[str, Any]], now: datetime
+) -> tuple[list[dict[str, Any]], int]:
     cities_sc = {normalize_text(c["nome"]): c for c in monitored if c.get("uf") == "SC"}
     options = fetch_celesc_options()
     targets = [(cities_sc[k], v) for k, v in options.items() if k in cities_sc]
@@ -566,8 +628,12 @@ def collect_celesc(sb: SupabaseClient, monitored: list[dict[str, Any]], now: dat
             order="id",
         )
         candidates = [
-            {"display": n["nome_exibicao"], "lat": n["lat"], "lng": n["lng"],
-             "names": [n["nome_exibicao"], n["nome_normalizado"], *(n.get("aliases") or [])]}
+            {
+                "display": n["nome_exibicao"],
+                "lat": n["lat"],
+                "lng": n["lng"],
+                "names": [n["nome_exibicao"], n["nome_normalizado"], *(n.get("aliases") or [])],
+            }
             for n in nbs
         ]
         rows += build_celesc_rows(city, entries, candidates, now)
@@ -585,7 +651,9 @@ def upsert_rows(sb: SupabaseClient, rows: list[dict[str, Any]]) -> None:
     except RuntimeError as exc:
         if not any(col in str(exc) for col in NEW_COLUMNS):
             raise
-        print("  [aviso] colunas bairros_afetados/area_json ausentes: aplique o supabase/schema.sql. Gravando sem elas.")
+        print(
+            "  [aviso] colunas bairros_afetados/area_json ausentes: aplique o supabase/schema.sql. Gravando sem elas."
+        )
         sb.upsert("occurrences", "id", [{k: v for k, v in r.items() if k not in NEW_COLUMNS} for r in rows])
 
 
@@ -639,7 +707,9 @@ def main() -> int:
         lidos += read
         for r in got:
             n = len(r["bairros_afetados"])
-            print(f"  + {r['city_slug']:24s} {r['data_local']} {r['hora_local']} | {n:2d} bairro(s) | {r['titulo'][:90]}")
+            print(
+                f"  + {r['city_slug']:24s} {r['data_local']} {r['hora_local']} | {n:2d} bairro(s) | {r['titulo'][:90]}"
+            )
 
     if args.dry_run or not fetched:
         return 0
@@ -647,8 +717,10 @@ def main() -> int:
     run_id = None
     status = "ok"
     try:
-        created = sb.post("/rest/v1/ingestion_runs", {"worker_name": args.worker_name, "regiao": "concessionarias",
-                                                      "escopo": "servicos", "status": "running"})
+        created = sb.post(
+            "/rest/v1/ingestion_runs",
+            {"worker_name": args.worker_name, "regiao": "concessionarias", "escopo": "servicos", "status": "running"},
+        )
         if isinstance(created, list) and created:
             run_id = created[0].get("run_id")
     except Exception:
@@ -666,11 +738,18 @@ def main() -> int:
     finally:
         if run_id:
             try:
-                sb.patch(f"/rest/v1/ingestion_runs?run_id=eq.{run_id}", {
-                    "status": status,
-                    "finished_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-                    "itens_lidos": lidos, "itens_llm": 0, "novos": len(rows), "duplicados": 0, "erros_json": erros,
-                })
+                sb.patch(
+                    f"/rest/v1/ingestion_runs?run_id=eq.{run_id}",
+                    {
+                        "status": status,
+                        "finished_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                        "itens_lidos": lidos,
+                        "itens_llm": 0,
+                        "novos": len(rows),
+                        "duplicados": 0,
+                        "erros_json": erros,
+                    },
+                )
             except Exception:
                 pass
     print(f"Concluído [{status}] | ocorrências gravadas: {len(rows)}")

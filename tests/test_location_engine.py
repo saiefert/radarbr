@@ -68,7 +68,9 @@ class FindNeighborhoodTests(unittest.TestCase):
         self.assertEqual(find_neighborhood(ENTRIES, "Furto de moto na Zona 10")[0], "Zona 10")
 
     def test_body_needs_capital_letter(self) -> None:
-        self.assertIsNone(find_neighborhood(ENTRIES, "Polícia prende suspeito", "", "ele estava na vila operaria de um amigo"))
+        self.assertIsNone(
+            find_neighborhood(ENTRIES, "Polícia prende suspeito", "", "ele estava na vila operaria de um amigo")
+        )
         self.assertEqual(
             find_neighborhood(ENTRIES, "Polícia prende suspeito", "", "Ele foi abordado na Vila Operária.")[0],
             "Vila Operária",
@@ -79,7 +81,9 @@ class FindNeighborhoodTests(unittest.TestCase):
         self.assertEqual(find_neighborhood(ENTRIES, "Furto em residência na Vl Operária")[0], "Vila Operária")
 
     def test_one_typo_in_long_name(self) -> None:
-        self.assertEqual(find_neighborhood(ENTRIES, "Tiroteio no Jardim Alvorda assusta moradores")[0], "Jardim Alvorada")
+        self.assertEqual(
+            find_neighborhood(ENTRIES, "Tiroteio no Jardim Alvorda assusta moradores")[0], "Jardim Alvorada"
+        )
 
     def test_short_name_typo_is_not_accepted(self) -> None:
         # "Zona 8" não existe no dicionário: não pode virar "Zona 7" por 1 letra de diferença
@@ -94,8 +98,13 @@ from location_engine import StreetIndex, normalize_street  # noqa: E402
 
 CNEFE = {
     "ruas": {
-        "avenida brasil": ["Avenida Brasil", -23.42, -51.93, 1554,
-                           {"zona 03": [-23.427, -51.910, 300], "zona 01": [-23.424, -51.935, 500]}],
+        "avenida brasil": [
+            "Avenida Brasil",
+            -23.42,
+            -51.93,
+            1554,
+            {"zona 03": [-23.427, -51.910, 300], "zona 01": [-23.424, -51.935, 500]},
+        ],
         "avenida doutor gastao vidigal": ["Avenida Doutor Gastao Vidigal", -23.41, -51.94, 120, "zona 08"],
         "rua neo alves martins": ["Rua Neo Alves Martins", -23.423, -51.932, 1514, "zona 01"],
     },

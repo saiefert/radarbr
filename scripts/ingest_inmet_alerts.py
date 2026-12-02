@@ -111,21 +111,23 @@ def parse_inmet_rss(xml_bytes: bytes) -> list[dict[str, Any]]:
         areas = [a.strip() for a in area_txt.split(",") if a.strip()]
         evento = fields.get("evento", "") or "Aviso meteorológico"
         severidade = fields.get("severidade", "")
-        alerts.append({
-            "alert_id": alert_id,
-            "status": normalize_text(fields.get("status", "alert")),
-            "evento": evento,
-            "severidade": severidade,
-            "severidade_rank": SEVERITY_RANK.get(normalize_text(severidade), 0),
-            "tipo": inmet_evento_to_tipo(evento),
-            "inicio_data": inicio[0],
-            "inicio_hora": inicio[1],
-            "fim_data": fim[0] if fim else inicio[0],
-            "fim_hora": fim[1] if fim else "23:59",
-            "descricao": fields.get("descricao", ""),
-            "areas": areas,
-            "link": INMET_PUBLIC_LINK.format(id=alert_id),
-        })
+        alerts.append(
+            {
+                "alert_id": alert_id,
+                "status": normalize_text(fields.get("status", "alert")),
+                "evento": evento,
+                "severidade": severidade,
+                "severidade_rank": SEVERITY_RANK.get(normalize_text(severidade), 0),
+                "tipo": inmet_evento_to_tipo(evento),
+                "inicio_data": inicio[0],
+                "inicio_hora": inicio[1],
+                "fim_data": fim[0] if fim else inicio[0],
+                "fim_hora": fim[1] if fim else "23:59",
+                "descricao": fields.get("descricao", ""),
+                "areas": areas,
+                "link": INMET_PUBLIC_LINK.format(id=alert_id),
+            }
+        )
     return alerts
 
 
@@ -190,7 +192,9 @@ def build_alert_rows(
             for c in cities:
                 slug = c["slug"]
                 occ_id = f"inmet-{a['alert_id']}-{slug}"[:120]
-                utc_iso, data_local, hora_local = _local_dt(a["inicio_data"], a["inicio_hora"], c.get("timezone") or INMET_TZ)
+                utc_iso, data_local, hora_local = _local_dt(
+                    a["inicio_data"], a["inicio_hora"], c.get("timezone") or INMET_TZ
+                )
                 _, fim_local, fim_hora = _local_dt(a["fim_data"], a["fim_hora"], c.get("timezone") or INMET_TZ)
                 rows[occ_id] = {
                     "id": occ_id,
@@ -220,16 +224,25 @@ def build_alert_rows(
                     "fonte_principal": "INMET — Avisos Meteorológicos",
                     "link_principal": a["link"],
                     # Inclui o id do aviso: dois avisos iguais no mesmo dia não podem colidir no índice de dedup
-                    "dedup_fingerprint": build_dedup_fingerprint(slug, "clima", data_local, a["tipo"], "", f"inmet {a['alert_id']} {titulo}"),
+                    "dedup_fingerprint": build_dedup_fingerprint(
+                        slug, "clima", data_local, a["tipo"], "", f"inmet {a['alert_id']} {titulo}"
+                    ),
                 }
     return list(rows.values()), unmatched
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="RadarBR — Alertas oficiais do INMET (escopo clima).")
-    parser.add_argument("--min-pop", type=int, default=100_000, help="População mínima para receber alertas (além de capitais e cidades com fontes).")
+    parser.add_argument(
+        "--min-pop",
+        type=int,
+        default=100_000,
+        help="População mínima para receber alertas (além de capitais e cidades com fontes).",
+    )
     parser.add_argument("--dry-run", action="store_true", help="Não grava no Supabase.")
-    parser.add_argument("--offline", action="store_true", help="Com --dry-run: usa só o IBGE (sem ler cidades do Supabase).")
+    parser.add_argument(
+        "--offline", action="store_true", help="Com --dry-run: usa só o IBGE (sem ler cidades do Supabase)."
+    )
     parser.add_argument("--worker-name", default="local-inmet", help="Nome do worker em ingestion_runs.")
     args = parser.parse_args()
 
@@ -247,8 +260,17 @@ def main() -> int:
             print("Erro: --offline só pode ser usado junto com --dry-run.", file=sys.stderr)
             return 1
         cities = [
-            {"slug": make_city_slug(m["nome"], m["uf"]), "codigo_ibge": m["codigo_ibge"], "nome": m["nome"], "uf": m["uf"],
-             "capital": False, "populacao": 0, "lat": None, "lng": None, "timezone": INMET_TZ}
+            {
+                "slug": make_city_slug(m["nome"], m["uf"]),
+                "codigo_ibge": m["codigo_ibge"],
+                "nome": m["nome"],
+                "uf": m["uf"],
+                "capital": False,
+                "populacao": 0,
+                "lat": None,
+                "lng": None,
+                "timezone": INMET_TZ,
+            }
             for m in ibge
         ]
     else:
@@ -256,7 +278,9 @@ def main() -> int:
         sb_url = get_env("SUPABASE_URL", dev_vars)
         sb_key = get_env("SUPABASE_SERVICE_ROLE_KEY", dev_vars)
         if not sb_url or not sb_key:
-            print("Erro: defina SUPABASE_URL e SUPABASE_SERVICE_ROLE_KEY (ou use --dry-run --offline).", file=sys.stderr)
+            print(
+                "Erro: defina SUPABASE_URL e SUPABASE_SERVICE_ROLE_KEY (ou use --dry-run --offline).", file=sys.stderr
+            )
             return 1
         sb = SupabaseClient(sb_url, sb_key)
         cities = load_monitored_cities(sb, args.min_pop)
@@ -272,7 +296,9 @@ def main() -> int:
 
     if args.dry_run:
         for r in rows[:8]:
-            print(f"  + [{r['tipo']}] {r['city_slug']} | {r['data_local']} → {r['data_fim_local']} | {r['titulo'][:80]}")
+            print(
+                f"  + [{r['tipo']}] {r['city_slug']} | {r['data_local']} → {r['data_fim_local']} | {r['titulo'][:80]}"
+            )
         if unmatched_names:
             print("  Áreas sem cidade:", ", ".join(unmatched_names[:25]))
         return 0
@@ -281,7 +307,10 @@ def main() -> int:
     run_id = None
     status = "ok"
     try:
-        created = sb.post("/rest/v1/ingestion_runs", {"worker_name": args.worker_name, "regiao": "brasil", "escopo": "clima", "status": "running"})
+        created = sb.post(
+            "/rest/v1/ingestion_runs",
+            {"worker_name": args.worker_name, "regiao": "brasil", "escopo": "clima", "status": "running"},
+        )
         if isinstance(created, list) and created:
             run_id = created[0].get("run_id")
     except Exception:
@@ -307,7 +336,9 @@ def main() -> int:
                         "itens_llm": 0,
                         "novos": len(rows),
                         "duplicados": 0,
-                        "erros_json": [f"Áreas sem cidade: {', '.join(unmatched_names[:20])}"] if unmatched_names else [],
+                        "erros_json": [f"Áreas sem cidade: {', '.join(unmatched_names[:20])}"]
+                        if unmatched_names
+                        else [],
                     },
                 )
             except Exception:

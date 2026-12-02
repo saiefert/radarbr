@@ -231,28 +231,30 @@ def build_city_rows(
             slug = f"{slug}-{code}"
         seen_slugs.add(slug)
 
-        rows.append({
-            "slug": slug,
-            "codigo_ibge": code,
-            "nome": nome,
-            "uf": uf,
-            "regiao": regiao,
-            "rotulo": f"{nome} — {uf}",
-            "capital": capital,
-            "populacao": pop,
-            "prioridade_coleta": prio,
-            "lat": lat,
-            "lng": lng,
-            "zoom": zoom,
-            "timezone": tz,
-            "bbox_json": {
-                "min_lat": round(lat - delta, 4),
-                "max_lat": round(lat + delta, 4),
-                "min_lng": round(lng - delta, 4),
-                "max_lng": round(lng + delta, 4),
-            },
-            "ativa": True,
-        })
+        rows.append(
+            {
+                "slug": slug,
+                "codigo_ibge": code,
+                "nome": nome,
+                "uf": uf,
+                "regiao": regiao,
+                "rotulo": f"{nome} — {uf}",
+                "capital": capital,
+                "populacao": pop,
+                "prioridade_coleta": prio,
+                "lat": lat,
+                "lng": lng,
+                "zoom": zoom,
+                "timezone": tz,
+                "bbox_json": {
+                    "min_lat": round(lat - delta, 4),
+                    "max_lat": round(lat + delta, 4),
+                    "min_lng": round(lng - delta, 4),
+                    "max_lng": round(lng + delta, 4),
+                },
+                "ativa": True,
+            }
+        )
 
     return sort_cities_by_update_priority(rows)
 

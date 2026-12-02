@@ -28,23 +28,33 @@ class DecisiveRulesTests(unittest.TestCase):
         self.assertEqual((cls["escopo"], cls["tipo"]), ("transito", "atropelamento"))
 
     def test_trial_goes_to_llm(self) -> None:
-        self.assertIsNone(decisive_classify_item(item("Acusado de homicídio é condenado a 20 anos pelo júri"), "crime", "municipal"))
+        self.assertIsNone(
+            decisive_classify_item(item("Acusado de homicídio é condenado a 20 anos pelo júri"), "crime", "municipal")
+        )
 
     def test_statistics_go_to_llm(self) -> None:
-        for t in ("Pernambuco registra 29 homicídios no final de semana e soma 241 assassinatos",
-                  "43% dos feminicídios registrados no Paraná aparecem como passionais",
-                  "Ações de combate à violência doméstica atendem 10.295 mulheres no Amazonas"):
+        for t in (
+            "Pernambuco registra 29 homicídios no final de semana e soma 241 assassinatos",
+            "43% dos feminicídios registrados no Paraná aparecem como passionais",
+            "Ações de combate à violência doméstica atendem 10.295 mulheres no Amazonas",
+        ):
             self.assertIsNone(decisive_classify_item(item(t), "crime", "municipal"), t)
 
     def test_question_headline_goes_to_llm(self) -> None:
-        self.assertIsNone(decisive_classify_item(item("Quem matou o empresário morto a tiros em 2019?"), "crime", "municipal"))
+        self.assertIsNone(
+            decisive_classify_item(item("Quem matou o empresário morto a tiros em 2019?"), "crime", "municipal")
+        )
 
     def test_two_categories_go_to_llm(self) -> None:
         # Assalto seguido de atropelamento: crime e trânsito ao mesmo tempo
-        self.assertIsNone(decisive_classify_item(item("Assaltante foge e é atropelado após roubo"), "crime", "municipal"))
+        self.assertIsNone(
+            decisive_classify_item(item("Assaltante foge e é atropelado após roubo"), "crime", "municipal")
+        )
 
     def test_weak_signal_goes_to_llm(self) -> None:
-        self.assertIsNone(decisive_classify_item(item("Polícia Civil realiza operação no centro"), "crime", "municipal"))
+        self.assertIsNone(
+            decisive_classify_item(item("Polícia Civil realiza operação no centro"), "crime", "municipal")
+        )
 
     def test_scope_mismatch_goes_to_llm(self) -> None:
         self.assertIsNone(decisive_classify_item(item("Motociclista é atropelado na BR-376"), "crime", "municipal"))

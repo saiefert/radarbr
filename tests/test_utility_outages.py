@@ -37,13 +37,23 @@ INDEX = uo.AreaIndex(
 NOW = datetime(2026, 12, 1, 12, 0, tzinfo=uo.BRT)
 
 
-def feature(rings: list, ini: str = "08/12/2026 08:00", fim: str = "08/12/2026 14:00",
-            motivo: str = "MELHORIAS EM REDES (PROGRAMADA)", situacao: int = 1) -> dict:
+def feature(
+    rings: list,
+    ini: str = "08/12/2026 08:00",
+    fim: str = "08/12/2026 14:00",
+    motivo: str = "MELHORIAS EM REDES (PROGRAMADA)",
+    situacao: int = 1,
+) -> dict:
     return {
         "attributes": {
-            "man_protocolo": "123", "man_previsao_inicio": ini, "man_previsao_fim": fim,
-            "man_normalizacao_previsao": "08/12/2026 18:00", "man_normalizacao_realizado": None,
-            "man_situacao": situacao, "man_motivo": motivo, "loc_codigo": 1,
+            "man_protocolo": "123",
+            "man_previsao_inicio": ini,
+            "man_previsao_fim": fim,
+            "man_normalizacao_previsao": "08/12/2026 18:00",
+            "man_normalizacao_realizado": None,
+            "man_situacao": situacao,
+            "man_motivo": motivo,
+            "loc_codigo": 1,
         },
         "geometry": {"rings": rings},
     }
@@ -98,7 +108,9 @@ class SaneparRowTests(unittest.TestCase):
 
     def test_emergency_title(self) -> None:
         f = feature([square(1, 1, 2, 2, clockwise=True)], motivo="MANUTENCAO EM REDES (EMERGENCIAL)", situacao=2)
-        self.assertTrue(uo.build_sanepar_row(f, INDEX, NOW)["titulo"].startswith("Falta d'água por manutenção emergencial"))
+        self.assertTrue(
+            uo.build_sanepar_row(f, INDEX, NOW)["titulo"].startswith("Falta d'água por manutenção emergencial")
+        )
 
     def test_multi_year_works_and_old_stops_are_ignored(self) -> None:
         long_work = feature([square(1, 1, 2, 2, clockwise=True)], ini="27/08/2025 16:50", fim="27/08/2028 19:30")
@@ -132,7 +144,9 @@ class CelescTests(unittest.TestCase):
             self.assertEqual(uo.clean_celesc_bairro(raw, city), expected, raw)
 
     def test_abbreviated_name_matches_the_full_neighbourhood(self) -> None:
-        self.assertEqual(uo.match_neighbourhood("ARMACAO PANT SUL", FLORIPA_BAIRROS)["display"], "Armação do Pântano do Sul")
+        self.assertEqual(
+            uo.match_neighbourhood("ARMACAO PANT SUL", FLORIPA_BAIRROS)["display"], "Armação do Pântano do Sul"
+        )
         self.assertEqual(uo.match_neighbourhood("ACORES", FLORIPA_BAIRROS)["display"], "Açores")
         self.assertIsNone(uo.match_neighbourhood("AREIAS CAMPECHE", FLORIPA_BAIRROS))
 
@@ -146,7 +160,9 @@ class CelescTests(unittest.TestCase):
         row = rows[0]
         self.assertEqual(row["titulo"], "Desligamento programado de energia em Açores e Armação do Pântano do Sul")
         self.assertEqual(row["bairros_afetados"], ["Açores", "Armação do Pântano do Sul"])
-        self.assertEqual((row["tipo"], row["origem"], row["fonte_principal"]), ("falta_energia", "concessionaria", "Celesc"))
+        self.assertEqual(
+            (row["tipo"], row["origem"], row["fonte_principal"]), ("falta_energia", "concessionaria", "Celesc")
+        )
         self.assertEqual((row["hora_local"], row["hora_fim_local"]), ("13:30", "17:30"))
         self.assertEqual((row["lat"], row["precisao"]), (-27.78, "bairro"))
         self.assertIn("R. das Bauxitas (nº 0 a 500)", row["resumo"])
