@@ -587,11 +587,12 @@ WEAK_CITY_NAMES = {
     "ribeirao",
     "cachoeira",
     "rio negro",
-    # Bairro ("Jardim dos Estados"), praia ("Barra da Tijuca"), patente ("Capitão") e time ("Palmeiras")
+    # Bairro ("Jardim dos Estados"), praia ("Barra da Tijuca"), patente ("Capitão"), time ("Palmeiras") e sobrenomes
     "jardim",
     "barra",
     "capitao",
     "palmeiras",
+    "castro",
 }
 # Cidades relevantes cujo nome também é palavra comum: sozinhas ("Natal Iluminado") não provam lugar,
 # mas com preposição locativa explícita ("Chacina em Natal", "em Fortaleza", "em Bonito") ou UF ("Natal-RN") sim.
@@ -660,12 +661,27 @@ def other_macro_region_cited(text: str, current: dict[str, Any]) -> bool:
     return False
 
 
+def build_city_token_index(cities: Iterable[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
+    """Índice da primeira palavra normalizada de cada município -> cidades (evita varrer 5.570 cidades por item)."""
+    index: dict[str, list[dict[str, Any]]] = {}
+    for c in cities:
+        if "_norm" not in c:
+            c["_norm"] = normalize_text(c["nome"])
+        norm = c["_norm"]
+        if len(norm) < 4:
+            continue
+        first = norm.split(" ", 1)[0]
+        index.setdefault(first, []).append(c)
+    return index
+
+
 def other_city_cited(
     title: str,
     text: str,
     current: dict[str, Any],
     cities: Iterable[dict[str, Any]],
     current_neighborhoods: Iterable[str] = (),
+    city_index: dict[str, list[dict[str, Any]]] | None = None,
 ) -> dict[str, Any] | None:
     """Município (diferente do atual) escrito como nome próprio no título/resumo.
     Desempate: nome mais longo > UF explícita > mesma UF da cidade atual > capital > população."""
@@ -678,7 +694,12 @@ def other_city_cited(
     best: dict[str, Any] | None = None
     best_score: tuple[int, int, int, int, int] = (-1, -1, -1, -1, -1)
 
-    for c in cities:
+    if city_index is not None:
+        pool: Iterable[dict[str, Any]] = (c for tok in set(norm_text.split()) for c in city_index.get(tok, ()))
+    else:
+        pool = cities
+
+    for c in pool:
         if "_norm" not in c:
             c["_norm"] = normalize_text(c["nome"])
         norm = c["_norm"]
@@ -692,8 +713,9 @@ def other_city_cited(
         is_state_name = any(f" {norm} " in f" {st} " for st in STATE_NAME_NORMS)
         if is_state_name:
             continue
+        is_home_nb = norm in home_nb
         needs_locative = norm in WEAK_CITY_NAMES
-        if needs_locative and (norm not in LOCATIVE_ONLY_CITIES or norm in home_nb):
+        if needs_locative and (norm not in LOCATIVE_ONLY_CITIES or is_home_nb):
             continue
 
         name = c["nome"]
@@ -706,6 +728,10 @@ def other_city_cited(
             if PLACE_PREFIX.search(before) or STREET_ARTICLE.search(before):
                 continue
             has_uf = bool(uf and re.match(rf"^\s*[-/,(\s]\s*{re.escape(uf)}\b", after))
+            # Bairro da própria cidade com nome de outro município (ex.: "Nova Lima", "Amambai" em Campo Grande;
+            # "Pinheiros" em SP) só conta como outra cidade se trouxer UF diferente explícita ("Nova Lima/MG")
+            if is_home_nb and not (has_uf and uf != cur_uf):
+                continue
             if needs_locative:
                 if EXTENDED_PROPER_AFTER.match(after):
                     continue
@@ -739,6 +765,7 @@ def resolve_direct_feed_city(
     neighborhoods_of: Any,
     *,
     summary: str = "",
+    city_index: dict[str, list[dict[str, Any]]] | None = None,
 ) -> dict[str, Any] | None:
     """Cidade de uma matéria de feed local/curado (config_json.cidades ou city_slug da fonte).
     None = não dá para atribuir com segurança (descartar).
@@ -769,7 +796,7 @@ def resolve_direct_feed_city(
             return cities_by_slug[slug]
 
     # 2. Título cita outro município: não pode ser sobrescrito por rodapé ou bairro genérico ('Centro')
-    other_title = other_city_cited(title_clean, title_clean, home, cities_by_slug.values(), home_nbs)
+    other_title = other_city_cited(title_clean, title_clean, home, cities_by_slug.values(), home_nbs, city_index)
     if other_title:
         return other_title if other_title["slug"] in slugs else None
 
@@ -781,7 +808,7 @@ def resolve_direct_feed_city(
 
     # 4. Resumo limpo cita outro município
     if summary_clean:
-        other_full = other_city_cited(title_clean, full_clean, home, cities_by_slug.values(), home_nbs)
+        other_full = other_city_cited(title_clean, full_clean, home, cities_by_slug.values(), home_nbs, city_index)
         if other_full:
             return other_full if other_full["slug"] in slugs else None
 
@@ -1163,6 +1190,7 @@ def main() -> int:
         )
     all_cities = sort_cities_by_priority(all_cities)
     cities_by_slug = {c["slug"]: c for c in all_cities}
+    city_index = build_city_token_index(all_cities)
     city_rank = {c["slug"]: idx for idx, c in enumerate(all_cities)}
 
     if args.cidade:
@@ -1412,7 +1440,7 @@ def main() -> int:
                 home_nbs = geocoder.neighborhood_names(city["slug"])
                 title_clean = strip_rss_boilerplate(it["titulo"])
                 if not text_mentions_city_name(title_clean, city) and other_city_cited(
-                    title_clean, title_clean, city, cities_by_slug.values(), home_nbs
+                    title_clean, title_clean, city, cities_by_slug.values(), home_nbs, city_index
                 ):
                     stats["descartados"] += 1
                     stats["fora_da_cidade"] += 1
@@ -1431,6 +1459,7 @@ def main() -> int:
                     cities_by_slug,
                     geocoder.neighborhood_names,
                     summary=it.get("resumo", ""),
+                    city_index=city_index,
                 )
                 if item_city is None:
                     stats["descartados"] += 1

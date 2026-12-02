@@ -382,6 +382,38 @@ class DirectFeedCityTests(unittest.TestCase):
         )
         self.assertEqual(cited and cited["slug"], "bonito-ms")
 
+        # Bairro da própria cidade com nome de outro município (Nova Lima em Campo Grande != Nova Lima/MG)
+        cities["nova-lima-mg"] = {
+            "slug": "nova-lima-mg",
+            "nome": "Nova Lima",
+            "uf": "MG",
+            "regiao": "sudeste",
+            "capital": False,
+            "populacao": 111_000,
+        }
+
+        def cg_nb_with_nova_lima(slug: str) -> list[str]:
+            return ["centro", "jardim noroeste", "nova lima"] if slug == "campo-grande-ms" else []
+
+        kept_nb = self.resolve(
+            cg_rss,
+            cities["campo-grande-ms"],
+            "Adolescente é apreendido após furtar loja de celulares no Nova Lima",
+            cities,
+            cg_nb_with_nova_lima,
+        )
+        self.assertEqual(kept_nb and kept_nb["slug"], "campo-grande-ms")
+        # Mas se trouxer UF diferente explícita ("Nova Lima/MG"), descarta
+        self.assertIsNone(
+            self.resolve(
+                cg_rss,
+                cities["campo-grande-ms"],
+                "Operação prende suspeito em Nova Lima/MG",
+                cities,
+                cg_nb_with_nova_lima,
+            )
+        )
+
 
 class AffectedNeighbourhoodTests(unittest.TestCase):
     # (normalizado, exibição), do maior para o menor, como o geocodificador entrega

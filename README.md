@@ -9,7 +9,7 @@
 
 > **Site no ar:** [radarbr.josmar-saiefert.workers.dev](https://radarbr.josmar-saiefert.workers.dev/)
 
-![RadarBR — Radar Urbano em Tempo Real](assets/img/og-radarbr.png)
+![RadarBR — Mapa interativo em tempo real](assets/img/preview.png)
 
 ---
 

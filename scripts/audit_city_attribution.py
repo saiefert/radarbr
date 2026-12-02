@@ -29,6 +29,7 @@ from typing import Any
 
 from ingest_worker import (
     UF_NAMES,
+    build_city_token_index,
     build_dedup_fingerprint,
     other_city_cited,
     other_macro_region_cited,
@@ -65,12 +66,22 @@ STATE_REGIONS = {
 }
 
 
-def is_inmet_alert(o: dict[str, Any]) -> bool:
-    """Avisos do INMET são gravados de propósito em todas as cidades da área do aviso."""
-    return "(INMET)" in (o.get("titulo") or "") or "inmet.gov.br" in (o.get("link_principal") or "")
+def is_structured_official_record(o: dict[str, Any]) -> bool:
+    """Avisos do INMET, concessionárias e bases oficiais (ex.: SEJUSP) já vêm atribuídos pela fonte."""
+    oid = str(o.get("id") or "")
+    return (
+        "(INMET)" in (o.get("titulo") or "")
+        or "inmet.gov.br" in (o.get("link_principal") or "")
+        or oid.startswith("sejusp-")
+        or o.get("origem") in ("alerta_inmet", "concessionaria", "oficial")
+    )
 
 
 def other_state_cited(text: str, current_uf: str) -> str | None:
+    # Remove o nome do próprio estado antes de procurar outros (evita "Mato Grosso do Sul" casar com "Mato Grosso"/MT)
+    own_name = UF_NAMES.get(current_uf)
+    if own_name:
+        text = re.sub(rf"(?<![\wÀ-ÿ]){re.escape(own_name)}(?![\wÀ-ÿ])", " ", text, flags=re.I)
     for region, uf in STATE_REGIONS.items():
         if region.lower() in text.lower():
             if uf != current_uf:
@@ -81,7 +92,8 @@ def other_state_cited(text: str, current_uf: str) -> str | None:
         if uf == current_uf:
             continue
         # Nome do estado (São Paulo / Rio de Janeiro também são cidades: ficam para a busca de cidade)
-        if uf not in ("SP", "RJ") and re.search(rf"(?<![\wÀ-ÿ]){re.escape(name)}(?![\wÀ-ÿ])", text):
+        extra_guard = r"(?!\s+do\s+Sul\b)" if uf == "MT" else ""
+        if uf not in ("SP", "RJ") and re.search(rf"(?<![\wÀ-ÿ]){re.escape(name)}{extra_guard}(?![\wÀ-ÿ])", text):
             return uf
         # Sigla como sigla: "em MT", "- MT", "/MT", "(MT)"
         if re.search(rf"(?:\b(?:em|no|na|do|da|de)\s+|[-/(]\s*){uf}\b", text):
@@ -206,6 +218,7 @@ def apply_cleanup(sb: SupabaseClient, csv_path: Path) -> int:
 def main() -> int:
     parser = argparse.ArgumentParser(description="Lista ocorrências gravadas na cidade errada (somente leitura).")
     parser.add_argument("--csv", default="auditoria_cidades.csv", help="Arquivo de saída.")
+    parser.add_argument("--cidade", default="", help="Opcional: audita só uma cidade (slug, ex.: campo-grande-ms).")
     parser.add_argument("--apply", default="", metavar="CSV", help="Aplica a lista revisada (move/funde/apaga).")
     args = parser.parse_args()
 
@@ -215,33 +228,38 @@ def main() -> int:
         return apply_cleanup(sb, Path(args.apply))
     geocoder = LayeredGeocoder(sb, enable_osm=False, dry_run=True)
     cities = sb.get_all("/rest/v1/cities?select=slug,nome,uf,regiao,capital,populacao&ativa=eq.true", order="slug")
-    for c in cities:
-        c["_norm"] = normalize_text(c["nome"])
+    city_index = build_city_token_index(cities)
     by_slug = {c["slug"]: c for c in cities}
+    city_q = (
+        f"&city_slug=eq.{urllib.parse.quote(args.cidade.strip().lower(), safe='')}"
+        if args.cidade.strip()
+        else "&city_slug=not.is.null"
+    )
     occ = sb.get_all(
-        "/rest/v1/occurrences?select=id,city_slug,escopo,tipo,data_local,titulo,resumo,link_principal"
-        "&city_slug=not.is.null",
+        f"/rest/v1/occurrences?select=id,city_slug,escopo,tipo,origem,data_local,titulo,resumo,link_principal{city_q}",
         order="id",
     )
 
     rows: list[dict[str, Any]] = []
     for o in occ:
         city = by_slug.get(o["city_slug"])
-        if not city or is_inmet_alert(o):
+        if not city or is_structured_official_record(o):
             continue
         title = strip_rss_boilerplate(o.get("titulo") or "")
         summary = strip_rss_boilerplate(o.get("resumo") or "")
         text = f"{title} {summary}".strip()
         nbs = geocoder.neighborhood_names(city["slug"])
-        # Se o título cita explicitamente a própria cidade, fica
+        # Se o título cita explicitamente a própria cidade ou "na Capital" (para capitais), fica
         if text_mentions_city_name(title, city):
             continue
+        if city.get("capital") and re.search(r"\b(?:na|da|pela)\s+Capital\b", title):
+            continue
         # Título cita outro município: vence mesmo se o resumo/rodapé citava a cidade atual ou 'Centro'
-        other = other_city_cited(title, title, city, cities, nbs)
+        other = other_city_cited(title, title, city, cities, nbs, city_index)
         if not other:
             if text_mentions_city_name(summary, city):
                 continue
-            other = other_city_cited(title, text, city, cities, nbs)
+            other = other_city_cited(title, text, city, cities, nbs, city_index)
         if not other and text_mentions_city(text, city, nbs):
             continue
         if other:
