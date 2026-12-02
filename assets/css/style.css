@@ -1900,8 +1900,13 @@ body[data-tab="relatorios"] .map-stage {
   .map-toggles { top: 14px; left: 14px; }
   body.is-left-collapsed .map-toggles { left: 136px; }
   .map-bairro-banner { top: 14px; }
-  .map-climate-card { top: 14px; }
-  .map-climate-card--below-banner { top: 72px; }
+  .map-climate-card {
+    top: 56px;
+    left: 14px;
+    transform: none;
+    width: min(370px, calc(100% - 310px));
+  }
+  .map-climate-card--below-banner { top: 56px; }
 
   .map-fabs, .mobile-status-strip, .bottom-nav { display: none !important; }
 

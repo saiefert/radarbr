@@ -2353,7 +2353,10 @@
 
     const dom = getActiveDomain();
     const allItems = getReportItems({ ignoreBairro: true });
-    const inmetAlerts = dom.kind === "clima" ? allItems.filter(isCityWideClimateAlert) : [];
+    const todayIso = new Date().toISOString().slice(0, 10);
+    const inmetAlerts = dom.kind === "clima"
+      ? allItems.filter((it) => isCityWideClimateAlert(it) && (it.dataFim || it.data || "") >= todayIso)
+      : [];
     const pinItems = dom.kind === "clima" ? allItems.filter((it) => !isCityWideClimateAlert(it)) : allItems;
 
     if (dom.kind === "clima" && !state.cityMeta?.national) {
