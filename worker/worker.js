@@ -812,6 +812,166 @@ async function handleStatus(request, env, ctx) {
   });
 }
 
+const TOMTOM_INCIDENTS_URL = "https://api.tomtom.com/traffic/services/5/incidentDetails";
+const TOMTOM_FLOW_TILE_URL = "https://api.tomtom.com/traffic/map/4/tile/flow/relative0";
+const TRAFFIC_LIVE_CACHE_TTL = 300; // 5 min na borda: 1 req por cidade a cada 5 min
+
+const TOMTOM_ICON_MAP = {
+  1: { categoria: "acidente", label: "Acidente" },
+  2: { categoria: "alerta", label: "Neblina" },
+  3: { categoria: "alerta", label: "Condições perigosas" },
+  4: { categoria: "alerta", label: "Chuva na pista" },
+  5: { categoria: "alerta", label: "Pista escorregadia" },
+  6: { categoria: "congestionamento", label: "Congestionamento" },
+  7: { categoria: "interdicao", label: "Faixa interditada" },
+  8: { categoria: "interdicao", label: "Via interditada" },
+  9: { categoria: "obra", label: "Obras na via" },
+  10: { categoria: "alerta", label: "Vento forte" },
+  11: { categoria: "alerta", label: "Alagamento na via" },
+  14: { categoria: "alerta", label: "Veículo quebrado" },
+};
+
+function incidentAnchor(geom) {
+  if (!geom || !Array.isArray(geom.coordinates)) return null;
+  if (geom.type === "Point" && geom.coordinates.length >= 2) {
+    return { lng: Number(geom.coordinates[0]), lat: Number(geom.coordinates[1]) };
+  }
+  if (geom.type === "LineString" && geom.coordinates.length) {
+    const mid = geom.coordinates[Math.floor(geom.coordinates.length / 2)];
+    if (Array.isArray(mid) && mid.length >= 2) return { lng: Number(mid[0]), lat: Number(mid[1]) };
+  }
+  return null;
+}
+
+async function handleTrafficLive(request, env, ctx, url) {
+  const slug = (url.searchParams.get("cidade") || "").trim().toLowerCase();
+  if (!slug || !/^[a-z0-9-]+$/.test(slug)) {
+    return jsonResponse({ error: "Parâmetro 'cidade' inválido." }, { status: 400, request, env });
+  }
+  const key = String(env.TOMTOM_API_KEY || "").trim();
+  if (!key) {
+    return jsonResponse(
+      { ok: true, ativo: false, fonte: "TomTom Traffic", cidade: slug, incidentes: [] },
+      { request, env, cacheControl: "public, max-age=300, s-maxage=300" }
+    );
+  }
+
+  return withEdgeCache(request, ctx, TRAFFIC_LIVE_CACHE_TTL, async () => {
+    const cityRows = await sbFetch(
+      env,
+      `/rest/v1/cities?select=slug,nome,uf,lat,lng,bbox_json&slug=eq.${encodeURIComponent(slug)}&limit=1`
+    );
+    const city = cityRows?.[0];
+    if (!city || city.lat == null || city.lng == null) {
+      return jsonResponse({ error: "Cidade não encontrada." }, { status: 404, request, env });
+    }
+    const lat = Number(city.lat);
+    const lng = Number(city.lng);
+    const bb = city.bbox_json || {};
+    // Caixa urbana compacta (~30 km de raio) para ficar bem dentro do limite da API e manter precisão local
+    const pad = 0.24;
+    const minLat = Math.max(lat - pad, Number.isFinite(Number(bb.min_lat)) ? Number(bb.min_lat) : lat - pad);
+    const maxLat = Math.min(lat + pad, Number.isFinite(Number(bb.max_lat)) ? Number(bb.max_lat) : lat + pad);
+    const minLng = Math.max(lng - pad, Number.isFinite(Number(bb.min_lng)) ? Number(bb.min_lng) : lng - pad);
+    const maxLng = Math.min(lng + pad, Number.isFinite(Number(bb.max_lng)) ? Number(bb.max_lng) : lng + pad);
+    const bbox = `${minLng.toFixed(4)},${minLat.toFixed(4)},${maxLng.toFixed(4)},${maxLat.toFixed(4)}`;
+
+    const fields =
+      "{incidents{type,geometry{type,coordinates},properties{id,iconCategory,magnitudeOfDelay,events{description,code},startTime,endTime,from,to,length,delay,roadNumbers}}}";
+    const params = new URLSearchParams({
+      key,
+      bbox,
+      fields,
+      language: "pt-BR",
+      timeValidityFilter: "present",
+    });
+
+    let raw = null;
+    try {
+      const resp = await fetch(`${TOMTOM_INCIDENTS_URL}?${params.toString()}`, {
+        headers: { "User-Agent": "RadarBR-Worker/1.0" },
+        cf: { cacheTtl: TRAFFIC_LIVE_CACHE_TTL, cacheEverything: true },
+      });
+      if (resp.ok) raw = await resp.json();
+    } catch {
+      raw = null;
+    }
+
+    const list = (raw?.incidents || [])
+      .map((inc) => {
+        const p = inc?.properties || {};
+        const anchor = incidentAnchor(inc?.geometry);
+        if (!anchor || !Number.isFinite(anchor.lat) || !Number.isFinite(anchor.lng)) return null;
+        const cat = TOMTOM_ICON_MAP[Number(p.iconCategory)] || { categoria: "alerta", label: "Ocorrência viária" };
+        const desc = (p.events || []).map((e) => e?.description).filter(Boolean).join(" · ") || cat.label;
+        const delaySec = Number(p.delay) || 0;
+        return {
+          id: String(p.id || `${anchor.lat.toFixed(4)}-${anchor.lng.toFixed(4)}`),
+          categoria: cat.categoria,
+          categoria_label: cat.label,
+          severidade: Number(p.magnitudeOfDelay) || 0,
+          descricao: desc,
+          de: p.from || "",
+          para: p.to || "",
+          rodovias: Array.isArray(p.roadNumbers) ? p.roadNumbers.filter(Boolean).slice(0, 3) : [],
+          atraso_min: delaySec >= 60 ? Math.round(delaySec / 60) : 0,
+          extensao_m: Math.round(Number(p.length) || 0),
+          lat: anchor.lat,
+          lng: anchor.lng,
+          geometry: inc.geometry,
+          inicio: p.startTime || null,
+          fim: p.endTime || null,
+        };
+      })
+      .filter(Boolean)
+      .sort((a, b) => b.severidade - a.severidade || b.atraso_min - a.atraso_min)
+      .slice(0, 80);
+
+    return jsonResponse(
+      {
+        ok: true,
+        ativo: true,
+        atualizado_em: new Date().toISOString(),
+        fonte: "TomTom Traffic",
+        atribuicao: { texto: "Dados de trânsito ao vivo: TomTom", url: "https://www.tomtom.com/" },
+        cidade: slug,
+        incidentes: list,
+      },
+      { request, env, cacheControl: `public, max-age=180, s-maxage=${TRAFFIC_LIVE_CACHE_TTL}` }
+    );
+  });
+}
+
+async function handleTrafficTile(request, env, ctx, match) {
+  const key = String(env.TOMTOM_API_KEY || "").trim();
+  if (!key) return new Response(null, { status: 204, headers: corsHeaders(request, env) });
+
+  const z = Number(match[1]);
+  const x = Number(match[2]);
+  const y = Number(match[3]);
+  const maxCoord = 1 << z;
+  if (!Number.isInteger(z) || z < 10 || z > 17 || x < 0 || x >= maxCoord || y < 0 || y >= maxCoord) {
+    return new Response(null, { status: 400, headers: corsHeaders(request, env) });
+  }
+
+  return withEdgeCache(request, ctx, TRAFFIC_LIVE_CACHE_TTL, async () => {
+    const upstream = `${TOMTOM_FLOW_TILE_URL}/${z}/${x}/${y}.png?key=${encodeURIComponent(key)}&thickness=4`;
+    const resp = await fetch(upstream, {
+      headers: { "User-Agent": "RadarBR-Worker/1.0" },
+      cf: { cacheTtl: TRAFFIC_LIVE_CACHE_TTL, cacheEverything: true },
+    });
+    if (!resp.ok) return new Response(null, { status: 204, headers: corsHeaders(request, env) });
+    return new Response(resp.body, {
+      status: 200,
+      headers: {
+        ...corsHeaders(request, env),
+        "Content-Type": "image/png",
+        "Cache-Control": `public, max-age=180, s-maxage=${TRAFFIC_LIVE_CACHE_TTL}`,
+      },
+    });
+  });
+}
+
 async function triggerGithubWorkflow(env, workflowFile) {
   if (!env.GITHUB_REPO || !env.GITHUB_DISPATCH_TOKEN || !workflowFile) return;
   await fetch(`https://api.github.com/repos/${env.GITHUB_REPO}/actions/workflows/${workflowFile}/dispatches`, {
@@ -862,6 +1022,13 @@ export default {
       }
       if (request.method === "GET" && path === "/api/weather") {
         return await handleWeather(request, env, ctx, url);
+      }
+      if (request.method === "GET" && path === "/api/traffic-live") {
+        return await handleTrafficLive(request, env, ctx, url);
+      }
+      const tileMatch = request.method === "GET" && path.match(/^\/api\/traffic-tile\/(\d+)\/(\d+)\/(\d+)\.png$/);
+      if (tileMatch) {
+        return await handleTrafficTile(request, env, ctx, tileMatch);
       }
       if (request.method === "POST" && path === "/api/ingest") {
         return await handleIngest(request, env);

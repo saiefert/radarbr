@@ -13,6 +13,8 @@ INGEST_SECRET=gere-uma-chave-aleatoria-longa-aqui
 GROQ_API_KEY=
 GEMINI_API_KEY=
 GOOGLE_MAPS_API_KEY=
+# Trânsito ao vivo opcional (TomTom Traffic — grátis sem cartão, 2.500 req/dia)
+TOMTOM_API_KEY=
 
 # Opcional: disparo pontual do GitHub Actions via Cloudflare Cron
 GITHUB_REPO=seu-usuario/RadarBR

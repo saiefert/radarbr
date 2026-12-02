@@ -365,6 +365,10 @@
 
     showPointsLayer: true,
     showBairrosLayer: false,
+    showLiveTrafficLayer: true,
+    liveTrafficAvailable: false,
+    liveTrafficSlug: "",
+    liveTrafficIncidents: [],
 
     // Single-click alternates exclusively to clicked type (Ctrl/Shift+Click adds/removes)
     focusedTypes: new Set(),
@@ -411,6 +415,8 @@
   let selectedBairroLayer = null;
   let overviewLayer = null;
   let climateAlertLayer = null;
+  let liveTrafficTileLayer = null;
+  let liveTrafficIncidentLayer = null;
   // Single point layer: only the active domain is ever rendered (no mixing)
   let pointLayer = null;
   const pointMarkers = new Map();
@@ -460,6 +466,7 @@
     fitBoundsMobileBtn: document.getElementById("fitBoundsMobileBtn"),
     togglePointsBtn: document.getElementById("togglePointsBtn"),
     toggleBairrosBtn: document.getElementById("toggleBairrosBtn"),
+    toggleLiveTrafficBtn: document.getElementById("toggleLiveTrafficBtn"),
     mapBairroBanner: document.getElementById("mapBairroBanner"),
     mapClimateCard: document.getElementById("mapClimateCard"),
 
@@ -1318,7 +1325,10 @@
     if (kind === "crimes") nextUrl.searchParams.delete("camada");
     else nextUrl.searchParams.set("camada", kind);
     window.history.replaceState({}, "", nextUrl);
-    if (changed) refreshRadarViews();
+    if (changed) {
+      refreshRadarViews();
+      if (kind === "transito") loadLiveTraffic(state.cityMeta);
+    }
   }
 
   function hasTypeFocus() {
@@ -1551,6 +1561,7 @@
     neighborhoodLabelLayer = L.layerGroup().addTo(map);
     overviewLayer = L.layerGroup().addTo(map);
     climateAlertLayer = L.layerGroup().addTo(map);
+    liveTrafficIncidentLayer = L.layerGroup().addTo(map);
     pointLayer = L.layerGroup().addTo(map);
 
     map.on("zoomend", () => {
@@ -2081,6 +2092,14 @@
     return `<p class="event-popup__loc"><strong>Bairros afetados (${list.length}):</strong> ${escapeHtml(names.join(", "))}${more}</p>`;
   }
 
+  function buildWazeLinkHtml(lat, lng, label = "Waze ↗") {
+    const nLat = Number(lat);
+    const nLng = Number(lng);
+    if (!Number.isFinite(nLat) || !Number.isFinite(nLng)) return "";
+    const href = `https://www.waze.com/ul?ll=${nLat.toFixed(5)},${nLng.toFixed(5)}&navigate=yes`;
+    return `<a class="waze-link" href="${href}" target="_blank" rel="noopener noreferrer" title="Abrir rota no Waze">${escapeHtml(label)}</a>`;
+  }
+
   function createEventPopupHtml(item) {
     const isTraffic = item.kind === "transito";
     const isEvento = item.kind === "eventos";
@@ -2107,6 +2126,13 @@
       item.fontesExtras > 0
         ? ` <span class="multi-source-pill">${item.fontesExtras + 1} fontes</span>`
         : "";
+    const showWaze =
+      item.precisao !== "cidade" &&
+      (isTraffic || (item.kind === "servicos" && (item.tipo === "interdicao" || item.tipo === "obra")));
+    const wazeLink = showWaze ? buildWazeLinkHtml(item.lat, item.lng) : "";
+    const sourceLink = item.link
+      ? `<a href="${escapeHtml(item.link)}" target="_blank" rel="noopener noreferrer">Matéria ↗</a>`
+      : "";
 
     return `
       <div class="event-popup">
@@ -2129,7 +2155,7 @@
           </div>
           <div class="event-popup__source">
             <span>${item.fonte ? escapeHtml(item.fonte) : "Registro local"}${extraSources}</span>
-            ${item.link ? `<a href="${escapeHtml(item.link)}" target="_blank" rel="noopener noreferrer">Matéria ↗</a>` : ""}
+            ${wazeLink || sourceLink ? `<span class="event-popup__actions">${wazeLink}${sourceLink}</span>` : ""}
           </div>
           ${buildCoverageListHtml(item)}
         </div>
@@ -2140,8 +2166,164 @@
   function clearRadarMapLayers() {
     if (overviewLayer) overviewLayer.clearLayers();
     if (climateAlertLayer) climateAlertLayer.clearLayers();
+    if (liveTrafficIncidentLayer) liveTrafficIncidentLayer.clearLayers();
     if (pointLayer) pointLayer.clearLayers();
     pointMarkers.clear();
+  }
+
+  const LIVE_TRAFFIC_STYLES = {
+    acidente: {
+      color: "#dc2626",
+      icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4.5L4 18.5h16L12 4.5z"/><path d="M12 10v3.5"/><circle cx="12" cy="16" r="0.8" fill="currentColor" stroke="none"/></svg>`,
+    },
+    interdicao: {
+      color: "#b91c1c",
+      icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="7.5"/><path d="M7.5 12h9"/></svg>`,
+    },
+    congestionamento: {
+      color: "#ea580c",
+      icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 14.5l1.5-4.5h11L19 14.5v3h-2v-1H7v1H5v-3z"/><circle cx="8" cy="13.5" r="0.8" fill="currentColor" stroke="none"/><circle cx="16" cy="13.5" r="0.8" fill="currentColor" stroke="none"/></svg>`,
+    },
+    obra: {
+      color: "#d97706",
+      icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 4.5h4l3.5 14h-11l3.5-14z"/><path d="M4.5 18.5h15"/></svg>`,
+    },
+    alerta: {
+      color: "#475569",
+      icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 7v6"/><circle cx="12" cy="16.5" r="0.9" fill="currentColor" stroke="none"/></svg>`,
+    },
+  };
+
+  function isLiveTrafficContext() {
+    return Boolean(
+      state.usingApi &&
+        state.cityMeta &&
+        !state.cityMeta.overview &&
+        !state.cityMeta.national &&
+        state.activeDomainTab === "transito"
+    );
+  }
+
+  function detachLiveTrafficTileLayer() {
+    if (liveTrafficTileLayer && map && map.hasLayer(liveTrafficTileLayer)) {
+      map.removeLayer(liveTrafficTileLayer);
+    }
+  }
+
+  function createLiveTrafficPopupHtml(inc) {
+    const st = LIVE_TRAFFIC_STYLES[inc.categoria] || LIVE_TRAFFIC_STYLES.alerta;
+    const stretch = [inc.de, inc.para].filter(Boolean).join(" → ");
+    const roads = Array.isArray(inc.rodovias) && inc.rodovias.length ? inc.rodovias.join(", ") : "";
+    const lenLabel = inc.extensao_m >= 1000
+      ? `${(inc.extensao_m / 1000).toFixed(1).replace(".", ",")} km`
+      : inc.extensao_m >= 50
+      ? `${inc.extensao_m} m`
+      : "";
+    const wazeLink = buildWazeLinkHtml(inc.lat, inc.lng, "Abrir no Waze ↗");
+
+    return `
+      <div class="event-popup">
+        <div class="event-popup__head">
+          <span class="event-card__type" style="background:${st.color}">${st.icon}<span>${escapeHtml(inc.categoria_label || "Trânsito")}</span></span>
+          <span class="live-traffic-pill">Ao vivo</span>
+        </div>
+        <h4 class="event-popup__title">${escapeHtml(inc.descricao || inc.categoria_label || "Ocorrência viária")}</h4>
+        ${stretch ? `<p class="event-popup__loc"><strong>Trecho:</strong> ${escapeHtml(stretch)}</p>` : ""}
+        ${roads ? `<p class="event-popup__loc"><strong>Via:</strong> ${escapeHtml(roads)}</p>` : ""}
+        <div class="event-popup__meta">
+          <div class="event-popup__pills">
+            ${inc.atraso_min > 0 ? `<span class="delay-pill">+${inc.atraso_min} min de atraso</span>` : ""}
+            ${lenLabel ? `<span class="prec-pill prec-pill--rua">${escapeHtml(lenLabel)}</span>` : ""}
+          </div>
+          <div class="event-popup__source">
+            <span>TomTom Traffic</span>
+            ${wazeLink ? `<span class="event-popup__actions">${wazeLink}</span>` : ""}
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderLiveTrafficLayer() {
+    if (!map) return;
+    if (liveTrafficIncidentLayer) liveTrafficIncidentLayer.clearLayers();
+    if (!isLiveTrafficContext() || !state.liveTrafficAvailable || !state.showLiveTrafficLayer) {
+      detachLiveTrafficTileLayer();
+      return;
+    }
+
+    if (!liveTrafficTileLayer) {
+      liveTrafficTileLayer = L.tileLayer(`${API_BASE}/api/traffic-tile/{z}/{x}/{y}.png`, {
+        opacity: 0.78,
+        minZoom: 10,
+        maxZoom: 17,
+        zIndex: 350,
+        attribution: 'Trânsito: <a href="https://www.tomtom.com/" target="_blank" rel="noopener noreferrer">TomTom</a>',
+      });
+    }
+    if (!map.hasLayer(liveTrafficTileLayer)) {
+      liveTrafficTileLayer.addTo(map);
+    }
+
+    if (!liveTrafficIncidentLayer) return;
+    for (const inc of state.liveTrafficIncidents || []) {
+      const st = LIVE_TRAFFIC_STYLES[inc.categoria] || LIVE_TRAFFIC_STYLES.alerta;
+      if (inc.geometry?.type === "LineString" && Array.isArray(inc.geometry.coordinates) && inc.geometry.coordinates.length >= 2) {
+        const latlngs = inc.geometry.coordinates
+          .map((pt) => [Number(pt[1]), Number(pt[0])])
+          .filter(([lat, lng]) => Number.isFinite(lat) && Number.isFinite(lng));
+        if (latlngs.length >= 2) {
+          const line = L.polyline(latlngs, {
+            color: st.color,
+            weight: 4,
+            opacity: 0.85,
+            lineCap: "round",
+          }).addTo(liveTrafficIncidentLayer);
+          line.bindPopup(() => createLiveTrafficPopupHtml(inc));
+        }
+      }
+      const icon = L.divIcon({
+        className: "live-traffic-pin-wrap",
+        html: `<div class="live-traffic-pin" style="background:${st.color}" title="${escapeHtml(inc.categoria_label || "Trânsito ao vivo")}: ${escapeHtml(inc.descricao || "")}">${st.icon}</div>`,
+        iconSize: [0, 0],
+      });
+      const marker = L.marker([inc.lat, inc.lng], {
+        icon,
+        zIndexOffset: 280,
+      }).addTo(liveTrafficIncidentLayer);
+      marker.bindPopup(() => createLiveTrafficPopupHtml(inc));
+    }
+  }
+
+  async function loadLiveTraffic(cityObj, { force = false } = {}) {
+    const slug = cityObj?.slug || "";
+    if (!state.usingApi || !slug || cityObj.overview || cityObj.national) {
+      state.liveTrafficSlug = "";
+      state.liveTrafficIncidents = [];
+      detachLiveTrafficTileLayer();
+      if (liveTrafficIncidentLayer) liveTrafficIncidentLayer.clearLayers();
+      syncMapToggleButtons();
+      return;
+    }
+    if (state.activeDomainTab !== "transito") {
+      detachLiveTrafficTileLayer();
+      if (liveTrafficIncidentLayer) liveTrafficIncidentLayer.clearLayers();
+      syncMapToggleButtons();
+      return;
+    }
+    if (!force && state.liveTrafficSlug === slug) {
+      syncMapToggleButtons();
+      renderLiveTrafficLayer();
+      return;
+    }
+
+    const data = await fetchJsonSafe(`${API_BASE}/api/traffic-live?cidade=${encodeURIComponent(slug)}`);
+    if (state.currentCitySlug !== slug) return; // usuário trocou de cidade enquanto carregava
+    state.liveTrafficSlug = slug;
+    state.liveTrafficAvailable = Boolean(data && data.ativo);
+    state.liveTrafficIncidents = Array.isArray(data?.incidentes) ? data.incidentes : [];
+    syncMapToggleButtons();
+    renderLiveTrafficLayer();
   }
 
   function isCityWideClimateAlert(item) {
@@ -2340,6 +2522,7 @@
     clearRadarMapLayers();
     if (state.cityMeta?.overview) {
       hideClimateCard();
+      detachLiveTrafficTileLayer();
       if (neighborhoodLayer) neighborhoodLayer.clearLayers();
       if (selectedBairroLayer) selectedBairroLayer.clearLayers();
       if (neighborhoodLabelLayer) neighborhoodLabelLayer.clearLayers();
@@ -2347,6 +2530,7 @@
       return;
     }
     renderNeighborhoodMapLayers();
+    renderLiveTrafficLayer();
     if (!state.cityMeta?.national) {
       renderNationalOverviewLayer({ excludeSlug: state.currentCitySlug });
     }
@@ -2886,6 +3070,12 @@
       el.toggleBairrosBtn.classList.toggle("is-on", state.showBairrosLayer);
       el.toggleBairrosBtn.setAttribute("aria-checked", String(state.showBairrosLayer));
       el.toggleBairrosBtn.hidden = Boolean(state.cityMeta?.national);
+    }
+    if (el.toggleLiveTrafficBtn) {
+      const showLiveBtn = isLiveTrafficContext() && state.liveTrafficAvailable;
+      el.toggleLiveTrafficBtn.hidden = !showLiveBtn;
+      el.toggleLiveTrafficBtn.classList.toggle("is-on", state.showLiveTrafficLayer);
+      el.toggleLiveTrafficBtn.setAttribute("aria-checked", String(state.showLiveTrafficLayer));
     }
   }
 
@@ -3841,7 +4031,11 @@
     const cityObj = state.cities.find((c) => c.slug === slug) || state.cities[0];
     if (!cityObj) return;
 
-    if (state.currentCitySlug !== cityObj.slug) state.climateCardExpanded = false;
+    if (state.currentCitySlug !== cityObj.slug) {
+      state.climateCardExpanded = false;
+      state.liveTrafficSlug = "";
+      state.liveTrafficIncidents = [];
+    }
     state.currentCitySlug = cityObj.slug;
     state.cityMeta = cityObj;
     document.title = cityObj.overview
@@ -3946,6 +4140,7 @@
       refreshRadarViews();
       if (fit) fitMapToCity(true);
       loadWeather(cityObj); // assíncrono: não atrasa o mapa
+      loadLiveTraffic(cityObj, { force: forceOverview }); // assíncrono e só busca na aba Trânsito
       // Se abriu direto numa cidade (ex.: link ?cidade=), carrega os vizinhos em segundo plano
       if (!cityObj.overview && !cityObj.national && !state.overviewCities.length && state.usingApi) {
         const ovDays = getRequestedOverviewDays();
@@ -4089,6 +4284,14 @@
         renderNeighborhoodMapLayers();
       });
     }
+    if (el.toggleLiveTrafficBtn) {
+      el.toggleLiveTrafficBtn.addEventListener("click", () => {
+        state.showLiveTrafficLayer = !state.showLiveTrafficLayer;
+        try { localStorage.setItem("radarbr_live_traffic", state.showLiveTrafficLayer ? "1" : "0"); } catch {}
+        syncMapToggleButtons();
+        renderLiveTrafficLayer();
+      });
+    }
 
     // Status modal
     if (el.feedStatus) el.feedStatus.addEventListener("click", openStatusModal);
@@ -4122,9 +4325,11 @@
     try {
       state.leftPanelCollapsed = localStorage.getItem("radarbr_left_collapsed") === "1";
       state.showBairrosLayer = localStorage.getItem("radarbr_bairros_layer") === "1";
+      state.showLiveTrafficLayer = localStorage.getItem("radarbr_live_traffic") !== "0";
     } catch {
       state.leftPanelCollapsed = false;
       state.showBairrosLayer = false;
+      state.showLiveTrafficLayer = true;
     }
 
     const requestedBairro = normalizeText(URL_PARAMS.get("bairro") || "");
