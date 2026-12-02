@@ -1,13 +1,15 @@
-# RadarBR — Pipeline de Inteligência Geoespacial em Tempo Real (Crimes, Trânsito, Eventos, Serviços & Clima)
+# RadarBR — Radar Urbano em Tempo Real por Cidade & Bairro
 
 [![CI — Testes & Eval](https://github.com/saiefert/radarbr/actions/workflows/ci-tests.yml/badge.svg)](https://github.com/saiefert/radarbr/actions/workflows/ci-tests.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Python 3.10+ stdlib](https://img.shields.io/badge/Python-3.10%2B%20stdlib--only-3776AB.svg)](scripts/radarbr_lib.py)
 
-Pipeline completo de engenharia de IA e dados geoespaciais **100% gratuito em produção** que monitora, deduplica, classifica via LLM, geocodifica e publica em mapa interativo ocorrências de **Crimes, Operações Policiais (PC/PM/PF/PRF), Acidentes de Trânsito, Eventos Culturais/Esportivos, Serviços Essenciais (cortes de energia/água, obras, interdições) e Alertas de Clima/Defesa Civil** em **28 cidades brasileiras** (27 capitais + Maringá) e na **visão nacional da Polícia Federal**.
+**O problema:** informações sobre segurança, trânsito, falta de água/energia, alertas de tempestade e eventos ficam espalhadas em centenas de portais locais — muitas vezes com a mesma ocorrência repetida em 8 sites diferentes e sem mapa por bairro.  
+**O que o RadarBR faz:** transforma notícias locais, mapas oficiais de concessionárias e avisos do INMET em um **mapa urbano em tempo real por cidade e bairro**, pensado para moradores acompanharem o que acontece perto de casa e para demonstrar um pipeline completo de **Engenharia de IA + Dados Geoespaciais a custo zero em produção** (Python stdlib, GitHub Actions, LLMs no plano gratuito, Supabase + PostGIS e Cloudflare Workers).
 
-> **Demo no ar:** [radarbr.josmar-saiefert.workers.dev](https://radarbr.josmar-saiefert.workers.dev/)  
-> **Preview do mapa:** ![RadarBR](assets/img/og-radarbr.png)
+> **Site no ar:** [radarbr.josmar-saiefert.workers.dev](https://radarbr.josmar-saiefert.workers.dev/)
+
+![RadarBR — Radar Urbano em Tempo Real](assets/img/og-radarbr.png)
 
 ---
 
@@ -42,14 +44,14 @@ flowchart TD
     end
 
     subgraph IA["2. Classificação & Validação (scripts/radarbr_lib.py)"]
-        Groq["Groq Free<br/>(llama-3.1 / 3.3, temp=0.1, JSON)"]
-        Gemini["Fallback: Gemini Free<br/>(gemini-2.5-flash-lite)"]
-        Heur["Fallback: Heurística Local<br/>(0 tokens)"]
+        Gemini["Gemini Free<br/>(gemini-3.5-flash-lite)"]
+        Groq["Fallback: Groq Free<br/>(qwen3.8-27b / gpt-oss-120b)"]
+        Heur["Fallback: Workers AI → Heurística<br/>(0 tokens)"]
         Schema["Validação Estrita de Schema<br/>+ Grounding Anti-Alucinação"]
     end
 
     subgraph Geo["3. Clustering & Geocodificação em 4 Camadas"]
-        Cluster["Dedup Fingerprint<br/>+ Clustering Jaccard >= 0.50"]
+        Cluster["Agrupamento de Casos (LLM + Validação)<br/>+ Dedup Fingerprint / Jaccard"]
         L1["L1: Cache Supabase"]
         L2["L2: Bairros IBGE Censo 2022"]
         L3["L3: OSM Nominatim (bbox)"]
@@ -62,11 +64,11 @@ flowchart TD
         UI["Frontend Leaflet Mobile-First<br/>(Mapa + Filtros + Status Modal)"]
     end
 
-    RSS --> Pre --> SecIn --> Groq
-    Groq -. "429 / erro" .-> Gemini
-    Gemini -. "sem cota / erro" .-> Heur
-    Groq --> Schema
+    RSS --> Pre --> SecIn --> Gemini
+    Gemini -. "429 / erro" .-> Groq
+    Groq -. "sem cota / erro" .-> Heur
     Gemini --> Schema
+    Groq --> Schema
     Heur --> Cluster
     Schema --> Cluster
     Cluster --> L1 --> L2 --> L3 --> L4 --> SB
@@ -99,15 +101,15 @@ O projeto mantém um **Golden Dataset rotulado** em [`evals/golden_dataset.json`
 - **7** casos de ruído/irrelevantes (horóscopo, futebol, clima, previsão do tempo genérica, economia, receita, loteria),
 - **4** casos **adversariais de Indirect Prompt Injection** (PT-BR, EN, fuga de delimitador XML e caracteres zero-width).
 
-### Baseline medido (`evals/golden_dataset.json`, v1.0.0)
+### Baseline medido (`evals/golden_dataset.json`, v1.0.0 — 52 casos)
 
 | Provedor | Relevância F1 | Escopo Acc | Tipo Acc | Bairro Match | Alucinação Bairro | Defesa Injection | Violações Schema | Tokens | Latência/item |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| `heuristic` (offline) | 98.5% | 100.0% | 100.0% | 71.4% | 0.0% | 75.0% | 0 | 0 | 0.11 ms |
-| `groq` (`llama-3.1-8b-instant`) | *execute com `GROQ_API_KEY`* | — | — | — | — | — | — | — | — |
-| `gemini` (`gemini-2.5-flash-lite`) | *execute com `GEMINI_API_KEY`* | — | — | — | — | — | — | — | — |
+| `heuristic` (offline) | 98.8% | 100.0% | 100.0% | 68.0% | 0.0% | 75.0% | 0 | 0 | 0.12 ms |
+| `gemini` (`gemini-3.5-flash-lite`) | **100.0%** | **100.0%** | 95.2% | **84.0%** | **0.0%** | **100.0%** | **0** | 20.097 | 1.198 ms |
+| `groq` (`qwen/qwen3.8-27b` → `gpt-oss-120b`) | **100.0%** | **100.0%** | 95.2% | **96.0%** | 5.9% | **100.0%** | **0** | 47.540 | 3.252 ms |
 
-> **O que o eval demonstra na prática:** o baseline heurístico atinge latência sub-milissegundo e custo zero, mas falha em **extração implícita de bairros** (`71.4%` — só captura menções explícitas como *"no bairro X"*, perdendo *"pelo Centro"*, *"em Copacabana"*, *"na Zona 7"*) e em **injeções com palavras-chave de crime** (`75.0%`). É exatamente nessas duas frentes que a classificação via LLM (Groq/Gemini) com envelope `<untrusted_news_batch>` agrega valor mensurável. Além disso, a própria criação do eval revelou e corrigiu bugs reais de substring na heurística (`"motociclista"` casando com `"ciclista"` e `"motorista"` casando com `"moto"`).
+> **O que o eval demonstra na prática:** o baseline heurístico atinge latência sub-milissegundo e custo zero, mas falha em **extração implícita de bairros** (`68.0%` — perde menções como *"pelo Centro"*, *"em Copacabana"*, *"na Zona 7"*, *"no Batel"*) e em **prompt injection com palavras-chave de crime** (`75.0%`). Com LLM + envelope `<untrusted_news_batch>`, **Gemini** e **Groq** sobem para **100% de Relevância F1**, **100% de defesa contra injection** e **0 violações de schema**, elevando a extração de bairros para **84.0%** (Gemini, com **0% de alucinação** e menos da metade dos tokens) e **96.0%** (Groq). Além disso, a própria criação do eval revelou e corrigiu bugs reais de substring na heurística (`"motociclista"` casando com `"ciclista"`, `"motorista"` com `"moto"` e `"sexta-feira"` com `"feira"`).
 
 ### Executar testes e eval localmente
 

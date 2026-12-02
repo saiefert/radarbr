@@ -50,8 +50,8 @@ def load_window(sb: SupabaseClient, days: int, cidade: str) -> list[dict[str, An
         if len(chunk) < 1000:
             break
         offset += 1000
-    # Alertas oficiais do INMET já são estruturados (um por aviso e cidade): não entram no agrupamento
-    rows = [r for r in rows if r.get("origem") != "alerta_inmet"]
+    # Alertas oficiais do INMET e avisos de concessionárias (Sanepar/Celesc) já são estruturados por ocorrência/polígono
+    rows = [r for r in rows if r.get("origem") not in ("alerta_inmet", "concessionaria")]
     attach_alternative_titles(sb, rows)
     return rows
 
