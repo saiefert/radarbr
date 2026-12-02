@@ -9,10 +9,14 @@
   function resolveApiBase() {
     const fromQuery = (URL_PARAMS.get("api") || "").trim();
     const fromGlobal = typeof window.RADARBR_CONFIG?.apiBase === "string" ? window.RADARBR_CONFIG.apiBase.trim() : "";
+    if (fromQuery || fromGlobal) return (fromQuery || fromGlobal).replace(/\/+$/, "");
+    const host = String(window.location.hostname || "").toLowerCase();
+    if (host === "localhost" || host === "127.0.0.1" || host === "[::1]") {
+      return "";
+    }
     const metaEl = document.querySelector('meta[name="radarbr-api-base"]');
     const fromMeta = metaEl ? String(metaEl.getAttribute("content") || "").trim() : "";
-    const chosen = fromQuery || fromGlobal || fromMeta;
-    return chosen ? chosen.replace(/\/+$/, "") : "";
+    return fromMeta ? fromMeta.replace(/\/+$/, "") : "";
   }
 
   const API_BASE = resolveApiBase();
