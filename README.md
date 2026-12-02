@@ -7,7 +7,7 @@
 **O problema:** informações sobre segurança, trânsito, falta de água/energia, alertas de tempestade e eventos ficam espalhadas em centenas de portais locais — muitas vezes com a mesma ocorrência repetida em 8 sites diferentes e sem mapa por bairro.  
 **O que o RadarBR faz:** transforma notícias locais, mapas oficiais de concessionárias e avisos do INMET em um **mapa urbano em tempo real por cidade e bairro**, pensado para moradores acompanharem o que acontece perto de casa e para demonstrar um pipeline completo de **Engenharia de IA + Dados Geoespaciais a custo zero em produção** (Python stdlib, GitHub Actions, LLMs no plano gratuito, Supabase + PostGIS e Cloudflare Workers).
 
-> **Site no ar:** [radarbr.josmar-saiefert.workers.dev](https://radarbr.josmar-saiefert.workers.dev/)
+> **Site no ar:** [radarbr.org](https://radarbr.org/)
 
 ![RadarBR — Mapa interativo em tempo real](assets/img/preview.png)
 
