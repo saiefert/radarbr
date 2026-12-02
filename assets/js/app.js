@@ -392,6 +392,7 @@
     // Tempo (Open-Meteo): atual ao vivo + previsão gravada a cada 6h
     weather: null,
     weatherSlug: "",
+    climateCardExpanded: false,
 
     timeWindow: "0",
     dateFrom: "",
@@ -409,6 +410,7 @@
   let neighborhoodLabelLayer = null;
   let selectedBairroLayer = null;
   let overviewLayer = null;
+  let climateAlertLayer = null;
   // Single point layer: only the active domain is ever rendered (no mixing)
   let pointLayer = null;
   const pointMarkers = new Map();
@@ -459,6 +461,7 @@
     togglePointsBtn: document.getElementById("togglePointsBtn"),
     toggleBairrosBtn: document.getElementById("toggleBairrosBtn"),
     mapBairroBanner: document.getElementById("mapBairroBanner"),
+    mapClimateCard: document.getElementById("mapClimateCard"),
 
     leftPanel: document.getElementById("leftPanel"),
     leftPanelTotal: document.getElementById("leftPanelTotal"),
@@ -1547,6 +1550,7 @@
     selectedBairroLayer = L.layerGroup().addTo(map);
     neighborhoodLabelLayer = L.layerGroup().addTo(map);
     overviewLayer = L.layerGroup().addTo(map);
+    climateAlertLayer = L.layerGroup().addTo(map);
     pointLayer = L.layerGroup().addTo(map);
 
     map.on("zoomend", () => {
@@ -2135,14 +2139,207 @@
 
   function clearRadarMapLayers() {
     if (overviewLayer) overviewLayer.clearLayers();
+    if (climateAlertLayer) climateAlertLayer.clearLayers();
     if (pointLayer) pointLayer.clearLayers();
     pointMarkers.clear();
+  }
+
+  function isCityWideClimateAlert(item) {
+    return Boolean(item && item.kind === "clima" && item.origem === "alerta_inmet");
+  }
+
+  function getInmetSeverity(item) {
+    const t = normalizeText(item?.titulo || "");
+    if (t.includes("grande perigo") || item?.gravidade === "fatal") {
+      return { level: 3, label: "Grande Perigo", short: "Vermelho", color: "#dc2626", bg: "#fef2f2" };
+    }
+    if (t.includes("perigo potencial")) {
+      return { level: 1, label: "Perigo Potencial", short: "Amarelo", color: "#ca8a04", bg: "#fefce8" };
+    }
+    if (t.includes("perigo") || item?.gravidade === "grave") {
+      return { level: 2, label: "Perigo", short: "Laranja", color: "#ea580c", bg: "#fff7ed" };
+    }
+    return { level: 1, label: "Perigo Potencial", short: "Amarelo", color: "#ca8a04", bg: "#fefce8" };
+  }
+
+  function estimateCityHaloRadiusMeters() {
+    const center = state.cityGeo?.centro || state.cityMeta?.centro;
+    if (!center) return 9000;
+    let maxDistKm = 0;
+    for (const p of officialPolygonIndex) {
+      if (!p?.bbox) continue;
+      const [minLng, minLat, maxLng, maxLat] = p.bbox;
+      const d1 = haversineKm(center.lat, center.lng, minLat, minLng);
+      const d2 = haversineKm(center.lat, center.lng, maxLat, maxLng);
+      maxDistKm = Math.max(maxDistKm, d1, d2);
+    }
+    if (maxDistKm >= 4) {
+      return Math.round(Math.max(6500, Math.min(maxDistKm * 820, 15000)));
+    }
+    return 9000;
+  }
+
+  function formatClimateValidity(item) {
+    const fmtDate = (isoDate) => {
+      if (!isoDate || !/^\d{4}-\d{2}-\d{2}$/.test(isoDate)) return "";
+      const [, m, d] = isoDate.split("-");
+      return `${d}/${m}`;
+    };
+    const startD = fmtDate(item.data);
+    const endD = fmtDate(item.dataFim);
+    const endH = item.horaFim || "";
+    if (endD && endD !== startD) return `até ${endD}${endH ? ` ${endH}` : ""}`;
+    if (endD && endH) return `até ${endD} ${endH}`;
+    if (startD && item.hora) return `${startD} · ${item.hora}`;
+    return startD || "";
+  }
+
+  function hideClimateCard() {
+    if (!el.mapClimateCard) return;
+    el.mapClimateCard.hidden = true;
+    el.mapClimateCard.innerHTML = "";
+  }
+
+  function renderClimateCityVisuals(inmetAlerts, localizedCount) {
+    if (climateAlertLayer) climateAlertLayer.clearLayers();
+    if (!inmetAlerts.length || state.cityMeta?.overview || state.cityMeta?.national || state.activeDomainTab !== "clima") {
+      hideClimateCard();
+      return;
+    }
+
+    const sorted = [...inmetAlerts].sort((a, b) => {
+      const sa = getInmetSeverity(a).level;
+      const sb = getInmetSeverity(b).level;
+      if (sb !== sa) return sb - sa;
+      return (b.timestampMs || 0) - (a.timestampMs || 0);
+    });
+    const top = sorted[0];
+    const topSev = getInmetSeverity(top);
+    const topMeta = getTypeMeta("clima", top.tipo);
+    const extraCount = sorted.length - 1;
+    const cleanTitle = String(top.titulo || "")
+      .replace(/^Aviso de\s+/i, "")
+      .replace(/\s*·\s*(Grande Perigo|Perigo Potencial|Perigo)\s*\(INMET\)\s*$/i, "")
+      .trim();
+    const validity = formatClimateValidity(top);
+
+    // 1. Véu atmosférico suave sobre a cidade + emblema único clicável no centro (substitui pinos empilhados)
+    const center = state.cityGeo?.centro || state.cityMeta?.centro;
+    if (map && climateAlertLayer && center && Number.isFinite(Number(center.lat)) && Number.isFinite(Number(center.lng))) {
+      const lat = Number(center.lat);
+      const lng = Number(center.lng);
+      const radius = estimateCityHaloRadiusMeters();
+      L.circle([lat, lng], {
+        radius,
+        color: topSev.color,
+        weight: 1.6,
+        opacity: 0.5,
+        dashArray: "6 6",
+        fillColor: topSev.color,
+        fillOpacity: 0.08,
+        interactive: false,
+      }).addTo(climateAlertLayer);
+
+      const badgeIcon = L.divIcon({
+        className: "climate-city-badge-wrap",
+        html: `
+          <div class="climate-city-badge" style="--sev-color:${topSev.color}" title="Clique para ver ${sorted.length === 1 ? "o aviso oficial do INMET" : `os ${sorted.length} avisos oficiais do INMET`}">
+            <span class="climate-city-badge__ico">${topMeta.icon}</span>
+            <span class="climate-city-badge__txt">
+              <strong>INMET · ${escapeHtml(topSev.label)}</strong>
+              <small>${escapeHtml(cleanTitle || topMeta.label)}${extraCount > 0 ? ` · +${extraCount}` : ""}</small>
+            </span>
+          </div>
+        `,
+        iconSize: [0, 0],
+      });
+      const badgeMarker = L.marker([lat, lng], { icon: badgeIcon, zIndexOffset: 185 }).addTo(climateAlertLayer);
+      badgeMarker.on("click", () => {
+        state.climateCardExpanded = !state.climateCardExpanded;
+        renderClimateCityVisuals(sorted, localizedCount);
+      });
+    }
+
+    // 2. Card flutuante oficial no topo-centro do mapa
+    if (!el.mapClimateCard) return;
+    const expanded = Boolean(state.climateCardExpanded);
+    const pointSummary =
+      localizedCount > 0
+        ? `Toda a cidade · ${localizedCount} ${localizedCount === 1 ? "ponto no mapa" : "pontos no mapa"}`
+        : "Abrange toda a cidade · sem pontos isolados";
+    const toggleLabel = expanded
+      ? "Fechar"
+      : extraCount > 0
+      ? `+${extraCount} ${extraCount === 1 ? "aviso" : "avisos"}`
+      : "Detalhes";
+
+    el.mapClimateCard.style.setProperty("--sev-color", topSev.color);
+    el.mapClimateCard.style.setProperty("--sev-bg", topSev.bg);
+    el.mapClimateCard.classList.toggle("map-climate-card--below-banner", Boolean(state.selectedBairro));
+    el.mapClimateCard.hidden = false;
+
+    const listHtml = expanded
+      ? `
+        <div class="map-climate-card__body">
+          ${sorted
+            .map((al) => {
+              const sev = getInmetSeverity(al);
+              const val = formatClimateValidity(al);
+              const desc = (al.descricao || "").trim();
+              const shortDesc = desc.length > 180 ? `${desc.slice(0, 178).trim()}…` : desc;
+              return `
+                <div class="map-climate-item" style="--item-sev:${sev.color}">
+                  <div class="map-climate-item__top">
+                    <span class="map-climate-item__sev">${escapeHtml(sev.short)} · ${escapeHtml(sev.label)}</span>
+                    ${val ? `<span class="map-climate-item__time">${escapeHtml(val)}</span>` : ""}
+                  </div>
+                  <div class="map-climate-item__title">${escapeHtml(al.titulo)}</div>
+                  ${shortDesc ? `<p class="map-climate-item__desc">${escapeHtml(shortDesc)}</p>` : ""}
+                  ${al.link ? `<a class="map-climate-item__link" href="${escapeHtml(al.link)}" target="_blank" rel="noopener noreferrer">Abrir aviso oficial no INMET ↗</a>` : ""}
+                </div>
+              `;
+            })
+            .join("")}
+          <div class="map-climate-card__foot">
+            <span>Fonte: INMET · área urbana inteira</span>
+            <button type="button" class="map-climate-card__wx-btn" id="climateCardOpenWxBtn">Ver previsão</button>
+          </div>
+        </div>
+      `
+      : "";
+
+    el.mapClimateCard.innerHTML = `
+      <button type="button" class="map-climate-card__head" id="climateCardToggleBtn" aria-expanded="${expanded}">
+        <span class="map-climate-card__ico">${topMeta.icon}</span>
+        <span class="map-climate-card__main">
+          <span class="map-climate-card__kicker">INMET · ${escapeHtml(topSev.label)}${validity ? ` · ${escapeHtml(validity)}` : ""}</span>
+          <span class="map-climate-card__title">${escapeHtml(cleanTitle || top.titulo)}</span>
+          <span class="map-climate-card__sub">${escapeHtml(pointSummary)}</span>
+        </span>
+        <span class="map-climate-card__toggle">${escapeHtml(toggleLabel)}</span>
+      </button>
+      ${listHtml}
+    `;
+
+    if (!el.mapClimateCard.dataset.bound) {
+      el.mapClimateCard.dataset.bound = "1";
+      L.DomEvent.disableClickPropagation(el.mapClimateCard);
+      L.DomEvent.disableScrollPropagation(el.mapClimateCard);
+    }
+    document.getElementById("climateCardToggleBtn")?.addEventListener("click", () => {
+      state.climateCardExpanded = !state.climateCardExpanded;
+      renderClimateCityVisuals(sorted, localizedCount);
+    });
+    document.getElementById("climateCardOpenWxBtn")?.addEventListener("click", () => {
+      openWeatherModal();
+    });
   }
 
   function renderRadarMapLayers() {
     if (!map) return;
     clearRadarMapLayers();
     if (state.cityMeta?.overview) {
+      hideClimateCard();
       if (neighborhoodLayer) neighborhoodLayer.clearLayers();
       if (selectedBairroLayer) selectedBairroLayer.clearLayers();
       if (neighborhoodLabelLayer) neighborhoodLabelLayer.clearLayers();
@@ -2154,14 +2351,24 @@
       renderNationalOverviewLayer({ excludeSlug: state.currentCitySlug });
     }
 
+    const dom = getActiveDomain();
+    const allItems = getReportItems({ ignoreBairro: true });
+    const inmetAlerts = dom.kind === "clima" ? allItems.filter(isCityWideClimateAlert) : [];
+    const pinItems = dom.kind === "clima" ? allItems.filter((it) => !isCityWideClimateAlert(it)) : allItems;
+
+    if (dom.kind === "clima" && !state.cityMeta?.national) {
+      renderClimateCityVisuals(inmetAlerts, pinItems.length);
+    } else {
+      hideClimateCard();
+    }
+
     if (!state.showPointsLayer) return;
 
     const hasSelBairro = Boolean(state.selectedBairro);
-    const dom = getActiveDomain();
     const isForward = FORWARD_KINDS.has(dom.kind);
 
-    // Only the active layer is drawn. Points outside the selected neighborhood stay visible but dimmed for context.
-    for (const it of getReportItems({ ignoreBairro: true })) {
+    // Only localized items become map pins; city-wide INMET alerts use the atmospheric halo + official alert card.
+    for (const it of pinItems) {
       const meta = getTypeMeta(it.kind, it.tipo);
       const approxCls =
         it.precisao === "rua" ? "" : it.precisao === "cidade" ? "radar-pin--approx radar-pin--cidade" : "radar-pin--approx";
@@ -2209,7 +2416,9 @@
 
     const pts = [];
     if (preferPoints) {
-      getReportItems().forEach((it) => pts.push([it.displayLat, it.displayLng]));
+      getReportItems()
+        .filter((it) => !isCityWideClimateAlert(it))
+        .forEach((it) => pts.push([it.displayLat, it.displayLng]));
     }
     if (pts.length >= 2) {
       map.fitBounds(L.latLngBounds(pts), {
@@ -2230,6 +2439,20 @@
   }
 
   function focusEventOnMap(kind, id) {
+    // Aviso oficial INMET (cidade inteira): abre o card oficial em vez de tentar focar um pino no centro
+    const climateItem = kind === "clima" ? (state.clima || []).find((x) => x.id === id) : null;
+    if (climateItem && isCityWideClimateAlert(climateItem)) {
+      state.climateCardExpanded = true;
+      if (kind !== state.activeDomainTab) setActiveDomain(kind);
+      else refreshRadarViews();
+      if (!isDesktop()) switchMobileTab("mapa");
+      const c = state.cityGeo?.centro || state.cityMeta?.centro;
+      if (map && c) {
+        markProgrammaticMove(700);
+        map.flyTo([Number(c.lat), Number(c.lng)], Math.min(Math.max(map.getZoom(), 11), 12), { duration: 0.45 });
+      }
+      return;
+    }
     let target = kind === state.activeDomainTab ? pointMarkers.get(id) : null;
     if (!target) {
       state.focusedTypes.clear();
@@ -2944,11 +3167,16 @@
           item.fontesExtras > 0
             ? `<span class="news-row__sources">${item.fontesExtras + 1} fontes</span>`
             : "";
-        const originPill = buildOriginBadgeHtml(item);
+        const isInmet = isCityWideClimateAlert(item);
+        const inmetSev = isInmet ? getInmetSeverity(item) : null;
+        const originPill = isInmet
+          ? `<span class="inmet-sev-tag" style="--item-sev:${inmetSev.color}">INMET · ${escapeHtml(inmetSev.label)}</span>`
+          : buildOriginBadgeHtml(item);
+        const icoBg = isInmet ? inmetSev.color : meta.color;
 
         return `
           <article class="news-row" data-evt-kind="${item.kind}" data-evt-id="${escapeHtml(item.id)}" role="listitem">
-            <span class="news-row__ico" style="background:${meta.color}">${meta.icon}</span>
+            <span class="news-row__ico" style="background:${icoBg}">${meta.icon}</span>
             <div class="news-row__body">
               <div class="news-row__head">
                 <span class="news-row__cat">${escapeHtml(meta.label)}</span>
@@ -2958,7 +3186,9 @@
               <h3 class="news-row__title">${escapeHtml(item.titulo)}</h3>
               <div class="news-row__meta">
                 ${
-                  (item.afetados || []).length > 1
+                  isInmet
+                    ? `<span class="news-row__loc">Toda a cidade${formatClimateValidity(item) ? ` · ${escapeHtml(formatClimateValidity(item))}` : ""}</span>`
+                    : (item.afetados || []).length > 1
                     ? `<span class="news-row__loc" title="${escapeHtml(item.afetados.map((a) => a.label).join(", "))}">${item.afetados.length} bairros afetados</span>`
                     : item.bairroNorm
                     ? `<button type="button" class="news-row__loc-btn" data-card-bairro="${escapeHtml(item.bairroNorm)}" data-card-bairro-label="${escapeHtml(item.bairroOficial || item.bairro)}" title="Filtrar bairro ${escapeHtml(item.bairroOficial || item.bairro)}">${escapeHtml(locParts.join(" · ") || item.bairroOficial || item.bairro)}</button>`
@@ -3563,7 +3793,17 @@
       return;
     }
     const prec = { rua: 0, bairro: 0, cidade: 0 };
-    for (const it of getReportItems({ ignoreBairro: true })) prec[it.precisao in prec ? it.precisao : "bairro"]++;
+    let inmetCount = 0;
+    for (const it of getReportItems({ ignoreBairro: true })) {
+      if (isCityWideClimateAlert(it)) {
+        inmetCount += 1;
+        continue;
+      }
+      prec[it.precisao in prec ? it.precisao : "bairro"]++;
+    }
+    const inmetNote = inmetCount
+      ? `<p class="map-legend__note">${inmetCount} ${inmetCount === 1 ? "aviso oficial do INMET aparece" : "avisos oficiais do INMET aparecem"} no card e no halo da cidade (não como pinos).</p>`
+      : "";
 
     el.mapLegend.innerHTML = `
       ${head}
@@ -3579,6 +3819,7 @@
             prec.cidade
           )}
         </ul>
+        ${inmetNote}
       </div>`;
   }
 
@@ -3647,6 +3888,7 @@
     const cityObj = state.cities.find((c) => c.slug === slug) || state.cities[0];
     if (!cityObj) return;
 
+    if (state.currentCitySlug !== cityObj.slug) state.climateCardExpanded = false;
     state.currentCitySlug = cityObj.slug;
     state.cityMeta = cityObj;
     document.title = cityObj.overview

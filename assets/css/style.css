@@ -1138,6 +1138,224 @@ body[data-tab="relatorios"] .map-stage {
 }
 .map-bairro-banner__btn:hover { background: var(--surface-soft); }
 
+/* Map Official Climate Alert Card (Hybrid Option 1 + 2: INMET city-wide alerts) */
+.map-climate-card {
+  --sev-color: #ea580c;
+  --sev-bg: #fff7ed;
+  position: absolute;
+  top: calc(104px + var(--safe-top));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 22;
+  width: min(440px, calc(100% - 24px));
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.97);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid color-mix(in srgb, var(--sev-color) 32%, rgba(15, 23, 42, 0.12));
+  box-shadow: 0 10px 28px rgba(15, 23, 42, 0.14), 0 0 0 1px color-mix(in srgb, var(--sev-color) 12%, transparent);
+  overflow: hidden;
+}
+.map-climate-card--below-banner { top: calc(162px + var(--safe-top)); }
+.map-climate-card__head {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 11px;
+  border: 0;
+  border-left: 4px solid var(--sev-color);
+  background: linear-gradient(90deg, color-mix(in srgb, var(--sev-color) 9%, #ffffff) 0%, #ffffff 55%);
+  text-align: left;
+}
+.map-climate-card__ico {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: var(--sev-color);
+  color: #fff;
+  display: grid;
+  place-items: center;
+  flex: none;
+  box-shadow: 0 3px 10px color-mix(in srgb, var(--sev-color) 35%, transparent);
+}
+.map-climate-card__ico svg { width: 19px; height: 19px; }
+.map-climate-card__main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.map-climate-card__kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--sev-color);
+}
+.map-climate-card__title {
+  font-size: 12.5px;
+  font-weight: 800;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.map-climate-card__sub {
+  font-size: 11px;
+  color: var(--ink-subtle);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.map-climate-card__toggle {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--sev-color) 32%, var(--border));
+  background: var(--sev-bg);
+  color: var(--sev-color);
+  font-size: 11px;
+  font-weight: 800;
+}
+.map-climate-card__body {
+  border-top: 1px solid var(--border);
+  padding: 10px 12px 11px;
+  max-height: 290px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  background: #ffffff;
+}
+.map-climate-item {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--item-sev, #ca8a04);
+  background: var(--bg);
+}
+.map-climate-item__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.map-climate-item__sev {
+  font-size: 10px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--item-sev, #ca8a04);
+}
+.map-climate-item__time {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--ink-subtle);
+  font-variant-numeric: tabular-nums;
+}
+.map-climate-item__title { font-size: 12px; font-weight: 800; color: var(--ink); line-height: 1.3; }
+.map-climate-item__desc { font-size: 11px; color: var(--ink-muted); line-height: 1.38; margin: 0; }
+.map-climate-item__link {
+  align-self: flex-start;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--item-sev, #0369a1);
+  text-decoration: none;
+}
+.map-climate-item__link:hover { text-decoration: underline; }
+.map-climate-card__foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 4px;
+  font-size: 11px;
+  color: var(--ink-subtle);
+}
+.map-climate-card__wx-btn {
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--ink);
+  border-radius: 8px;
+  padding: 4px 10px;
+  font-size: 11px;
+  font-weight: 700;
+}
+.map-climate-card__wx-btn:hover { background: var(--surface-soft); }
+
+/* Single Weather Emblem Marker anchored on the city (Option 2 touch) */
+.climate-city-badge-wrap { background: transparent; border: 0; }
+.climate-city-badge {
+  --sev-color: #ea580c;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 11px 6px 7px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.92);
+  color: #f8fafc;
+  border: 2px solid var(--sev-color);
+  box-shadow: 0 6px 20px rgba(15, 23, 42, 0.28), 0 0 0 5px color-mix(in srgb, var(--sev-color) 22%, transparent);
+  transform: translate(-50%, -50%);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: transform 0.14s ease, box-shadow 0.14s ease;
+}
+.climate-city-badge:hover {
+  transform: translate(-50%, -50%) scale(1.05);
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.34), 0 0 0 7px color-mix(in srgb, var(--sev-color) 28%, transparent);
+}
+.climate-city-badge__ico {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: var(--sev-color);
+  color: #fff;
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+.climate-city-badge__ico svg { width: 15px; height: 15px; }
+.climate-city-badge__txt {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.15;
+}
+.climate-city-badge__txt strong { font-size: 11.5px; font-weight: 800; color: #fff; }
+.climate-city-badge__txt small { font-size: 10px; font-weight: 600; color: #cbd5e1; }
+
+.inmet-sev-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 800;
+  background: color-mix(in srgb, var(--item-sev, #ca8a04) 14%, transparent);
+  color: var(--item-sev, #ca8a04);
+}
+.map-legend__note {
+  margin: 8px 0 0;
+  padding-top: 7px;
+  border-top: 1px solid var(--border);
+  font-size: 10.5px;
+  line-height: 1.35;
+  color: var(--ink-subtle);
+}
+
 /* Neighborhood Map Badges & Tooltips */
 .bairro-badge-wrap { background: transparent; border: 0; }
 .bairro-map-badge {
@@ -1682,6 +1900,8 @@ body[data-tab="relatorios"] .map-stage {
   .map-toggles { top: 14px; left: 14px; }
   body.is-left-collapsed .map-toggles { left: 136px; }
   .map-bairro-banner { top: 14px; }
+  .map-climate-card { top: 14px; }
+  .map-climate-card--below-banner { top: 72px; }
 
   .map-fabs, .mobile-status-strip, .bottom-nav { display: none !important; }
 
