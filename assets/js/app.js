@@ -348,7 +348,7 @@
     leftPanelCollapsed: false,
 
     cities: [],
-    currentCitySlug: "campo-grande-ms",
+    currentCitySlug: "brasil",
     cityMeta: null,
     cityGeo: null,
     basemap: "clean",
@@ -377,6 +377,8 @@
     climaFeed: null,
     clima: [],
     overviewCities: [],
+    overviewUpdatedAt: "",
+    overviewLoadedDays: 0,
     loadedWindowDays: 30,
 
     // Tempo (Open-Meteo): atual ao vivo + previsão gravada a cada 6h
@@ -404,9 +406,32 @@
   const pointMarkers = new Map();
   let officialPolygonIndex = [];
 
-  const el = {
-    cityComboValue: document.getElementById("cityComboValue"),
+  // Zoom progressivo (estilo livecrimemap): Brasil (<=5) -> Municípios (6..9) -> Pins da cidade (>=10)
+  const ZOOM_STATE_MAX = 5;
+  const ZOOM_DRILL_IN = 10;
+  const ZOOM_DRILL_OUT = 8;
+  let programmaticMoveUntil = 0;
+  let zoomPanTimer = null;
+  let autoDrillInFlight = false;
 
+  function markProgrammaticMove(ms = 900) {
+    programmaticMoveUntil = Math.max(programmaticMoveUntil, Date.now() + ms);
+  }
+  function isProgrammaticMove() {
+    return Date.now() < programmaticMoveUntil;
+  }
+  function haversineKm(lat1, lng1, lat2, lng2) {
+    const rad = Math.PI / 180;
+    const dLat = (lat2 - lat1) * rad;
+    const dLng = (lng2 - lng1) * rad;
+    const a =
+      Math.sin(dLat / 2) ** 2 +
+      Math.cos(lat1 * rad) * Math.cos(lat2 * rad) * Math.sin(dLng / 2) ** 2;
+    return 6371 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  }
+
+  const el = {
+    brandLink: document.querySelector(".brand"),
     refreshFeedBtn: document.getElementById("refreshFeedBtn"),
     feedStatus: document.getElementById("feedStatus"),
     feedStatusText: document.getElementById("feedStatusText"),
@@ -1472,8 +1497,8 @@
 
   // ==================== MAP ENGINE ====================
   function initMap() {
-    const center = state.cityGeo?.centro || state.cityMeta?.centro || { lat: -20.4697, lng: -54.6201 };
-    const zoom = state.cityGeo?.zoom || state.cityMeta?.zoom || 12;
+    const center = state.cityGeo?.centro || state.cityMeta?.centro || NATIONAL_OVERVIEW_CITY.centro;
+    const zoom = state.cityGeo?.zoom || state.cityMeta?.zoom || NATIONAL_OVERVIEW_CITY.zoom;
 
     map = L.map("map", {
       center: [center.lat, center.lng],
@@ -1520,7 +1545,135 @@
       if (state.cityMeta?.overview) {
         renderNationalOverviewLayer();
       }
+      scheduleViewportCitySync();
     });
+    map.on("moveend", () => {
+      if (state.cityMeta?.overview && map.getZoom() > ZOOM_STATE_MAX) {
+        renderNationalOverviewLayer();
+      }
+      scheduleViewportCitySync();
+    });
+  }
+
+  function ensureOverviewCityRegistered(c) {
+    const slug = c?.city_slug || c?.slug;
+    if (!slug) return "";
+    if (!state.cities.some((x) => x.slug === slug)) {
+      state.cities = sortCitiesByPopulation([
+        ...state.cities,
+        {
+          slug,
+          nome: c.nome,
+          uf: c.uf,
+          regiao: c.regiao || "",
+          rotulo: `${c.nome} — ${c.uf}`,
+          capital: Boolean(c.capital),
+          populacao: Number(c.populacao) || 0,
+          centro: { lat: Number(c.lat ?? c.centro?.lat), lng: Number(c.lng ?? c.centro?.lng) },
+          zoom: 12,
+          ativa: true,
+        },
+      ]);
+    }
+    return slug;
+  }
+
+  function findNearestCityForViewport(maxDistKm = 45) {
+    if (!map) return null;
+    const center = map.getCenter();
+    const bounds = map.getBounds().pad(0.15);
+    const pool = (state.overviewCities && state.overviewCities.length)
+      ? state.overviewCities
+      : state.cities.filter((c) => c && !c.national && !c.overview);
+
+    let best = null;
+    let bestScore = Infinity;
+    for (const c of pool) {
+      const lat = Number(c.lat ?? c.centro?.lat);
+      const lng = Number(c.lng ?? c.centro?.lng);
+      if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue;
+      if (!bounds.contains([lat, lng])) continue;
+      const dist = haversineKm(center.lat, center.lng, lat, lng);
+      if (dist > maxDistKm) continue;
+      const domCnt = getOverviewCount(c);
+      const anyCnt = Number(c.total) || domCnt;
+      // Prefere a cidade mais próxima do centro; entre vizinhas (<8 km), dá leve vantagem a quem tem mais casos
+      const score = dist - Math.min(anyCnt, 80) * 0.05;
+      if (score < bestScore) {
+        bestScore = score;
+        best = { city: c, dist };
+      }
+    }
+    return best;
+  }
+
+  function scheduleViewportCitySync() {
+    clearTimeout(zoomPanTimer);
+    zoomPanTimer = setTimeout(() => {
+      syncCityWithViewport();
+    }, 220);
+  }
+
+  async function syncCityWithViewport() {
+    if (!map || autoDrillInFlight || isProgrammaticMove()) return;
+    const zoom = map.getZoom();
+
+    // 1. No Brasil (gráficos de pizza): aproximou >= 10 -> abre automaticamente a cidade sob o mapa
+    if (state.cityMeta?.overview) {
+      if (zoom < ZOOM_DRILL_IN) return;
+      const hit = findNearestCityForViewport(45);
+      if (!hit) return;
+      const slug = ensureOverviewCityRegistered(hit.city);
+      if (!slug) return;
+      autoDrillInFlight = true;
+      try {
+        await loadCityData(slug, { silent: true, fit: false });
+      } finally {
+        autoDrillInFlight = false;
+      }
+      return;
+    }
+
+    // 2. Dentro de uma cidade: afastou <= 8 -> volta suavemente para os gráficos de pizza do Brasil
+    if (!state.cityMeta?.national) {
+      if (zoom <= ZOOM_DRILL_OUT) {
+        autoDrillInFlight = true;
+        try {
+          state.selectedBairro = "";
+          state.selectedBairroLabel = "";
+          syncBairroUrlParam();
+          await loadCityData(NATIONAL_OVERVIEW_CITY.slug, { silent: true, fit: false });
+        } finally {
+          autoDrillInFlight = false;
+        }
+        return;
+      }
+
+      // 3. Ainda bem aproximado (>= 10), mas arrastou para outra cidade vizinha
+      if (zoom >= ZOOM_DRILL_IN) {
+        const curCenter = state.cityGeo?.centro || state.cityMeta?.centro;
+        if (curCenter) {
+          const mapCenter = map.getCenter();
+          const distCur = haversineKm(mapCenter.lat, mapCenter.lng, Number(curCenter.lat), Number(curCenter.lng));
+          if (distCur > 35) {
+            const hit = findNearestCityForViewport(28);
+            const hitSlug = hit ? (hit.city.city_slug || hit.city.slug) : "";
+            if (hit && hitSlug && hitSlug !== state.currentCitySlug && hit.dist + 8 < distCur) {
+              ensureOverviewCityRegistered(hit.city);
+              autoDrillInFlight = true;
+              try {
+                state.selectedBairro = "";
+                state.selectedBairroLabel = "";
+                syncBairroUrlParam();
+                await loadCityData(hitSlug, { silent: true, fit: false });
+              } finally {
+                autoDrillInFlight = false;
+              }
+            }
+          }
+        }
+      }
+    }
   }
 
   // ==================== NATIONAL OVERVIEW (PROGRESSIVE ZOOM: UF -> CITY) ====================
@@ -1593,7 +1746,7 @@
     if (!rows.length) return;
     const dom = getActiveDomain();
 
-    if (zoom <= 5) {
+    if (zoom <= ZOOM_STATE_MAX) {
       // State-level aggregation (Brasil -> Estados)
       const byUf = new Map();
       for (const r of rows) {
@@ -1639,12 +1792,17 @@
         });
         const marker = L.marker([ufItem.lat, ufItem.lng], { icon, zIndexOffset: 200 + Math.min(ufItem.total, 200) }).addTo(overviewLayer);
         marker.on("click", () => {
+          markProgrammaticMove(700);
           map.flyTo([ufItem.lat, ufItem.lng], 7, { duration: 0.5 });
         });
       }
     } else {
-      // Municipality-level bubbles (Estado -> Municípios)
+      // Municipality-level bubbles (Estado -> Municípios), filtradas pela área visível para manter o mapa fluido
+      const bounds = map.getBounds().pad(0.25);
       for (const c of rows) {
+        const lat = Number(c.lat);
+        const lng = Number(c.lng);
+        if (!Number.isFinite(lat) || !Number.isFinite(lng) || !bounds.contains([lat, lng])) continue;
         const breakdown = getOverviewBreakdown(c);
         let total = 0;
         for (const n of breakdown.values()) total += n;
@@ -1663,29 +1821,10 @@
           `,
           iconSize: [0, 0],
         });
-        const marker = L.marker([Number(c.lat), Number(c.lng)], { icon, zIndexOffset: 240 }).addTo(overviewLayer);
+        const marker = L.marker([lat, lng], { icon, zIndexOffset: 240 }).addTo(overviewLayer);
         marker.on("click", () => {
-          const slug = c.city_slug || c.slug;
-          if (slug) {
-            if (!state.cities.some((x) => x.slug === slug)) {
-              state.cities = sortCitiesByPopulation([
-                ...state.cities,
-                {
-                  slug,
-                  nome: c.nome,
-                  uf: c.uf,
-                  regiao: c.regiao || "",
-                  rotulo: `${c.nome} — ${c.uf}`,
-                  capital: Boolean(c.capital),
-                  populacao: Number(c.populacao) || 0,
-                  centro: { lat: Number(c.lat), lng: Number(c.lng) },
-                  zoom: 12,
-                  ativa: true,
-                },
-              ]);
-            }
-            loadCityData(slug, { silent: false, fit: true });
-          }
+          const slug = ensureOverviewCityRegistered(c);
+          if (slug) loadCityData(slug, { silent: false, fit: true });
         });
       }
     }
@@ -2027,6 +2166,14 @@
   function fitMapToCity(preferPoints = true) {
     if (!map) return;
 
+    markProgrammaticMove(950);
+    if (state.cityMeta?.overview) {
+      map.flyTo([NATIONAL_OVERVIEW_CITY.centro.lat, NATIONAL_OVERVIEW_CITY.centro.lng], NATIONAL_OVERVIEW_CITY.zoom, {
+        duration: 0.45,
+      });
+      return;
+    }
+
     const pts = [];
     if (preferPoints) {
       getReportItems().forEach((it) => pts.push([it.displayLat, it.displayLng]));
@@ -2044,8 +2191,8 @@
       map.flyTo(pts[0], 14, { duration: 0.45 });
       return;
     }
-    const center = state.cityGeo?.centro || state.cityMeta?.centro || { lat: -20.4697, lng: -54.6201 };
-    const zoom = state.cityGeo?.zoom || state.cityMeta?.zoom || 12;
+    const center = state.cityGeo?.centro || state.cityMeta?.centro || NATIONAL_OVERVIEW_CITY.centro;
+    const zoom = state.cityGeo?.zoom || state.cityMeta?.zoom || NATIONAL_OVERVIEW_CITY.zoom;
     map.flyTo([center.lat, center.lng], zoom, { duration: 0.45 });
   }
 
@@ -2070,6 +2217,7 @@
   const RECENT_CITIES_KEY = "radarbr_recent_cities";
   const SUGGEST_ICONS = {
     city: `<svg class="search-suggest__ico" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M10 17.5s5.5-4.7 5.5-9.2a5.5 5.5 0 1 0-11 0c0 4.5 5.5 9.2 5.5 9.2z" stroke="currentColor" stroke-width="1.7"/><circle cx="10" cy="8.3" r="2" stroke="currentColor" stroke-width="1.6"/></svg>`,
+    uf: `<svg class="search-suggest__ico" viewBox="0 0 20 20" fill="none" aria-hidden="true"><circle cx="10" cy="10" r="7" stroke="currentColor" stroke-width="1.6"/><path d="M3.5 10h13M10 3a10 10 0 0 1 0 14M10 3a10 10 0 0 0 0 14" stroke="currentColor" stroke-width="1.4"/></svg>`,
     bairro: `<svg class="search-suggest__ico" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M4 5.5l4-1.5 4 1.5 4-1.5v10.5l-4 1.5-4-1.5-4 1.5V5.5z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M8 4v10.5M12 5.5V16" stroke="currentColor" stroke-width="1.6"/></svg>`,
     occ: `<svg class="search-suggest__ico" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M4 5h12M4 10h12M4 15h8" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>`,
   };
@@ -2147,8 +2295,24 @@
       return options;
     }
 
-    // Cidades: começa com o texto > tem ocorrências > mais populosa
+    // Estados (UF ou nome completo, ex.: "Paraná", "MS", "Bahia") e visão Brasil
     if (q.length >= 2) {
+      const ufHits = [];
+      if ("brasil".includes(q) && !state.cityMeta?.overview) {
+        ufHits.push({ type: "uf", uf: "BR", nome: "Brasil — Visão Nacional", lat: NATIONAL_OVERVIEW_CITY.centro.lat, lng: NATIONAL_OVERVIEW_CITY.centro.lng, zoom: NATIONAL_OVERVIEW_CITY.zoom, label: "Brasil — Visão Nacional", meta: "Mapa nacional", q });
+      }
+      for (const [uf, [nome, lat, lng]] of Object.entries(UF_META_FRONTEND)) {
+        const ufNorm = uf.toLowerCase();
+        const nomeNorm = normalizeText(nome);
+        if (ufNorm === q || nomeNorm.includes(q)) {
+          ufHits.push({ type: "uf", uf, nome, lat, lng, zoom: 7, label: `${nome} (${uf})`, meta: "Estado", q });
+        }
+      }
+      if (ufHits.length) {
+        options.push({ group: "Estados" });
+        for (const u of ufHits.slice(0, 4)) options.push(u);
+      }
+
       const bySlug = new Map();
       for (const c of [...state.cities, ...search.remote]) {
         if (c?.slug && !c.national && !bySlug.has(c.slug) && normalizeText(c.nome || "").includes(q)) bySlug.set(c.slug, c);
@@ -2240,6 +2404,24 @@
 
   function chooseSuggestion(opt) {
     if (!opt) return;
+    if (opt.type === "uf") {
+      closeSearchSuggest();
+      clearSearchQuery();
+      state.selectedBairro = "";
+      state.selectedBairroLabel = "";
+      syncBairroUrlParam();
+      const flyTarget = () => {
+        if (!map) return;
+        markProgrammaticMove(950);
+        map.flyTo([opt.lat, opt.lng], opt.zoom || 7, { duration: 0.5 });
+      };
+      if (state.cityMeta?.overview) {
+        flyTarget();
+      } else {
+        loadCityData(NATIONAL_OVERVIEW_CITY.slug, { silent: true, fit: false }).then(flyTarget);
+      }
+      return;
+    }
     if (opt.type === "city") {
       closeSearchSuggest();
       clearSearchQuery();
@@ -2284,7 +2466,10 @@
   // ==================== UNIFIED LEFT SIDEBAR RENDERING ====================
   function updateStatusPills() {
     const now = Date.now();
-    const timestamps = DOMAINS.map((d) => getFeedMetaByKind(d.kind)?.atualizado_em).filter((iso) => {
+    const rawTimestamps = state.cityMeta?.overview
+      ? [state.overviewUpdatedAt]
+      : DOMAINS.map((d) => getFeedMetaByKind(d.kind)?.atualizado_em);
+    const timestamps = rawTimestamps.filter((iso) => {
       const t = Date.parse(iso);
       return Number.isFinite(t) && t <= now + 60000;
     });
@@ -2293,11 +2478,13 @@
     if (el.feedStatusText) el.feedStatusText.textContent = statusLabel;
     if (el.mobileStatusText) el.mobileStatusText.textContent = statusLabel;
 
-    const visibleCount = getReportItems().length;
-    if (el.leftPanelTotal) el.leftPanelTotal.textContent = String(visibleCount);
-    if (el.openLeftCount) el.openLeftCount.textContent = String(visibleCount);
+    const visibleCount = state.cityMeta?.overview
+      ? (state.overviewCities || []).reduce((s, c) => s + getOverviewCount(c), 0)
+      : getReportItems().length;
+    if (el.leftPanelTotal) el.leftPanelTotal.textContent = visibleCount.toLocaleString("pt-BR");
+    if (el.openLeftCount) el.openLeftCount.textContent = visibleCount.toLocaleString("pt-BR");
     if (el.navReportsCount) {
-      el.navReportsCount.textContent = String(visibleCount);
+      el.navReportsCount.textContent = visibleCount.toLocaleString("pt-BR");
       el.navReportsCount.hidden = visibleCount === 0;
     }
   }
@@ -2351,28 +2538,52 @@
 
   function renderLeftActiveBar() {
     if (!el.leftActiveBar) return;
-    if (!state.selectedBairro) {
+    const inCity = Boolean(state.cityMeta && !state.cityMeta.overview);
+    if (!inCity && !state.selectedBairro) {
       el.leftActiveBar.hidden = true;
       el.leftActiveBar.innerHTML = "";
       renderMapBairroBanner();
       return;
     }
 
-    const label = state.selectedBairroLabel || state.selectedBairro;
-    el.leftActiveBar.hidden = false;
-    el.leftActiveBar.innerHTML = `
-      <div class="bairro-active-box">
-        <span class="bairro-active-box__pin" aria-hidden="true">
-          <svg viewBox="0 0 20 20" fill="none"><path d="M10 17s5-4.3 5-8.5a5 5 0 1 0-10 0C5 12.7 10 17 10 17z" stroke="currentColor" stroke-width="1.7"/><circle cx="10" cy="8.5" r="1.8" stroke="currentColor" stroke-width="1.5"/></svg>
-        </span>
-        <div class="bairro-active-box__txt">
-          <strong>Só ${escapeHtml(label)}</strong>
-          <span>O mapa mostra tudo</span>
+    const parts = [];
+    if (inCity) {
+      const cityLabel = state.cityMeta.rotulo || `${state.cityMeta.nome} — ${state.cityMeta.uf}`;
+      parts.push(`
+        <div class="city-context-bar">
+          <button type="button" class="city-context-bar__back" id="backToBrasilBtn" title="Voltar para visão nacional">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M10 3.5L5.5 8 10 12.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            Brasil
+          </button>
+          <span class="city-context-bar__name">${escapeHtml(cityLabel)}</span>
         </div>
-        <button type="button" class="bairro-active-box__btn" id="clearBairroTextBtn">Mostrar tudo</button>
-      </div>
-    `;
+      `);
+    }
+    if (state.selectedBairro) {
+      const label = state.selectedBairroLabel || state.selectedBairro;
+      parts.push(`
+        <div class="bairro-active-box">
+          <span class="bairro-active-box__pin" aria-hidden="true">
+            <svg viewBox="0 0 20 20" fill="none"><path d="M10 17s5-4.3 5-8.5a5 5 0 1 0-10 0C5 12.7 10 17 10 17z" stroke="currentColor" stroke-width="1.7"/><circle cx="10" cy="8.5" r="1.8" stroke="currentColor" stroke-width="1.5"/></svg>
+          </span>
+          <div class="bairro-active-box__txt">
+            <strong>Só ${escapeHtml(label)}</strong>
+            <span>O mapa mostra tudo</span>
+          </div>
+          <button type="button" class="bairro-active-box__btn" id="clearBairroTextBtn">Mostrar tudo</button>
+        </div>
+      `);
+    }
 
+    el.leftActiveBar.hidden = false;
+    el.leftActiveBar.innerHTML = parts.join("");
+
+    document.getElementById("backToBrasilBtn")?.addEventListener("click", () => {
+      state.selectedBairro = "";
+      state.selectedBairroLabel = "";
+      syncBairroUrlParam();
+      loadCityData(NATIONAL_OVERVIEW_CITY.slug, { silent: true, fit: true });
+    });
     document.getElementById("clearBairroTextBtn")?.addEventListener("click", () => selectBairro("", "", { fly: true }));
     renderMapBairroBanner();
   }
@@ -2443,26 +2654,31 @@
   // Compact 2-column category grid with single-click toggle-switch behavior
   function renderCategoryPanel() {
     if (!el.catPanel) return;
-    if (state.cityMeta?.overview) {
-      el.catPanel.innerHTML = `
-        ${buildDomainSwitcherHtml((k) => (state.overviewCities || []).reduce((s, c) => s + getOverviewCount(c, k), 0))}
-        <div class="overview-hint">
-          <strong>Visão Nacional · Zoom Progressivo</strong>
-          <span>Aproxime o mapa para expandir Estados em Municípios ou clique em qualquer cidade abaixo.</span>
-        </div>
-      `;
-      bindDomainSwitcher();
-      return;
-    }
-    const isNational = Boolean(state.cityMeta?.national);
+    const isOverview = Boolean(state.cityMeta?.overview);
+    const isNational = Boolean(state.cityMeta?.national && !isOverview);
     if (isNational) state.activeDomainTab = "crimes";
 
     const kind = state.activeDomainTab;
     const catalog = getCatalogByKind(kind);
     const allMeta = Object.values(catalog);
-    const baseList = filterItems(getSourceByKind(kind), { kind, ignoreTypes: true });
     const counts = {};
-    for (const it of baseList) counts[it.tipo] = (counts[it.tipo] || 0) + 1;
+    if (isOverview) {
+      const dom = getDomain(kind);
+      for (const row of state.overviewCities || []) {
+        const tipos = row?.tipos;
+        if (!tipos || typeof tipos !== "object") continue;
+        for (const [key, n] of Object.entries(tipos)) {
+          const sep = key.indexOf(":");
+          if (key.slice(0, sep) !== dom.escopo) continue;
+          const meta = getTypeMeta(kind, key.slice(sep + 1));
+          const tipo = meta?.id || dom.fallback;
+          counts[tipo] = (counts[tipo] || 0) + (Number(n) || 0);
+        }
+      }
+    } else {
+      const baseList = filterItems(getSourceByKind(kind), { kind, ignoreTypes: true });
+      for (const it of baseList) counts[it.tipo] = (counts[it.tipo] || 0) + 1;
+    }
 
     const focusActive = hasTypeFocus();
     const statusText = state.noneSelected
@@ -2474,7 +2690,18 @@
     // Domain counts ignore the category focus (so the user sees what each layer holds) but respect time/search/precision
     const domainTabsHtml = isNational
       ? ""
+      : isOverview
+      ? buildDomainSwitcherHtml((k) =>
+          (state.overviewCities || []).reduce((s, c) => s + (Number(c?.[k]) || 0), 0)
+        )
       : buildDomainSwitcherHtml((k) => filterItems(getSourceByKind(k), { kind: k, ignoreTypes: true }).length);
+
+    const overviewHintHtml = isOverview
+      ? `<div class="overview-hint">
+          <strong>Brasil · Zoom Progressivo</strong>
+          <span>Aproxime o mapa para abrir os pontos de cada cidade ou busque por cidade/estado acima.</span>
+        </div>`
+      : "";
 
     const chevSvg = `<svg class="cat-head__chev ${state.categoriesCollapsed ? "is-collapsed" : ""}" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M4 10l4-4 4 4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 
@@ -2510,6 +2737,7 @@
 
     el.catPanel.innerHTML = `
       ${domainTabsHtml}
+      ${overviewHintHtml}
       <div class="cat-head">
         <div class="cat-head__left">
           <strong class="cat-head__title">Categorias</strong>
@@ -3370,17 +3598,31 @@
     }
   }
 
-  async function loadCityData(slug, { silent = false, fit = true } = {}) {
+  function getRequestedOverviewDays() {
+    if (state.timeWindow === "6h" || state.timeWindow === "24h") return 1;
+    if (state.timeWindow === "3d") return 3;
+    if (state.timeWindow === "7d") return 7;
+    if (state.timeWindow === "30d") return 30;
+    return 90;
+  }
+
+  async function loadCityData(slug, { silent = false, fit = true, forceOverview = false } = {}) {
     const cityObj = state.cities.find((c) => c.slug === slug) || state.cities[0];
     if (!cityObj) return;
 
     state.currentCitySlug = cityObj.slug;
     state.cityMeta = cityObj;
-    if (el.cityComboValue) el.cityComboValue.textContent = cityObj.rotulo || `${cityObj.nome} — ${cityObj.uf}`;
-    document.title = `RadarBR — ${cityObj.rotulo || cityObj.nome}`;
+    document.title = cityObj.overview
+      ? "RadarBR — Radar Urbano por Cidade & Bairro"
+      : `RadarBR — ${cityObj.rotulo || cityObj.nome}`;
 
     const nextUrl = new URL(window.location.href);
-    nextUrl.searchParams.set("cidade", cityObj.slug);
+    if (cityObj.overview) {
+      nextUrl.searchParams.delete("cidade");
+      nextUrl.searchParams.delete("bairro");
+    } else {
+      nextUrl.searchParams.set("cidade", cityObj.slug);
+    }
     window.history.replaceState({}, "", nextUrl);
 
     el.refreshFeedBtn.classList.add("is-spinning");
@@ -3395,7 +3637,11 @@
       let servicosJson = null;
       let climaJson = null;
 
-      const reqDays = state.timeWindow === "90d" || state.timeWindow === "0" ? 90 : 30;
+      const reqDays = cityObj.overview
+        ? getRequestedOverviewDays()
+        : state.timeWindow === "90d" || state.timeWindow === "0"
+        ? 90
+        : 30;
       state.loadedWindowDays = reqDays;
 
       if (cityObj.overview) {
@@ -3407,8 +3653,12 @@
           zoom: cityObj.zoom,
           bairros: {},
         };
-        const ov = await fetchJsonSafe(`${API_BASE}/api/overview?days=${reqDays}`);
-        state.overviewCities = Array.isArray(ov?.cidades) ? ov.cidades : [];
+        if (forceOverview || !state.overviewCities.length || state.overviewLoadedDays !== reqDays) {
+          const ov = await fetchJsonSafe(`${API_BASE}/api/overview?days=${reqDays}`);
+          state.overviewCities = Array.isArray(ov?.cidades) ? ov.cidades : [];
+          state.overviewUpdatedAt = ov?.atualizado_em || state.overviewUpdatedAt || "";
+          state.overviewLoadedDays = reqDays;
+        }
         crimesJson = null;
         eventsJson = null;
         trafficJson = null;
@@ -3472,8 +3722,19 @@
   }
 
   function bindEvents() {
+    if (el.brandLink) {
+      el.brandLink.addEventListener("click", (e) => {
+        if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+        e.preventDefault();
+        state.selectedBairro = "";
+        state.selectedBairroLabel = "";
+        syncBairroUrlParam();
+        loadCityData(NATIONAL_OVERVIEW_CITY.slug, { silent: true, fit: true });
+      });
+    }
+
     el.refreshFeedBtn.addEventListener("click", () => {
-      loadCityData(state.currentCitySlug, { silent: false, fit: false });
+      loadCityData(state.currentCitySlug, { silent: false, fit: false, forceOverview: true });
     });
 
     // Unified search box inside left sidebar: filtra o feed e sugere cidades/bairros
@@ -3637,18 +3898,22 @@
         [NATIONAL_OVERVIEW_CITY, NATIONAL_PF_CITY, ...localCities]
       );
 
-      const requestedSlug = URL_PARAMS.get("cidade");
-      const initialSlug = state.cities.some((c) => c.slug === requestedSlug)
-        ? requestedSlug
-        : registry.cidade_padrao && localCities.some((c) => c.slug === registry.cidade_padrao)
-        ? registry.cidade_padrao
-        : localCities[0].slug;
+      const requestedSlug = (URL_PARAMS.get("cidade") || "").trim().toLowerCase();
+      if (requestedSlug && !state.cities.some((c) => c.slug === requestedSlug)) {
+        const probe = await fetchJsonSafe(`${API_BASE}/api/cities?q=${encodeURIComponent(requestedSlug.replace(/-/g, " ").replace(/\s+[a-z]{2}$/, ""))}&limit=20`);
+        const found = (probe?.cidades || []).find((c) => c.slug === requestedSlug);
+        if (found) state.cities = sortCitiesByPopulation([...state.cities, found]);
+      }
+      const initialSlug =
+        requestedSlug && state.cities.some((c) => c.slug === requestedSlug)
+          ? requestedSlug
+          : NATIONAL_OVERVIEW_CITY.slug;
 
       await loadCityData(initialSlug, { silent: true, fit: true });
 
       setInterval(() => {
         if (!document.hidden) {
-          loadCityData(state.currentCitySlug, { silent: true, fit: false });
+          loadCityData(state.currentCitySlug, { silent: true, fit: false, forceOverview: true });
         }
       }, AUTO_REFRESH_MS);
     } catch (err) {

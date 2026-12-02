@@ -57,25 +57,15 @@
       </span>
     </a>
 
-    <!-- Cidade atual (a troca de cidade é feita pela busca unificada da barra lateral) -->
+    <!-- Ações rápidas da barra superior (a troca de cidade/estado é pelo zoom ou pela busca lateral) -->
     <div class="city-bar">
-      <div class="city-combo" id="cityCombo">
-        <div class="city-combo__trigger city-combo__trigger--static" role="status" aria-live="polite" aria-label="Cidade atual">
-          <svg class="ico city-combo__pin" viewBox="0 0 20 20" fill="none" aria-hidden="true">
-            <path d="M10 17.5s5.5-4.7 5.5-9.2a5.5 5.5 0 1 0-11 0c0 4.5 5.5 9.2 5.5 9.2z" stroke="currentColor" stroke-width="1.7"/>
-            <circle cx="10" cy="8.3" r="2" stroke="currentColor" stroke-width="1.6"/>
-          </svg>
-          <span class="city-combo__value" id="cityComboValue">Campo Grande — MS</span>
-        </div>
-      </div>
-
       <button type="button" class="icon-pill-btn" id="refreshFeedBtn" title="Verificar atualizações agora" aria-label="Atualizar dados">
         <svg class="ico" viewBox="0 0 20 20" fill="none" aria-hidden="true">
           <path d="M16.2 10a6.2 6.2 0 1 1-1.6-4.2M16.2 3.8v2.9h-2.9" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
         </svg>
       </button>
 
-      <!-- Tempo agora (Open-Meteo): clique abre períodos, próximos dias e avisos do INMET -->
+      <!-- Tempo agora (Open-Meteo): aparece quando uma cidade está aberta -->
       <button type="button" class="weather-pill" id="weatherPill" hidden aria-haspopup="dialog" title="Tempo agora e previsão">
         <span class="weather-pill__ico" id="weatherPillIco" aria-hidden="true"></span>
         <strong class="weather-pill__temp" id="weatherPillTemp">--°</strong>
@@ -106,7 +96,7 @@
                 <circle cx="9" cy="9" r="5.8" stroke="currentColor" stroke-width="1.7"/>
                 <path d="M13.5 13.5L17 17" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
               </svg>
-              <input id="reportSearchInput" type="search" placeholder="Buscar cidade, bairro ou ocorrência…" autocomplete="off" enterkeyhint="search" role="combobox" aria-expanded="false" aria-controls="searchSuggest" aria-autocomplete="list">
+              <input id="reportSearchInput" type="search" placeholder="Buscar cidade, estado, bairro ou ocorrência…" autocomplete="off" enterkeyhint="search" role="combobox" aria-expanded="false" aria-controls="searchSuggest" aria-autocomplete="list">
               <button id="clearReportSearchBtn" class="sidebar-search__clear" type="button" hidden aria-label="Limpar busca">×</button>
             </label>
             <div class="search-suggest" id="searchSuggest" role="listbox" aria-label="Sugestões de busca" hidden></div>

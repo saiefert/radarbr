@@ -532,19 +532,26 @@ async function handleOverview(request, env, ctx, url) {
   const uf = (url.searchParams.get("uf") || "").trim().toUpperCase().replace(/[^A-Z]/g, "").slice(0, 2);
 
   return withEdgeCache(request, ctx, 600, async () => {
-    const rows = await sbFetch(env, "/rest/v1/rpc/get_national_overview", {
-      method: "POST",
-      body: {
-        p_days: days,
-        p_escopo: escopo,
-        p_uf: uf || null,
-      },
-    });
+    const [rows, runs] = await Promise.all([
+      sbFetch(env, "/rest/v1/rpc/get_national_overview", {
+        method: "POST",
+        body: {
+          p_days: days,
+          p_escopo: escopo,
+          p_uf: uf || null,
+        },
+      }),
+      sbFetch(
+        env,
+        "/rest/v1/ingestion_runs?select=finished_at,started_at&status=in.(ok,partial)&order=finished_at.desc.nullslast,started_at.desc&limit=1"
+      ).catch(() => []),
+    ]);
 
+    const lastRunIso = runs?.[0]?.finished_at || runs?.[0]?.started_at || new Date().toISOString();
     return jsonResponse(
       {
         ok: true,
-        atualizado_em: new Date().toISOString(),
+        atualizado_em: lastRunIso,
         janela_dias: days,
         escopo,
         uf: uf || null,
