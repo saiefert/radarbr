@@ -21,7 +21,7 @@ CLAUDE.local.md
 tests/
 evals/
 __pycache__/
-pyproject.toml
+ruff.toml
 eslint.config.mjs
 .ruff_cache/
 .git-blame-ignore-revs

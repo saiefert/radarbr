@@ -21,7 +21,7 @@ jobs:
           python-version: "3.12"
 
       # Lint com versões fixadas: uma versão nova com regras novas não quebra o build de surpresa
-      - name: Lint e formato do Python (Ruff, regras em pyproject.toml)
+      - name: Lint e formato do Python (Ruff, regras em ruff.toml)
         run: |
           python -m pip install --quiet ruff==0.17.6
           ruff check scripts tests

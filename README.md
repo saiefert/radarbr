@@ -113,7 +113,7 @@ O projeto mantém um **Golden Dataset rotulado** em [`evals/golden_dataset.json`
 
 ```bash
 # 0. Lint (o CI roda os dois com estas versões): Python com Ruff, JavaScript com ESLint
-uvx ruff@0.17.6 check scripts tests          # --fix corrige o que dá sozinho; regras em pyproject.toml
+uvx ruff@0.17.6 check scripts tests          # --fix corrige o que dá sozinho; regras em ruff.toml
 uvx ruff@0.17.6 format scripts tests         # formata o Python (o CI confere com --check)
 npx --yes eslint@10.16.0 assets/js worker    # regras em eslint.config.mjs
 
@@ -159,7 +159,7 @@ RadarBR/
 │   ├── worker.js                        # Cloudflare Worker (API pública, Edge Cache, Cron trigger e /api/ingest)
 │   └── wrangler.toml                    # Configuração do Worker (só a API)
 ├── wrangler.jsonc                       # Worker + site no mesmo endereço (usado pelo `npx wrangler dev` na raiz)
-├── pyproject.toml                     # Regras do lint do Python (Ruff)
+├── ruff.toml                          # Regras do lint do Python (Ruff)
 ├── eslint.config.mjs                    # Regras do lint do JavaScript (ESLint)
 ├── .dev.vars.example                    # Modelo de variáveis locais (sem segredos) -> copie para .dev.vars
 ├── supabase/
