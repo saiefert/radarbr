@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>RadarBR — Radar Urbano por Cidade &amp; Bairro</title>
-  <meta name="description" content="Mapa interativo em tempo real com segurança, trânsito, eventos, serviços essenciais, alertas de clima e estatísticas por bairro nas cidades do Brasil.">
+  <meta name="description" content="Mapa interativo em tempo real com segurança, trânsito, eventos, serviços essenciais, clima, vagas de emprego e estatísticas por bairro nas cidades do Brasil.">
   <link rel="canonical" href="https://radarbr.josmar-saiefert.workers.dev/">
   <meta property="og:type" content="website">
   <meta property="og:locale" content="pt_BR">
@@ -177,6 +177,9 @@
 
       <!-- Map top-right official INMET weather alert card (replaces stacked center pins in Clima) -->
       <aside class="map-climate-card" id="mapClimateCard" aria-label="Avisos meteorológicos oficiais" hidden></aside>
+
+      <!-- Map top-right city-wide / unlocalized jobs card (replaces stacked center pins in Empregos) -->
+      <aside class="map-climate-card map-jobs-card" id="mapJobsCard" aria-label="Vagas na cidade sem local definido" hidden></aside>
 
       <!-- Mobile floating update pill -->
       <button type="button" class="mobile-status-strip" id="mobileStatusStrip" title="Ver status dos robôs">

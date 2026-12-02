@@ -1,0 +1,55 @@
+name: RadarBR — Coleta Diária de Empregos
+
+on:
+  schedule:
+    - cron: "15 11,22 * * *"
+  workflow_dispatch:
+    inputs:
+      cidade:
+        description: "Slug opcional de uma cidade (vazio = cidades monitoradas 100k+ hab.)"
+        required: false
+        default: ""
+      max_google_calls:
+        description: "Trava máxima de chamadas Google Places nesta execução"
+        required: false
+        default: "40"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: radarbr-ingest-jobs
+  cancel-in-progress: false
+
+jobs:
+  ingest-empregos:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout repositório
+        uses: actions/checkout@v4
+
+      - name: Configurar Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Executar coleta de Empregos (sem LLM + trava Google Places)
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          GOOGLE_MAPS_API_KEY: ${{ secrets.GOOGLE_MAPS_API_KEY }}
+          GOOGLE_GEO_MONTHLY_LIMIT: "3500"
+        run: |
+          MAX_G="${{ inputs.max_google_calls || '40' }}"
+          if [ -n "${{ inputs.cidade }}" ]; then
+            python scripts/ingest_jobs.py \
+              --cidade "${{ inputs.cidade }}" \
+              --max-google-calls "$MAX_G" \
+              --worker-name "gha-empregos-manual"
+          else
+            python scripts/ingest_jobs.py \
+              --min-pop 100000 \
+              --max-google-calls "$MAX_G" \
+              --worker-name "gha-empregos-daily"
+          fi

@@ -73,7 +73,7 @@ CREATE TABLE IF NOT EXISTS public.sources (
   id                    BIGSERIAL PRIMARY KEY,
   city_slug             TEXT REFERENCES public.cities(slug) ON DELETE CASCADE, -- NULL para fontes nacionais (PF/PRF)
   nome                  TEXT NOT NULL,
-  escopo                TEXT NOT NULL CHECK (escopo IN ('local', 'pc', 'pm', 'ssp', 'pf', 'prf', 'cultura', 'esporte', 'prefeitura', 'energia', 'agua', 'defesa_civil', 'obras')),
+  escopo                TEXT NOT NULL CHECK (escopo IN ('local', 'pc', 'pm', 'ssp', 'pf', 'prf', 'cultura', 'esporte', 'prefeitura', 'energia', 'agua', 'defesa_civil', 'obras', 'emprego')),
   tipo_coleta           TEXT NOT NULL CHECK (tipo_coleta IN ('rss', 'gnews_rss', 'html', 'ckan', 'xlsx', 'csv', 'json_api', 'playwright')),
   url                   TEXT NOT NULL,
   config_json           JSONB NOT NULL DEFAULT '{}'::jsonb,
@@ -97,7 +97,7 @@ CREATE INDEX IF NOT EXISTS idx_sources_escopo ON public.sources (escopo) WHERE a
 CREATE TABLE IF NOT EXISTS public.occurrences (
   id                TEXT PRIMARY KEY, -- Slug estável ou UUID
   city_slug         TEXT REFERENCES public.cities(slug) ON DELETE SET NULL, -- Pode ser NULL se operação PF abranger o Brasil inteiro
-  escopo            TEXT NOT NULL DEFAULT 'crime' CHECK (escopo IN ('crime', 'evento', 'transito', 'servicos', 'clima')),
+  escopo            TEXT NOT NULL DEFAULT 'crime' CHECK (escopo IN ('crime', 'evento', 'transito', 'servicos', 'clima', 'emprego')),
   esfera            TEXT NOT NULL DEFAULT 'municipal' CHECK (esfera IN ('municipal', 'estadual', 'federal')),
   tipo              TEXT NOT NULL, -- Categorias de crime, evento (show_musica, teatro_standup, esporte_corrida, festival_feira, ...) ou trânsito
   titulo            TEXT NOT NULL,
@@ -123,7 +123,7 @@ CREATE TABLE IF NOT EXISTS public.occurrences (
   geo_fonte         TEXT NOT NULL DEFAULT 'manual' CHECK (geo_fonte IN ('cache', 'ibge', 'osm', 'google', 'ssp_oficial', 'manual')),
 
   -- Metadados e procedência
-  origem            TEXT NOT NULL DEFAULT 'midia' CHECK (origem IN ('midia', 'nota_policial', 'microdado_ssp', 'agenda_oficial', 'alerta_inmet', 'concessionaria')),
+  origem            TEXT NOT NULL DEFAULT 'midia' CHECK (origem IN ('midia', 'nota_policial', 'microdado_ssp', 'agenda_oficial', 'alerta_inmet', 'concessionaria', 'portal_empregos')),
   gratuito          BOOLEAN, -- Relevante para escopo='evento'
   gravidade         TEXT CHECK (gravidade IS NULL OR gravidade IN ('fatal', 'grave', 'leve', 'sem_vitimas')), -- Relevante para escopo='transito'
   fonte_principal   TEXT NOT NULL DEFAULT '',
@@ -147,6 +147,10 @@ ALTER TABLE public.occurrences ADD COLUMN IF NOT EXISTS area_json JSONB;
 CREATE INDEX IF NOT EXISTS idx_occ_eventos_ativos
   ON public.occurrences (city_slug, data_fim_local, data_local)
   WHERE escopo = 'evento';
+
+CREATE INDEX IF NOT EXISTS idx_occ_empregos_ativos
+  ON public.occurrences (city_slug, data_fim_local, data_hora_utc DESC)
+  WHERE escopo = 'emprego';
 
 CREATE INDEX IF NOT EXISTS idx_occ_federal_dt
   ON public.occurrences (data_hora_utc DESC)
@@ -270,11 +274,14 @@ CREATE TABLE IF NOT EXISTS public.geocode_cache (
   lng               DOUBLE PRECISION NOT NULL,
   precisao          TEXT NOT NULL CHECK (precisao IN ('rua', 'bairro', 'cidade')),
   provider          TEXT NOT NULL CHECK (provider IN ('ibge', 'osm', 'google', 'manual')),
-  location_type     TEXT, -- Ex.: ROOFTOP, RANGE_INTERPOLATED, GEOMETRIC_CENTER, APPROXIMATE
+  location_type     TEXT, -- Ex.: ROOFTOP, RANGE_INTERPOLATED, GEOMETRIC_CENTER, APPROXIMATE, PLACES_PRO, NOT_FOUND
+  endereco_formatado TEXT, -- Endereço retornado pelo Places/Geocoding para reuso sem nova chamada
   hits              INTEGER NOT NULL DEFAULT 1,
   created_at        TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at        TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+ALTER TABLE public.geocode_cache ADD COLUMN IF NOT EXISTS endereco_formatado TEXT;
 
 CREATE INDEX IF NOT EXISTS idx_geocode_cache_city ON public.geocode_cache (city_slug);
 CREATE INDEX IF NOT EXISTS idx_geocode_cache_provider_month ON public.geocode_cache (provider, created_at DESC);
@@ -286,7 +293,7 @@ CREATE TABLE IF NOT EXISTS public.ingestion_runs (
   run_id            UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   worker_name       TEXT NOT NULL, -- Ex.: "gha-crimes-sudeste", "gha-eventos-all", "local-bot-pc"
   regiao            TEXT,
-  escopo            TEXT NOT NULL DEFAULT 'crime' CHECK (escopo IN ('crime', 'evento', 'transito', 'servicos', 'clima', 'pf', 'ssp', 'mixed')),
+  escopo            TEXT NOT NULL DEFAULT 'crime' CHECK (escopo IN ('crime', 'evento', 'transito', 'servicos', 'clima', 'emprego', 'pf', 'ssp', 'mixed')),
   status            TEXT NOT NULL DEFAULT 'running' CHECK (status IN ('running', 'ok', 'partial', 'error')),
   started_at        TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   finished_at       TIMESTAMPTZ,
@@ -325,24 +332,24 @@ CREATE TABLE IF NOT EXISTS public.weather_forecasts (
 
 CREATE INDEX IF NOT EXISTS idx_weather_city_latest ON public.weather_forecasts (city_slug, gerado_em DESC);
 
--- Migração idempotente de CHECK constraints para projetos Supabase existentes (Entrega C)
+-- Migração idempotente de CHECK constraints para projetos Supabase existentes (Entrega C + Empregos)
 DO $$
 BEGIN
   ALTER TABLE public.sources DROP CONSTRAINT IF EXISTS sources_escopo_check;
   ALTER TABLE public.sources ADD CONSTRAINT sources_escopo_check
-    CHECK (escopo IN ('local', 'pc', 'pm', 'ssp', 'pf', 'prf', 'cultura', 'esporte', 'prefeitura', 'energia', 'agua', 'defesa_civil', 'obras'));
+    CHECK (escopo IN ('local', 'pc', 'pm', 'ssp', 'pf', 'prf', 'cultura', 'esporte', 'prefeitura', 'energia', 'agua', 'defesa_civil', 'obras', 'emprego'));
 
   ALTER TABLE public.occurrences DROP CONSTRAINT IF EXISTS occurrences_escopo_check;
   ALTER TABLE public.occurrences ADD CONSTRAINT occurrences_escopo_check
-    CHECK (escopo IN ('crime', 'evento', 'transito', 'servicos', 'clima'));
+    CHECK (escopo IN ('crime', 'evento', 'transito', 'servicos', 'clima', 'emprego'));
 
   ALTER TABLE public.occurrences DROP CONSTRAINT IF EXISTS occurrences_origem_check;
   ALTER TABLE public.occurrences ADD CONSTRAINT occurrences_origem_check
-    CHECK (origem IN ('midia', 'nota_policial', 'microdado_ssp', 'agenda_oficial', 'alerta_inmet', 'concessionaria'));
+    CHECK (origem IN ('midia', 'nota_policial', 'microdado_ssp', 'agenda_oficial', 'alerta_inmet', 'concessionaria', 'portal_empregos'));
 
   ALTER TABLE public.ingestion_runs DROP CONSTRAINT IF EXISTS ingestion_runs_escopo_check;
   ALTER TABLE public.ingestion_runs ADD CONSTRAINT ingestion_runs_escopo_check
-    CHECK (escopo IN ('crime', 'evento', 'transito', 'servicos', 'clima', 'pf', 'ssp', 'mixed'));
+    CHECK (escopo IN ('crime', 'evento', 'transito', 'servicos', 'clima', 'emprego', 'pf', 'ssp', 'mixed'));
 END $$;
 
 -- ----------------------------------------------------------------------------
@@ -398,7 +405,8 @@ RETURNS TABLE (
   fontes_extras     INTEGER,
   fontes_json       JSONB,
   bairros_afetados  TEXT[],
-  area_json         JSONB
+  area_json         JSONB,
+  extra_json        JSONB
 )
 LANGUAGE sql
 STABLE
@@ -438,17 +446,20 @@ AS $$
       WHERE s.occurrence_id = o.id AND s.link <> o.link_principal
     ), '[]'::jsonb) AS fontes_json,
     o.bairros_afetados,
-    o.area_json
+    o.area_json,
+    o.extra_json
   FROM public.occurrences o
   WHERE o.city_slug = p_city_slug
     AND o.escopo = p_escopo
     AND (
-      (p_escopo NOT IN ('evento', 'clima', 'servicos') AND o.data_hora_utc >= NOW() - make_interval(days => GREATEST(1, LEAST(p_days, 90))))
+      (p_escopo NOT IN ('evento', 'clima', 'servicos', 'emprego') AND o.data_hora_utc >= NOW() - make_interval(days => GREATEST(1, LEAST(p_days, 90))))
       OR
       (p_escopo IN ('evento', 'clima', 'servicos') AND (
         COALESCE(o.data_fim_local, o.data_local) >= CURRENT_DATE
         OR o.data_hora_utc >= NOW() - make_interval(days => GREATEST(1, LEAST(p_days, 90)))
       ))
+      OR
+      (p_escopo = 'emprego' AND COALESCE(o.data_fim_local, (o.data_local + INTERVAL '14 days')::date) >= CURRENT_DATE)
     )
   ORDER BY
     CASE WHEN p_escopo = 'evento' THEN 0 ELSE 1 END,
@@ -482,6 +493,7 @@ RETURNS TABLE (
   eventos     INTEGER,
   servicos    INTEGER,
   clima       INTEGER,
+  empregos    INTEGER,
   tipos       JSONB
 )
 LANGUAGE sql
@@ -492,7 +504,10 @@ AS $$
     SELECT o.city_slug, o.escopo, o.tipo, COUNT(*)::INTEGER AS n
     FROM public.occurrences o
     JOIN public.cities c ON c.slug = o.city_slug
-    WHERE o.data_hora_utc >= NOW() - make_interval(days => GREATEST(1, LEAST(p_days, 90)))
+    WHERE (
+        (o.escopo <> 'emprego' AND o.data_hora_utc >= NOW() - make_interval(days => GREATEST(1, LEAST(p_days, 90))))
+        OR (o.escopo = 'emprego' AND COALESCE(o.data_fim_local, (o.data_local + INTERVAL '14 days')::date) >= CURRENT_DATE)
+      )
       AND (p_escopo = 'all' OR o.escopo = p_escopo)
       AND (p_uf IS NULL OR p_uf = '' OR UPPER(c.uf) = UPPER(p_uf))
     GROUP BY o.city_slug, o.escopo, o.tipo
@@ -512,6 +527,7 @@ AS $$
     COALESCE(SUM(t.n) FILTER (WHERE t.escopo = 'evento'), 0)::INTEGER AS eventos,
     COALESCE(SUM(t.n) FILTER (WHERE t.escopo = 'servicos'), 0)::INTEGER AS servicos,
     COALESCE(SUM(t.n) FILTER (WHERE t.escopo = 'clima'), 0)::INTEGER AS clima,
+    COALESCE(SUM(t.n) FILTER (WHERE t.escopo = 'emprego'), 0)::INTEGER AS empregos,
     jsonb_object_agg(t.escopo || ':' || t.tipo, t.n) AS tipos
   FROM por_tipo t
   JOIN public.cities c ON c.slug = t.city_slug
@@ -535,6 +551,7 @@ RETURNS TABLE (
   eventos       INTEGER,
   servicos      INTEGER,
   clima         INTEGER,
+  empregos      INTEGER,
   street_exact  INTEGER
 )
 LANGUAGE sql
@@ -549,11 +566,15 @@ AS $$
     COUNT(*) FILTER (WHERE o.escopo = 'evento')::INTEGER AS eventos,
     COUNT(*) FILTER (WHERE o.escopo = 'servicos')::INTEGER AS servicos,
     COUNT(*) FILTER (WHERE o.escopo = 'clima')::INTEGER AS clima,
+    COUNT(*) FILTER (WHERE o.escopo = 'emprego')::INTEGER AS empregos,
     COUNT(*) FILTER (WHERE o.precisao = 'rua')::INTEGER AS street_exact
   FROM public.occurrences o
   WHERE o.city_slug = p_city_slug
     AND o.bairro <> ''
-    AND o.data_hora_utc >= NOW() - make_interval(days => GREATEST(1, LEAST(p_days, 90)))
+    AND (
+      (o.escopo <> 'emprego' AND o.data_hora_utc >= NOW() - make_interval(days => GREATEST(1, LEAST(p_days, 90))))
+      OR (o.escopo = 'emprego' AND COALESCE(o.data_fim_local, (o.data_local + INTERVAL '14 days')::date) >= CURRENT_DATE)
+    )
     AND (p_escopo = 'all' OR o.escopo = p_escopo)
   GROUP BY o.bairro
   ORDER BY COUNT(*) DESC, o.bairro ASC
@@ -569,8 +590,14 @@ DECLARE
   deleted_count INTEGER;
 BEGIN
   DELETE FROM public.occurrences
-  WHERE data_hora_utc < NOW() - make_interval(days => GREATEST(30, p_keep_days))
-    AND (escopo NOT IN ('evento', 'servicos', 'clima') OR COALESCE(data_fim_local, data_local) < CURRENT_DATE - INTERVAL '7 days');
+  WHERE (
+    escopo = 'emprego'
+    AND COALESCE(data_fim_local, (data_local + INTERVAL '14 days')::date) < CURRENT_DATE - INTERVAL '3 days'
+  ) OR (
+    escopo <> 'emprego'
+    AND data_hora_utc < NOW() - make_interval(days => GREATEST(30, p_keep_days))
+    AND (escopo NOT IN ('evento', 'servicos', 'clima') OR COALESCE(data_fim_local, data_local) < CURRENT_DATE - INTERVAL '7 days')
+  );
   GET DIAGNOSTICS deleted_count = ROW_COUNT;
   RETURN deleted_count;
 END;

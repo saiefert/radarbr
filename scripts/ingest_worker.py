@@ -1167,7 +1167,7 @@ def main() -> int:
     groq_key = "" if args.no_llm else get_env("GROQ_API_KEY", dev_vars)
     gemini_key = "" if args.no_llm else get_env("GEMINI_API_KEY", dev_vars)
     google_key = get_env("GOOGLE_MAPS_API_KEY", dev_vars)
-    google_cap = int(get_env("GOOGLE_GEO_MONTHLY_LIMIT", dev_vars, "8500"))
+    google_cap = int(get_env("GOOGLE_GEO_MONTHLY_LIMIT", dev_vars, "3500"))
 
     if not sb_url or not sb_key:
         print("Erro: defina SUPABASE_URL e SUPABASE_SERVICE_ROLE_KEY.", file=sys.stderr)

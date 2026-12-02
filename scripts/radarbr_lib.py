@@ -94,6 +94,18 @@ CLIMA_TYPES = {
     "outro_clima",
 }
 
+# Camada Empregos — 8 áreas consolidadas
+JOB_TYPES = {
+    "comercio_vendas",
+    "operacoes_logistica",
+    "adm_financas",
+    "atendimento_servicos",
+    "tecnologia_dados",
+    "saude",
+    "educacao_midia",
+    "outro_emprego",
+}
+
 # Tipo usado quando o classificador não reconhece a categoria dentro do escopo
 FALLBACK_TIPO_BY_ESCOPO = {
     "crime": "outro",
@@ -101,6 +113,7 @@ FALLBACK_TIPO_BY_ESCOPO = {
     "evento": "outro_evento",
     "servicos": "outro_servico",
     "clima": "outro_clima",
+    "emprego": "outro_emprego",
 }
 
 VALID_GRAVIDADES = {"fatal", "grave", "leve", "sem_vitimas"}
@@ -1987,26 +2000,127 @@ class LLMClassifier:
 # ---------------------------------------------------------------------------
 
 
+_NEGATIVE_CACHE_TYPES = {"NOT_FOUND", "MULTI_BRANCH"}
+_NEGATIVE_CACHE_TTL_DAYS = 30
+_COMPANY_STOPWORDS = {
+    "ltda",
+    "sa",
+    "me",
+    "epp",
+    "eireli",
+    "cia",
+    "companhia",
+    "brasil",
+    "br",
+    "grupo",
+    "empresa",
+    "empresas",
+    "comercio",
+    "servicos",
+    "servico",
+    "industria",
+    "solucoes",
+    "tecnologia",
+    "transportes",
+    "transporte",
+    "educacao",
+    "consultoria",
+    "assessoria",
+    "participacoes",
+    "holding",
+    "lojas",
+    "loja",
+    "rede",
+    "vagas",
+    "em",
+    "de",
+    "da",
+    "do",
+    "dos",
+    "das",
+    "e",
+    "ou",
+    "a",
+    "o",
+    "os",
+    "as",
+    "na",
+    "no",
+    "para",
+    "por",
+    "com",
+    "inc",
+    "llc",
+    "corp",
+}
+
+
+def _company_distinctive_tokens(name: str) -> list[str]:
+    norm = re.sub(r"[^a-z0-9]+", " ", normalize_text(name)).strip()
+    tokens = [t for t in norm.split() if len(t) >= 3 and t not in _COMPANY_STOPWORDS]
+    if tokens:
+        return tokens
+    # Fallback se todos os tokens forem curtos (ex.: "DB1", "C6")
+    return [t for t in norm.split() if len(t) >= 2 and t not in {"de", "da", "do", "em", "na", "no", "sa", "br"}]
+
+
+def _company_name_matches(query_company: str, candidate_name: str) -> bool:
+    """Confirma que o estabelecimento retornado pelo OSM/Google corresponde à empresa buscada."""
+    q_tokens = _company_distinctive_tokens(query_company)
+    if not q_tokens:
+        return False
+    cand_norm = re.sub(r"[^a-z0-9]+", " ", normalize_text(candidate_name)).strip()
+    if not cand_norm:
+        return False
+    cand_words = set(cand_norm.split())
+    # Match direto no primeiro token distintivo (marca principal) ou >=50% dos tokens distintivos
+    first_tok = q_tokens[0]
+    if first_tok in cand_words or (len(first_tok) >= 4 and first_tok in cand_norm):
+        return True
+    matched = sum(1 for t in q_tokens if t in cand_words or (len(t) >= 4 and t in cand_norm))
+    return matched >= max(1, (len(q_tokens) + 1) // 2)
+
+
+def _is_negative_cache_fresh(entry: dict[str, Any]) -> bool:
+    if str(entry.get("location_type") or "") not in _NEGATIVE_CACHE_TYPES:
+        return False
+    updated_raw = str(entry.get("updated_at") or "").strip()
+    if not updated_raw:
+        return True
+    try:
+        dt = datetime.fromisoformat(updated_raw.replace("Z", "+00:00"))
+        return (datetime.now(timezone.utc) - dt) <= timedelta(days=_NEGATIVE_CACHE_TTL_DAYS)
+    except Exception:
+        return True
+
+
 class LayeredGeocoder:
     def __init__(
         self,
         sb: SupabaseClient | None,
         google_api_key: str = "",
-        google_monthly_cap: int = 8500,
+        google_monthly_cap: int = 3500,
+        max_google_calls_per_run: int | None = None,
         enable_osm: bool = True,
         dry_run: bool = False,
     ) -> None:
         self.sb = sb
         self.google_api_key = google_api_key.strip()
         self.google_monthly_cap = google_monthly_cap
+        self.max_google_calls_per_run = max_google_calls_per_run
         self.enable_osm = enable_osm
         self.dry_run = dry_run
         self.google_calls_used = 0
+        self.google_places_calls_used = 0
+        self.osm_calls_used = 0
+        self.cache_hits = 0
+        self.negative_cache_hits = 0
         self._monthly_google_base: int | None = None
         self._last_osm_ts = 0.0
         self._cache_mem: dict[str, dict[str, Any]] = {}
         self._neighborhoods_by_city: dict[str, list[tuple[str, str, float, float]]] = {}
         self._street_indexes: dict[str, Any] = {}
+        self._supports_endereco_formatado = True
 
     def street_index(self, city_slug: str) -> Any:
         """Dicionário de logradouros/localidades do CNEFE 2022 da cidade (Storage do Supabase, bucket `cnefe`),
@@ -2082,20 +2196,32 @@ class LayeredGeocoder:
         entries.sort(key=lambda x: len(x[0]), reverse=True)
         self._neighborhoods_by_city[city_slug] = entries
 
-        cache_rows = self.sb.get_all(
-            f"/rest/v1/geocode_cache?select=query_hash,lat,lng,precisao,provider&city_slug=eq.{q}",
-            order="query_hash",
-        )
+        try:
+            cache_rows = self.sb.get_all(
+                f"/rest/v1/geocode_cache?select=query_hash,lat,lng,precisao,provider,location_type,endereco_formatado,updated_at&city_slug=eq.{q}",
+                order="query_hash",
+            )
+        except Exception:
+            self._supports_endereco_formatado = False
+            cache_rows = self.sb.get_all(
+                f"/rest/v1/geocode_cache?select=query_hash,lat,lng,precisao,provider,location_type,updated_at&city_slug=eq.{q}",
+                order="query_hash",
+            )
         for c in cache_rows:
             self._cache_mem[c["query_hash"]] = {
                 "lat": float(c["lat"]),
                 "lng": float(c["lng"]),
                 "precisao": c["precisao"],
                 "provider": c["provider"],
+                "location_type": str(c.get("location_type") or ""),
+                "endereco_formatado": str(c.get("endereco_formatado") or ""),
+                "updated_at": str(c.get("updated_at") or ""),
             }
 
     def _can_call_google(self) -> bool:
         if not self.google_api_key or self.dry_run:
+            return False
+        if self.max_google_calls_per_run is not None and self.google_calls_used >= self.max_google_calls_per_run:
             return False
         if self._monthly_google_base is None and self.sb:
             try:
@@ -2116,33 +2242,42 @@ class LayeredGeocoder:
         precisao: str,
         provider: str,
         location_type: str = "",
+        endereco_formatado: str = "",
     ) -> None:
+        now_iso = datetime.now(timezone.utc).isoformat()
         self._cache_mem[query_hash] = {
             "lat": lat,
             "lng": lng,
             "precisao": precisao,
             "provider": provider,
+            "location_type": location_type,
+            "endereco_formatado": endereco_formatado,
+            "updated_at": now_iso,
         }
         if self.sb and not self.dry_run:
+            row: dict[str, Any] = {
+                "query_hash": query_hash,
+                "city_slug": city_slug,
+                "query_normalizada": query_norm[:240],
+                "lat": lat,
+                "lng": lng,
+                "precisao": precisao,
+                "provider": provider,
+                "location_type": location_type[:60] or None,
+                "updated_at": now_iso,
+            }
+            if self._supports_endereco_formatado:
+                row["endereco_formatado"] = endereco_formatado[:260] or None
             try:
-                self.sb.upsert(
-                    "geocode_cache",
-                    "query_hash",
-                    [
-                        {
-                            "query_hash": query_hash,
-                            "city_slug": city_slug,
-                            "query_normalizada": query_norm[:240],
-                            "lat": lat,
-                            "lng": lng,
-                            "precisao": precisao,
-                            "provider": provider,
-                            "location_type": location_type[:60] or None,
-                        }
-                    ],
-                )
+                self.sb.upsert("geocode_cache", "query_hash", [row])
             except Exception:
-                pass
+                if "endereco_formatado" in row:
+                    self._supports_endereco_formatado = False
+                    row.pop("endereco_formatado", None)
+                    try:
+                        self.sb.upsert("geocode_cache", "query_hash", [row])
+                    except Exception:
+                        pass
 
     def _query_osm(self, query: str, city: dict[str, Any]) -> tuple[float, float] | None:
         if not self.enable_osm:
@@ -2203,6 +2338,194 @@ class LayeredGeocoder:
             return None
         return None
 
+    def _query_osm_place(self, query: str, city: dict[str, Any], company_name: str) -> tuple[float, float, str] | None:
+        """Busca estabelecimento/empresa no OSM (Nominatim gratuito), validando o nome retornado."""
+        if not self.enable_osm:
+            return None
+        elapsed = time.time() - self._last_osm_ts
+        if elapsed < 1.15:
+            time.sleep(1.15 - elapsed)
+        self._last_osm_ts = time.time()
+
+        params = {
+            "q": f"{query}, {city['nome']}, {city['uf']}, Brasil",
+            "format": "json",
+            "addressdetails": "1",
+            "limit": "3",
+            "countrycodes": "br",
+        }
+        bbox = city.get("bbox_json")
+        if isinstance(bbox, dict) and all(k in bbox for k in ("min_lng", "max_lat", "max_lng", "min_lat")):
+            params["viewbox"] = f"{bbox['min_lng']},{bbox['max_lat']},{bbox['max_lng']},{bbox['min_lat']}"
+            params["bounded"] = "1"
+
+        url = "https://nominatim.openstreetmap.org/search?" + urllib.parse.urlencode(params)
+        req = urllib.request.Request(url, headers={"User-Agent": DEFAULT_USER_AGENT})
+        try:
+            self.osm_calls_used += 1
+            with urllib.request.urlopen(req, timeout=12) as resp:
+                rows = json.loads(resp.read().decode("utf-8"))
+            if not isinstance(rows, list) or not rows:
+                return None
+            for row in rows:
+                osm_cls = str(row.get("class") or "")
+                osm_type = str(row.get("type") or "")
+                if osm_cls == "boundary" or osm_type in ("administrative", "city", "town", "municipality"):
+                    continue
+                cand_name = str(row.get("name") or row.get("display_name") or "")
+                if not _company_name_matches(company_name, cand_name):
+                    continue
+                lat, lng = float(row["lat"]), float(row["lon"])
+                if haversine_km(lat, lng, float(city["lat"]), float(city["lng"])) <= 35.0:
+                    addr_obj = row.get("address") if isinstance(row.get("address"), dict) else {}
+                    road = str(addr_obj.get("road") or "").strip()
+                    house = str(addr_obj.get("house_number") or "").strip()
+                    suburb = str(addr_obj.get("suburb") or addr_obj.get("neighbourhood") or "").strip()
+                    parts = [f"{road}, {house}" if road and house else road, suburb]
+                    formatted = " — ".join(p for p in parts if p)
+                    return lat, lng, formatted
+        except Exception:
+            return None
+        return None
+
+    def _query_google_places_company(
+        self, query: str, city: dict[str, Any], company_name: str, require_unique: bool = True
+    ) -> tuple[str, tuple[float, float, str] | None]:
+        """Places API (New) Text Search Pro com FieldMask mínimo (5.000 grátis/mês).
+        Retorna (status, (lat, lng, formatted_address) | None), onde status in {'ok', 'not_found', 'multi_branch', 'skipped'}.
+        """
+        if not self._can_call_google():
+            return "skipped", None
+        url = "https://places.googleapis.com/v1/places:searchText"
+        payload = {
+            "textQuery": f"{query}, {city['nome']} - {city['uf']}, Brasil",
+            "languageCode": "pt-BR",
+            "regionCode": "BR",
+            "maxResultCount": 3,
+            "locationBias": {
+                "circle": {
+                    "center": {"latitude": float(city["lat"]), "longitude": float(city["lng"])},
+                    "radius": 25000.0,
+                }
+            },
+        }
+        headers = {
+            "Content-Type": "application/json",
+            "X-Goog-Api-Key": self.google_api_key,
+            # ESTRITAMENTE Text Search Pro (5.000 grátis/mês) — nunca pedir campos Enterprise nem '*'
+            "X-Goog-FieldMask": "places.id,places.displayName,places.formattedAddress,places.location",
+            "User-Agent": DEFAULT_USER_AGENT,
+        }
+        req = urllib.request.Request(url, data=json.dumps(payload).encode("utf-8"), headers=headers, method="POST")
+        try:
+            self.google_calls_used += 1
+            self.google_places_calls_used += 1
+            with urllib.request.urlopen(req, timeout=12) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+        except Exception:
+            return "skipped", None
+
+        places = data.get("places") or []
+        matching: list[tuple[float, float, str]] = []
+        city_lat, city_lng = float(city["lat"]), float(city["lng"])
+        for p in places:
+            disp = str((p.get("displayName") or {}).get("text") or "")
+            loc = p.get("location") or {}
+            lat, lng = loc.get("latitude"), loc.get("longitude")
+            if lat is None or lng is None:
+                continue
+            lat_f, lng_f = float(lat), float(lng)
+            if haversine_km(lat_f, lng_f, city_lat, city_lng) > 35.0:
+                continue
+            if not _company_name_matches(company_name, disp):
+                continue
+            addr = str(p.get("formattedAddress") or "").strip()
+            # Encurta endereço removendo ", Brasil" e CEP para exibição limpa
+            addr_short = re.sub(r",?\s*\d{5}-?\d{3}\s*,?\s*Brasil\s*$", "", addr, flags=re.IGNORECASE).strip(" ,")
+            matching.append((lat_f, lng_f, addr_short))
+
+        if not matching:
+            return "not_found", None
+        if require_unique and len(matching) >= 2:
+            # Se há 2+ filiais claramente espalhadas (> 1.5 km) sem unidade informada na vaga, evita chutar filial
+            if haversine_km(matching[0][0], matching[0][1], matching[1][0], matching[1][1]) > 1.5:
+                return "multi_branch", None
+        return "ok", matching[0]
+
+    def geocode_company(self, city: dict[str, Any], company_name: str, unit_hint: str = "") -> dict[str, Any] | None:
+        """Resolve endereço físico de uma empresa contratante na cidade com proteção rigorosa de custo:
+        1. Cache positivo/negativo em `geocode_cache` (0 requisições)
+        2. OSM / Nominatim (grátis)
+        3. Google Places API (New) Text Search Pro (FieldMask mínimo + trava mensal e por execução + cache negativo)
+        """
+        company_clean = re.sub(r"\s+", " ", company_name or "").strip()
+        unit_clean = re.sub(r"\s+", " ", unit_hint or "").strip()
+        if not city or not company_clean:
+            return None
+
+        city_slug = city["slug"]
+        self.load_city_context(city_slug)
+
+        query_norm = f"{city_slug}|empresa|{normalize_text(company_clean)}|{normalize_text(unit_clean)}"
+        query_hash = hashlib.sha256(query_norm.encode("utf-8")).hexdigest()
+
+        # 1. Cache (positivo ou negativo)
+        if query_hash in self._cache_mem:
+            hit = self._cache_mem[query_hash]
+            if str(hit.get("location_type") or "") in _NEGATIVE_CACHE_TYPES:
+                if _is_negative_cache_fresh(hit):
+                    self.negative_cache_hits += 1
+                    return None
+            else:
+                self.cache_hits += 1
+                return {
+                    "lat": round(float(hit["lat"]), 6),
+                    "lng": round(float(hit["lng"]), 6),
+                    "precisao": hit["precisao"],
+                    "geo_fonte": "cache",
+                    "endereco": str(hit.get("endereco_formatado") or ""),
+                }
+
+        search_query = f"{company_clean} {unit_clean}".strip() if unit_clean else company_clean
+
+        # 2. OSM / Nominatim (grátis)
+        osm_hit = self._query_osm_place(search_query, city, company_clean)
+        if osm_hit:
+            lat, lng, addr = osm_hit
+            self._save_cache(
+                query_hash, city_slug, query_norm, lat, lng, "rua", "osm", "OSM_POI", endereco_formatado=addr
+            )
+            return {
+                "lat": round(lat, 6),
+                "lng": round(lng, 6),
+                "precisao": "rua",
+                "geo_fonte": "osm",
+                "endereco": addr,
+            }
+
+        # 3. Google Places API (New) Text Search Pro (trava mensal + trava por execução)
+        status, g_hit = self._query_google_places_company(
+            search_query, city, company_clean, require_unique=not bool(unit_clean)
+        )
+        if status == "ok" and g_hit:
+            lat, lng, addr = g_hit
+            self._save_cache(
+                query_hash, city_slug, query_norm, lat, lng, "rua", "google", "PLACES_PRO", endereco_formatado=addr
+            )
+            return {
+                "lat": round(lat, 6),
+                "lng": round(lng, 6),
+                "precisao": "rua",
+                "geo_fonte": "google",
+                "endereco": addr,
+            }
+        if status in ("not_found", "multi_branch"):
+            loc_tag = "MULTI_BRANCH" if status == "multi_branch" else "NOT_FOUND"
+            self._save_cache(query_hash, city_slug, query_norm, 0.0, 0.0, "cidade", "google", loc_tag)
+            return None
+
+        return None
+
     def geocode(
         self,
         city: dict[str, Any] | None,
@@ -2235,16 +2558,23 @@ class LayeredGeocoder:
         query_norm = f"{city_slug}|{normalize_text(bairro)}|{normalize_text(local_nome or endereco)}"
         query_hash = hashlib.sha256(query_norm.encode("utf-8")).hexdigest()
 
-        # Camada 1: Cache persistente no Supabase / memória
+        # Camada 1: Cache persistente no Supabase / memória (ignora sentinelas de cache negativo)
+        neg_cached = False
         if query_raw and query_hash in self._cache_mem:
             hit = self._cache_mem[query_hash]
-            return {
-                "lat": hit["lat"],
-                "lng": hit["lng"],
-                "precisao": hit["precisao"],
-                "geo_fonte": "cache",
-                "bairro": bairro,
-            }
+            if str(hit.get("location_type") or "") in _NEGATIVE_CACHE_TYPES:
+                neg_cached = _is_negative_cache_fresh(hit)
+                if neg_cached:
+                    self.negative_cache_hits += 1
+            else:
+                self.cache_hits += 1
+                return {
+                    "lat": hit["lat"],
+                    "lng": hit["lng"],
+                    "precisao": hit["precisao"],
+                    "geo_fonte": "cache",
+                    "bairro": bairro,
+                }
 
         # Camada 2a: logradouros do CNEFE 2022 (IBGE), local e sem limite: rua -> coordenada (trecho do bairro)
         if endereco.strip():
@@ -2264,7 +2594,7 @@ class LayeredGeocoder:
 
         # Se há rua ou local específico: Camada 3 (OSM) -> Camada 4 (Google c/ trava)
         specific = (local_nome or endereco).strip()
-        if specific:
+        if specific and not neg_cached:
             osm_query = f"{specific}, {bairro}" if bairro else specific
             osm_res = self._query_osm(osm_query, city)
             if osm_res:
@@ -2277,6 +2607,7 @@ class LayeredGeocoder:
                     "bairro": bairro,
                 }
 
+            tried_google = self._can_call_google()
             g_res = self._query_google(osm_query, city)
             if g_res:
                 prec = "rua" if g_res[2] in ("ROOFTOP", "RANGE_INTERPOLATED", "GEOMETRIC_CENTER") else "bairro"
@@ -2288,6 +2619,8 @@ class LayeredGeocoder:
                     "geo_fonte": "google",
                     "bairro": bairro,
                 }
+            if tried_google:
+                self._save_cache(query_hash, city_slug, query_norm, 0.0, 0.0, "cidade", "google", "NOT_FOUND")
 
         # Camada 2: Dicionário de bairros (IBGE / OSM): bairro da LLM + título -> resumo -> corpo da matéria
         from location_engine import find_neighborhood

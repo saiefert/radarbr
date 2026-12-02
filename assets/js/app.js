@@ -305,6 +305,51 @@
     },
   };
 
+  // Jobs catalog (8 consolidated areas from Radar de Empregos)
+  const JOB_TYPES = {
+    comercio_vendas: {
+      id: "comercio_vendas", label: "Comércio & Vendas", short: "Varejo, loja, caixa, vendas", color: "#0f766e",
+      icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 9.5L6 5h12l1.5 4.5"/><path d="M4.5 9.5a2.5 2.5 0 0 0 5 0 2.5 2.5 0 0 0 5 0 2.5 2.5 0 0 0 5 0"/><path d="M6 12v7.5h12V12"/></svg>`,
+    },
+    operacoes_logistica: {
+      id: "operacoes_logistica", label: "Operações & Log.", short: "Logística, produção, manutenção, obras", color: "#b45309",
+      icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8.5L12 4.5l8 4v7l-8 4-8-4v-7z"/><path d="M12 12.5l8-4M12 12.5v7M12 12.5L4 8.5"/></svg>`,
+    },
+    adm_financas: {
+      id: "adm_financas", label: "Adm. & Finanças", short: "Administrativo, financeiro, RH, compras", color: "#1d4ed8",
+      icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="7.5" width="16" height="12" rx="2"/><path d="M9 7.5V5.8A1.3 1.3 0 0 1 10.3 4.5h3.4A1.3 1.3 0 0 1 15 5.8v1.7"/><path d="M4 12.5h16"/></svg>`,
+    },
+    atendimento_servicos: {
+      id: "atendimento_servicos", label: "Atendimento", short: "Atendimento, hotelaria, cozinha, limpeza", color: "#0369a1",
+      icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 13a7.5 7.5 0 0 1 15 0"/><rect x="3.5" y="13" width="3.5" height="5.5" rx="1.4"/><rect x="17" y="13" width="3.5" height="5.5" rx="1.4"/><path d="M17 18.5a3 3 0 0 1-3 2.5h-2"/></svg>`,
+    },
+    tecnologia_dados: {
+      id: "tecnologia_dados", label: "Tecnologia", short: "TI, desenvolvimento, dados, engenharia", color: "#4338ca",
+      icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8.5 8.5L4 12l4.5 3.5M15.5 8.5L20 12l-4.5 3.5M13.5 6.5l-3 11"/></svg>`,
+    },
+    saude: {
+      id: "saude", label: "Saúde", short: "Enfermagem, farmácia, clínica, hospital", color: "#be123c",
+      icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M12 8v8M8 12h8"/></svg>`,
+    },
+    educacao_midia: {
+      id: "educacao_midia", label: "Educação & Mídia", short: "Ensino, marketing, design, comunicação", color: "#6d28d9",
+      icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9.5L12 5l9 4.5-9 4.5-9-4.5z"/><path d="M6.5 11.3v4.5c0 1.4 2.5 2.7 5.5 2.7s5.5-1.3 5.5-2.7v-4.5"/></svg>`,
+    },
+    outro_emprego: {
+      id: "outro_emprego", label: "Outros", short: "Outras vagas abertas na cidade", color: "#475569",
+      icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 8.5v4.2"/><circle cx="12" cy="15.8" r="0.8" fill="currentColor" stroke="none"/></svg>`,
+    },
+  };
+
+  const JOB_LEVEL_FILTERS = [
+    { id: "todos", label: "Todos" },
+    { id: "aprendiz_estagio", label: "Aprendiz / Estágio" },
+    { id: "inicio", label: "1º Emprego / Jr" },
+    { id: "experiencia", label: "Com experiência" },
+    { id: "lideranca", label: "Liderança" },
+    { id: "remoto", label: "Remoto" },
+  ];
+
   // One registry for every map layer. The layer switcher is EXCLUSIVE: only one domain is ever on the map.
   const DOMAINS = [
     {
@@ -330,10 +375,15 @@
       activeLabel: "Alerta vigente",
       icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 15a4 4 0 0 1-.5-8 5 5 0 0 1 9.7 1.3A3.4 3.4 0 0 1 17 15H7z"/><path d="M9 18l-.8 2M12.5 18l-.8 2M16 18l-.8 2"/></svg>`,
     },
+    {
+      kind: "empregos", escopo: "emprego", label: "Empregos", noun: "vagas", color: "#0f766e", catalog: JOB_TYPES, fallback: "outro_emprego", pinCls: "radar-pin--emprego",
+      activeLabel: "Vaga ativa",
+      icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="8" width="16" height="11.5" rx="2"/><path d="M9 8V6a1.5 1.5 0 0 1 1.5-1.5h3A1.5 1.5 0 0 1 15 6v2"/><path d="M4 12.8h16"/></svg>`,
+    },
   ];
   const DOMAIN_BY_KIND = Object.fromEntries(DOMAINS.map((d) => [d.kind, d]));
-  // Items in these domains have a start/end period (agenda, scheduled outage, alert validity) and look forward in time
-  const FORWARD_KINDS = new Set(["eventos", "servicos", "clima"]);
+  // Items in these domains have a start/end period (agenda, scheduled outage, alert validity, job validity)
+  const FORWARD_KINDS = new Set(["eventos", "servicos", "clima", "empregos"]);
 
   const GRAVIDADE_LABELS = { fatal: "Fatal", grave: "Grave", leve: "Leve", sem_vitimas: "Sem vítimas" };
 
@@ -388,6 +438,10 @@
     servicos: [],
     climaFeed: null,
     clima: [],
+    empregosFeed: null,
+    empregos: [],
+    jobLevelFilter: "todos",
+    jobsCardExpanded: false,
     overviewCities: [],
     overviewUpdatedAt: "",
     overviewLoadedDays: 0,
@@ -469,6 +523,7 @@
     toggleLiveTrafficBtn: document.getElementById("toggleLiveTrafficBtn"),
     mapBairroBanner: document.getElementById("mapBairroBanner"),
     mapClimateCard: document.getElementById("mapClimateCard"),
+    mapJobsCard: document.getElementById("mapJobsCard"),
 
     leftPanel: document.getElementById("leftPanel"),
     leftPanelTotal: document.getElementById("leftPanelTotal"),
@@ -721,6 +776,20 @@
     if (/\b(calor|seca|estiagem|umidade|fumaca|queimada)\b/.test(text)) return "calor_seca";
     if (/\b(temporal|tempestade|chuva|vendaval|ventania|raio|ciclone)\b/.test(text)) return "temporal";
     return "outro_clima";
+  }
+
+  function resolveJobType(rawTipo) {
+    const norm = normalizeText(rawTipo || "").replace(/[\s/-]+/g, "_");
+    if (JOB_TYPES[norm]) return norm;
+    const text = normalizeText(rawTipo || "");
+    if (/\b(comercio|vendas|varejo|loja)\b/.test(text)) return "comercio_vendas";
+    if (/\b(operac|logistica|industria|manutencao|construcao|agro)\b/.test(text)) return "operacoes_logistica";
+    if (/\b(adm|admin|financ|contabil|compras|rh|juridic)\b/.test(text)) return "adm_financas";
+    if (/\b(atendimento|hotelaria|limpeza|seguranca|servico)\b/.test(text)) return "atendimento_servicos";
+    if (/\b(tecnologia|dados|bi|engenharia|ti|software)\b/.test(text)) return "tecnologia_dados";
+    if (/\b(saude|enferm|farmac|medic)\b/.test(text)) return "saude";
+    if (/\b(educacao|marketing|design|midia)\b/.test(text)) return "educacao_midia";
+    return "outro_emprego";
   }
 
   function resolveGravidade(rawGrav, resolvedTipo) {
@@ -1201,7 +1270,7 @@
     state.traffic = normalized;
   }
 
-  // Generic ingest for the period-based Entrega C domains (Serviços, Clima)
+  // Generic ingest for the period-based domains (Serviços, Clima, Empregos)
   function ingestPeriodDomain(kind, rawData) {
     const dom = DOMAIN_BY_KIND[kind];
     const feedKey = `${kind}Feed`;
@@ -1219,9 +1288,9 @@
       : [];
     state[feedKey] = Array.isArray(rawData) ? null : rawData;
 
-    const resolveTipo = kind === "clima" ? resolveClimaType : resolveServiceType;
+    const resolveTipo = kind === "clima" ? resolveClimaType : kind === "empregos" ? resolveJobType : resolveServiceType;
     const cityName = state.cityMeta?.nome || "Campo Grande";
-    const seedOffset = kind === "clima" ? 40000 : 30000;
+    const seedOffset = kind === "empregos" ? 50000 : kind === "clima" ? 40000 : 30000;
     const normalized = list
       .filter((x) => x && typeof x === "object")
       .map((raw, idx) => {
@@ -1233,6 +1302,7 @@
         const dataFim = typeof raw.data_fim === "string" ? raw.data_fim.trim() : "";
         const endTs = dataFim ? parseEventTimestamp({ data: dataFim, hora: raw.hora_fim || "23:59" }).ms : ts.ms;
         const canonB = canonicalizeBairro(raw.bairro, coords.lat, coords.lng, coords.precisao);
+        const extra = raw.extra && typeof raw.extra === "object" && !Array.isArray(raw.extra) ? raw.extra : {};
         return {
           kind,
           id: String(raw.id || `${kind}-${idx + 1}-${hashString(`${raw.titulo || tipo}-${ts.data}-${ts.hora}`)}`),
@@ -1247,7 +1317,7 @@
           tipoOriginal: String(raw.tipo || ""),
           titulo: String(raw.titulo || dom.catalog[tipo].label),
           cidade: String(raw.cidade || cityName),
-          localNome: String(raw.local_nome || "").trim(),
+          localNome: String(raw.local_nome || extra.empresa || "").trim(),
           bairro: canonB.bairro,
           bairroNorm: canonB.bairroNorm,
           bairroOficial: canonB.bairroOficial,
@@ -1266,11 +1336,19 @@
           fonte: String(raw.fonte || state[feedKey]?.fonte || ""),
           link,
           descricao: String(raw.descricao || raw.resumo || ""),
+          extra,
         };
       });
 
     normalized.sort((a, b) => (b.timestampMs || 0) - (a.timestampMs || 0));
-    applySpiralJitter(normalized, kind === "clima" ? 135 : 180);
+    if (kind === "empregos") {
+      // Empregos com local exato da empresa ficam agrupados na mesma coordenada (1 pino por empresa);
+      // apenas pinos de bairro recebem espalhamento leve para não sobrepor.
+      const bairroOnly = normalized.filter((it) => it.precisao === "bairro");
+      applySpiralJitter(bairroOnly, 120);
+    } else {
+      applySpiralJitter(normalized, kind === "clima" ? 135 : 180);
+    }
     state[kind] = normalized;
   }
 
@@ -1297,6 +1375,7 @@
     if (kind === "eventos") return state.events;
     if (kind === "servicos") return state.servicos;
     if (kind === "clima") return state.clima;
+    if (kind === "empregos") return state.empregos;
     return state.crimes;
   }
 
@@ -1305,6 +1384,7 @@
     if (kind === "eventos") return state.eventsFeed;
     if (kind === "servicos") return state.servicosFeed;
     if (kind === "clima") return state.climaFeed;
+    if (kind === "empregos") return state.empregosFeed;
     return state.crimesFeed;
   }
 
@@ -1320,6 +1400,7 @@
     state.activeDomainTab = kind;
     state.focusedTypes.clear();
     state.noneSelected = false;
+    state.jobLevelFilter = "todos";
     state.categoriesCollapsed = false;
     const nextUrl = new URL(window.location.href);
     if (kind === "crimes") nextUrl.searchParams.delete("camada");
@@ -1376,20 +1457,32 @@
     return true;
   }
 
-  function filterItems(items, { kind, ignoreTypes = false, ignoreBairro = false } = {}) {
+  function matchesJobLevelFilter(item, filterId = state.jobLevelFilter) {
+    if (!filterId || filterId === "todos") return true;
+    const ex = item.extra || {};
+    if (filterId === "remoto") return ex.modalidade === "remoto";
+    return ex.nivel === filterId;
+  }
+
+  function filterItems(items, { kind, ignoreTypes = false, ignoreBairro = false, ignoreJobLevel = false } = {}) {
     const q = normalizeText(state.query);
 
     return items.filter((item) => {
       if (!matchesTimeWindow(item)) return false;
       if (!ignoreTypes && !isTypeAllowed(kind, item.tipo)) return false;
+      if (kind === "empregos" && !ignoreJobLevel && !matchesJobLevelFilter(item)) return false;
       if (!ignoreBairro && state.selectedBairro && !itemInBairro(item, state.selectedBairro)) return false;
       if (state.precisao !== "todas" && item.precisao !== state.precisao) return false;
       if (q) {
         const meta = getTypeMeta(kind, item.tipo);
         const grav = item.gravidade ? GRAVIDADE_LABELS[item.gravidade] || "" : "";
         const freeTxt = item.gratuito === true ? "gratuito gratis free" : "";
+        const ex = item.extra || {};
+        const jobTxt = kind === "empregos"
+          ? `${ex.empresa || ""} ${ex.nivel_label || ""} ${ex.modalidade || ""} ${ex.salario || ""} ${(ex.habilidades || []).join(" ")}`
+          : "";
         const hay = normalizeText(
-          `${item.titulo} ${item.localNome || ""} ${item.bairro} ${item.endereco} ${item.cidade} ${item.fonte} ${item.descricao} ${meta.label} ${meta.short} ${item.tipoOriginal} ${grav} ${freeTxt} ${item.data} ${item.dataFim || ""} ${item.hora}`
+          `${item.titulo} ${item.localNome || ""} ${item.bairro} ${item.endereco} ${item.cidade} ${item.fonte} ${item.descricao} ${meta.label} ${meta.short} ${item.tipoOriginal} ${grav} ${freeTxt} ${jobTxt} ${item.data} ${item.dataFim || ""} ${item.hora}`
         );
         if (!hay.includes(q)) return false;
       }
@@ -1481,6 +1574,7 @@
     state.sort = "recente";
     state.focusedTypes.clear();
     state.noneSelected = false;
+    state.jobLevelFilter = "todos";
     state.selectedBairro = "";
     state.selectedBairroLabel = "";
     syncBairroUrlParam();
@@ -2100,27 +2194,58 @@
     return `<a class="waze-link" href="${href}" target="_blank" rel="noopener noreferrer" title="Abrir rota no Waze">${escapeHtml(label)}</a>`;
   }
 
+  function buildJobBadgesHtml(item, { includeConsultoria = true } = {}) {
+    if (!item || item.kind !== "empregos") return "";
+    const ex = item.extra || {};
+    const out = [];
+    if (ex.nivel === "aprendiz_estagio") {
+      out.push(`<span class="job-badge job-badge--aprendiz">${escapeHtml(ex.nivel_label || "Aprendiz / Estágio")}</span>`);
+    } else if (ex.nivel === "inicio" && ex.nivel_label) {
+      out.push(`<span class="job-badge job-badge--inicio">${escapeHtml(ex.nivel_label)}</span>`);
+    } else if (ex.nivel === "experiencia" && ex.nivel_label) {
+      out.push(`<span class="job-badge job-badge--experiencia">${escapeHtml(ex.nivel_label)}</span>`);
+    } else if (ex.nivel === "lideranca") {
+      out.push(`<span class="job-badge job-badge--lideranca">${escapeHtml(ex.nivel_label || "Liderança")}</span>`);
+    }
+    if (ex.modalidade === "remoto") {
+      out.push(`<span class="job-badge job-badge--remoto">Remoto</span>`);
+    } else if (ex.modalidade === "hibrido") {
+      out.push(`<span class="job-badge job-badge--remoto">Híbrido</span>`);
+    }
+    if (ex.salario) {
+      out.push(`<span class="job-badge job-badge--salario">${escapeHtml(ex.salario)}</span>`);
+    }
+    if (includeConsultoria && ex.via_consultoria) {
+      out.push(`<span class="job-badge job-badge--consultoria">Via consultoria</span>`);
+    } else if (includeConsultoria && ex.multi_unidade && item.precisao === "cidade") {
+      out.push(`<span class="job-badge job-badge--consultoria">Várias unidades</span>`);
+    }
+    return out.join("");
+  }
+
   function createEventPopupHtml(item) {
     const isTraffic = item.kind === "transito";
     const isEvento = item.kind === "eventos";
+    const isJob = item.kind === "empregos";
     const isForward = FORWARD_KINDS.has(item.kind);
     const meta = getTypeMeta(item.kind, item.tipo);
     const recent = !isForward && isEventRecent(item);
-    const activeNow = isForward && isEventActiveNow(item);
+    const activeNow = isForward && !isJob && isEventActiveNow(item);
     const activeLabel = getDomain(item.kind).activeLabel || "Agora";
     const cityTag = state.cityMeta?.national && item.cidade ? `${item.cidade}${item.uf ? `/${item.uf}` : ""}` : "";
     const locParts = [cityTag, item.localNome, item.bairro, item.endereco].filter(Boolean);
     const precPill =
       item.precisao === "rua"
-        ? `<span class="prec-pill prec-pill--rua">Local exato</span>`
+        ? `<span class="prec-pill prec-pill--rua">${isJob ? "Endereço da empresa" : "Local exato"}</span>`
         : item.precisao === "cidade"
-        ? `<span class="prec-pill prec-pill--cidade" title="A notícia não diz o bairro">Só a cidade</span>`
+        ? `<span class="prec-pill prec-pill--cidade" title="${isJob ? "A vaga não informa endereço exato" : "A notícia não diz o bairro"}">${isJob ? "Local a confirmar" : "Só a cidade"}</span>`
         : `<span class="prec-pill prec-pill--bairro">Bairro aprox.</span>`;
     const gravPill =
       isTraffic && item.gravidade && GRAVIDADE_LABELS[item.gravidade]
         ? `<span class="grav-pill grav-pill--${item.gravidade}">${GRAVIDADE_LABELS[item.gravidade]}</span>`
         : "";
     const freePill = isEvento && item.gratuito === true ? `<span class="free-pill">Gratuito</span>` : "";
+    const jobBadges = isJob ? buildJobBadgesHtml(item) : "";
     const originPill = buildOriginBadgeHtml(item);
     const extraSources =
       item.fontesExtras > 0
@@ -2128,27 +2253,29 @@
         : "";
     const showWaze =
       item.precisao !== "cidade" &&
-      (isTraffic || (item.kind === "servicos" && (item.tipo === "interdicao" || item.tipo === "obra")));
+      (isTraffic || (item.kind === "servicos" && (item.tipo === "interdicao" || item.tipo === "obra")) || (isJob && item.precisao === "rua"));
     const wazeLink = showWaze ? buildWazeLinkHtml(item.lat, item.lng) : "";
+    const linkLabel = isJob ? "Ver vaga ↗" : "Matéria ↗";
     const sourceLink = item.link
-      ? `<a href="${escapeHtml(item.link)}" target="_blank" rel="noopener noreferrer">Matéria ↗</a>`
+      ? `<a href="${escapeHtml(item.link)}" target="_blank" rel="noopener noreferrer">${linkLabel}</a>`
       : "";
 
     return `
       <div class="event-popup">
         <div class="event-popup__head">
           <span class="event-card__type" style="background:${meta.color}">${meta.icon}<span>${escapeHtml(meta.label)}</span></span>
-          ${item.timestampMs ? `<span class="event-card__date">${escapeHtml(formatDateRangeLabel(item))}</span>` : ""}
+          ${item.timestampMs ? `<span class="event-card__date">${escapeHtml(isJob ? formatCompactAge(item) : formatDateRangeLabel(item))}</span>` : ""}
         </div>
         <h4 class="event-popup__title">${escapeHtml(item.titulo)}</h4>
-        ${locParts.length ? `<p class="event-popup__loc"><strong>Local:</strong> ${escapeHtml(locParts.join(" · "))}</p>` : ""}
+        ${locParts.length ? `<p class="event-popup__loc"><strong>${isJob ? "Empresa / Local:" : "Local:"}</strong> ${escapeHtml(locParts.join(" · "))}</p>` : ""}
         ${afetadosHtml(item)}
-        ${item.descricao ? `<p class="event-popup__desc">${escapeHtml(item.descricao)}</p>` : ""}
+        ${item.descricao && !isJob ? `<p class="event-popup__desc">${escapeHtml(item.descricao)}</p>` : ""}
         <div class="event-popup__meta">
           <div class="event-popup__pills">
             ${recent ? `<span class="recent-pill">Recente</span>` : ""}
             ${activeNow ? `<span class="active-event-pill">${escapeHtml(activeLabel)}</span>` : ""}
             ${freePill}
+            ${jobBadges}
             ${originPill}
             ${gravPill}
             ${precPill}
@@ -2158,6 +2285,49 @@
             ${wazeLink || sourceLink ? `<span class="event-popup__actions">${wazeLink}${sourceLink}</span>` : ""}
           </div>
           ${buildCoverageListHtml(item)}
+        </div>
+      </div>
+    `;
+  }
+
+  function createCompanyJobsPopupHtml(group) {
+    const first = group.items[0];
+    const companyLabel = group.company || first.localNome || first.bairro || "Empresa local";
+    const locParts = [first.bairro, first.endereco].filter(Boolean);
+    const wazeLink = group.precisao === "rua" ? buildWazeLinkHtml(group.lat, group.lng) : "";
+    const dom = getDomain("empregos");
+    const rowsHtml = group.items
+      .map((it) => {
+        const meta = getTypeMeta("empregos", it.tipo);
+        const badges = buildJobBadgesHtml(it, { includeConsultoria: false });
+        return `
+          <li class="job-company-popup__item">
+            <div class="job-company-popup__top">
+              <span class="job-company-popup__area"><span class="job-company-popup__dot" style="background:${meta.color}"></span>${escapeHtml(meta.label)}</span>
+              <span class="event-card__date">${escapeHtml(formatCompactAge(it))}</span>
+            </div>
+            <div class="job-company-popup__title">${escapeHtml(it.titulo)}</div>
+            <div class="job-company-popup__foot">
+              <span class="event-popup__pills">${badges}</span>
+              ${it.link ? `<a class="job-company-popup__link" href="${escapeHtml(it.link)}" target="_blank" rel="noopener noreferrer">Ver vaga ↗</a>` : ""}
+            </div>
+          </li>
+        `;
+      })
+      .join("");
+
+    return `
+      <div class="event-popup job-company-popup">
+        <div class="event-popup__head">
+          <span class="event-card__type" style="background:${dom.color}">${dom.icon}<span>${group.items.length} vagas abertas</span></span>
+          <span class="prec-pill ${group.precisao === "rua" ? "prec-pill--rua" : "prec-pill--bairro"}">${group.precisao === "rua" ? "Endereço da empresa" : "Bairro aprox."}</span>
+        </div>
+        <h4 class="event-popup__title">${escapeHtml(companyLabel)}</h4>
+        ${locParts.length ? `<p class="event-popup__loc"><strong>Local:</strong> ${escapeHtml(locParts.join(" · "))}</p>` : ""}
+        <ul class="job-company-popup__list">${rowsHtml}</ul>
+        <div class="event-popup__source">
+          <span>${escapeHtml(first.fonte || "Radar de Empregos")}</span>
+          ${wazeLink ? `<span class="event-popup__actions">${wazeLink}</span>` : ""}
         </div>
       </div>
     `;
@@ -2328,6 +2498,121 @@
 
   function isCityWideClimateAlert(item) {
     return Boolean(item && item.kind === "clima" && item.origem === "alerta_inmet");
+  }
+
+  function isUnlocalizedJob(item) {
+    return Boolean(item && item.kind === "empregos" && item.precisao === "cidade");
+  }
+
+  function hideJobsCard() {
+    if (!el.mapJobsCard) return;
+    el.mapJobsCard.hidden = true;
+    el.mapJobsCard.innerHTML = "";
+  }
+
+  function renderJobsCityCard(unlocalizedJobs, localizedJobsCount, pinCount) {
+    if (!el.mapJobsCard) return;
+    if (!unlocalizedJobs.length || state.cityMeta?.overview || state.cityMeta?.national || state.activeDomainTab !== "empregos") {
+      hideJobsCard();
+      return;
+    }
+
+    const dom = getDomain("empregos");
+    const expanded = Boolean(state.jobsCardExpanded);
+    const n = unlocalizedJobs.length;
+    const remoteCnt = unlocalizedJobs.filter((j) => j.extra?.modalidade === "remoto").length;
+    const consultCnt = unlocalizedJobs.filter((j) => j.extra?.via_consultoria).length;
+    const reasonParts = [];
+    if (consultCnt > 0) reasonParts.push("consultorias");
+    if (remoteCnt > 0) reasonParts.push("remotas");
+    if (n > consultCnt + remoteCnt) reasonParts.push("várias unidades ou sem endereço");
+    const pointSummary =
+      localizedJobsCount > 0
+        ? `${localizedJobsCount} ${localizedJobsCount === 1 ? "vaga" : "vagas"} em ${pinCount} ${pinCount === 1 ? "local" : "locais"} no mapa`
+        : reasonParts.length
+        ? `Vagas na cidade (${reasonParts.join(", ")})`
+        : "Vagas na cidade sem endereço definido";
+
+    el.mapJobsCard.style.setProperty("--sev-color", dom.color);
+    el.mapJobsCard.style.setProperty("--sev-bg", "#f0fdfa");
+    el.mapJobsCard.classList.toggle("map-climate-card--below-banner", Boolean(state.selectedBairro));
+    el.mapJobsCard.hidden = false;
+
+    const listHtml = expanded
+      ? `
+        <div class="map-climate-card__body">
+          ${unlocalizedJobs
+            .slice(0, 40)
+            .map((job) => {
+              const meta = getTypeMeta("empregos", job.tipo);
+              const ex = job.extra || {};
+              const company = ex.empresa || job.localNome || "Empresa confidencial";
+              const badges = buildJobBadgesHtml(job);
+              return `
+                <div class="map-climate-item" style="--item-sev:${meta.color}">
+                  <div class="map-climate-item__top">
+                    <span class="map-climate-item__sev">${escapeHtml(meta.label)}</span>
+                    <span class="map-climate-item__time">${escapeHtml(formatCompactAge(job))}</span>
+                  </div>
+                  <div class="map-climate-item__title">${escapeHtml(job.titulo)}</div>
+                  <p class="map-climate-item__desc">${escapeHtml(ex.via_consultoria ? `Via ${company}` : company)}</p>
+                  ${badges ? `<div class="map-jobs-item__badges">${badges}</div>` : ""}
+                  ${job.link ? `<a class="map-climate-item__link" href="${escapeHtml(job.link)}" target="_blank" rel="noopener noreferrer">Ver vaga original ↗</a>` : ""}
+                </div>
+              `;
+            })
+            .join("")}
+          <div class="map-climate-card__foot">
+            <span>${n > 40 ? `Mostrando 40 de ${n} · veja todas na lista lateral` : "Sem pino no centro para manter o mapa limpo"}</span>
+          </div>
+        </div>
+      `
+      : "";
+
+    el.mapJobsCard.innerHTML = `
+      <button type="button" class="map-climate-card__head" id="jobsCardToggleBtn" aria-expanded="${expanded}">
+        <span class="map-climate-card__ico">${dom.icon}</span>
+        <span class="map-climate-card__main">
+          <span class="map-climate-card__kicker">Empregos · Local a confirmar</span>
+          <span class="map-climate-card__title">${n} ${n === 1 ? "vaga na cidade sem endereço" : "vagas na cidade sem endereço"}</span>
+          <span class="map-climate-card__sub">${escapeHtml(pointSummary)}</span>
+        </span>
+        <span class="map-climate-card__toggle">${expanded ? "Fechar" : "Ver vagas"}</span>
+      </button>
+      ${listHtml}
+    `;
+
+    if (!el.mapJobsCard.dataset.bound) {
+      el.mapJobsCard.dataset.bound = "1";
+      L.DomEvent.disableClickPropagation(el.mapJobsCard);
+      L.DomEvent.disableScrollPropagation(el.mapJobsCard);
+    }
+    document.getElementById("jobsCardToggleBtn")?.addEventListener("click", () => {
+      state.jobsCardExpanded = !state.jobsCardExpanded;
+      renderJobsCityCard(unlocalizedJobs, localizedJobsCount, pinCount);
+    });
+  }
+
+  function groupJobPins(items) {
+    const groups = new Map();
+    for (const it of items) {
+      const compNorm = normalizeText(it.localNome || it.extra?.empresa || "");
+      // Agrupa vagas da mesma empresa no mesmo endereço (ex.: Cocamar com 12 vagas -> 1 pino com contador)
+      const coordKey = `${Number(it.displayLat).toFixed(4)},${Number(it.displayLng).toFixed(4)}`;
+      const key = it.precisao === "rua" && compNorm ? `rua:${compNorm}:${coordKey}` : `single:${it.id}`;
+      if (!groups.has(key)) {
+        groups.set(key, {
+          key,
+          company: it.localNome || it.extra?.empresa || "",
+          lat: it.displayLat,
+          lng: it.displayLng,
+          precisao: it.precisao,
+          items: [],
+        });
+      }
+      groups.get(key).items.push(it);
+    }
+    return [...groups.values()];
   }
 
   function getInmetSeverity(item) {
@@ -2522,6 +2807,7 @@
     clearRadarMapLayers();
     if (state.cityMeta?.overview) {
       hideClimateCard();
+      hideJobsCard();
       detachLiveTrafficTileLayer();
       if (neighborhoodLayer) neighborhoodLayer.clearLayers();
       if (selectedBairroLayer) selectedBairroLayer.clearLayers();
@@ -2541,12 +2827,54 @@
     const inmetAlerts = dom.kind === "clima"
       ? allItems.filter((it) => isCityWideClimateAlert(it) && (it.dataFim || it.data || "") >= todayIso)
       : [];
-    const pinItems = dom.kind === "clima" ? allItems.filter((it) => !isCityWideClimateAlert(it)) : allItems;
+    const unlocalizedJobs = dom.kind === "empregos" ? allItems.filter((it) => isUnlocalizedJob(it)) : [];
+    const pinItems =
+      dom.kind === "clima"
+        ? allItems.filter((it) => !isCityWideClimateAlert(it))
+        : dom.kind === "empregos"
+        ? allItems.filter((it) => !isUnlocalizedJob(it))
+        : allItems;
 
     if (dom.kind === "clima" && !state.cityMeta?.national) {
       renderClimateCityVisuals(inmetAlerts, pinItems.length);
+      hideJobsCard();
+    } else if (dom.kind === "empregos" && !state.cityMeta?.national) {
+      hideClimateCard();
+      const jobGroups = groupJobPins(pinItems);
+      renderJobsCityCard(unlocalizedJobs, pinItems.length, jobGroups.length);
+      if (!state.showPointsLayer) return;
+
+      const hasSelBairro = Boolean(state.selectedBairro);
+      for (const group of jobGroups) {
+        const first = group.items[0];
+        const isCluster = group.items.length > 1;
+        const meta = isCluster ? dom : getTypeMeta("empregos", first.tipo);
+        const approxCls = group.precisao === "rua" ? "" : "radar-pin--approx";
+        const outsideCls =
+          hasSelBairro && !group.items.some((it) => itemInBairro(it, state.selectedBairro)) ? "radar-pin--outside" : "";
+        const clusterCls = isCluster ? "radar-pin--cluster" : "";
+        const cntBadge = isCluster ? `<span class="radar-pin__cnt">${group.items.length}</span>` : "";
+        const pinTitle = isCluster
+          ? `${group.company || "Empresa"} — ${group.items.length} vagas abertas`
+          : `${meta.label}: ${first.titulo}`;
+        const icon = L.divIcon({
+          className: "radar-pin-wrap",
+          html: `<div class="radar-pin ${dom.pinCls} ${approxCls} ${outsideCls} ${clusterCls}" style="background:${meta.color}" title="${escapeHtml(pinTitle)}">${meta.icon}${cntBadge}</div>`,
+          iconSize: [0, 0],
+        });
+        const marker = L.marker([group.lat, group.lng], {
+          icon,
+          zIndexOffset: outsideCls ? 130 : isCluster ? 320 : 250,
+        }).addTo(pointLayer);
+        marker.bindPopup(() => (isCluster ? createCompanyJobsPopupHtml(group) : createEventPopupHtml(first)));
+        for (const it of group.items) {
+          pointMarkers.set(it.id, { marker, item: it });
+        }
+      }
+      return;
     } else {
       hideClimateCard();
+      hideJobsCard();
     }
 
     if (!state.showPointsLayer) return;
@@ -2604,7 +2932,7 @@
     const pts = [];
     if (preferPoints) {
       getReportItems()
-        .filter((it) => !isCityWideClimateAlert(it))
+        .filter((it) => !isCityWideClimateAlert(it) && !isUnlocalizedJob(it))
         .forEach((it) => pts.push([it.displayLat, it.displayLng]));
     }
     if (pts.length >= 2) {
@@ -2638,6 +2966,15 @@
         markProgrammaticMove(700);
         map.flyTo([Number(c.lat), Number(c.lng)], Math.min(Math.max(map.getZoom(), 11), 12), { duration: 0.45 });
       }
+      return;
+    }
+    // Vaga sem endereço/bairro definido (consultoria, multi-unidade ou remota): abre o card flutuante de vagas da cidade
+    const jobItem = kind === "empregos" ? (state.empregos || []).find((x) => x.id === id) : null;
+    if (jobItem && isUnlocalizedJob(jobItem)) {
+      state.jobsCardExpanded = true;
+      if (kind !== state.activeDomainTab) setActiveDomain(kind);
+      else refreshRadarViews();
+      if (!isDesktop()) switchMobileTab("mapa");
       return;
     }
     let target = kind === state.activeDomainTab ? pointMarkers.get(id) : null;
@@ -3147,7 +3484,7 @@
       ? buildDomainSwitcherHtml((k) =>
           (state.overviewCities || []).reduce((s, c) => s + (Number(c?.[k]) || 0), 0)
         )
-      : buildDomainSwitcherHtml((k) => filterItems(getSourceByKind(k), { kind: k, ignoreTypes: true }).length);
+      : buildDomainSwitcherHtml((k) => filterItems(getSourceByKind(k), { kind: k, ignoreTypes: true, ignoreJobLevel: true }).length);
 
     const overviewHintHtml = isOverview
       ? `<div class="overview-hint">
@@ -3188,12 +3525,33 @@
         </div>
       `;
 
+    const jobLevelBarHtml =
+      kind === "empregos" && !isOverview && !state.categoriesCollapsed
+        ? (() => {
+            const jobPool = filterItems(getSourceByKind("empregos"), { kind: "empregos", ignoreJobLevel: true });
+            return `
+              <div class="job-level-bar" role="group" aria-label="Perfil e experiência da vaga">
+                ${JOB_LEVEL_FILTERS.map((f) => {
+                  const cnt = f.id === "todos" ? jobPool.length : jobPool.filter((it) => matchesJobLevelFilter(it, f.id)).length;
+                  const on = state.jobLevelFilter === f.id;
+                  return `
+                    <button type="button" class="job-level-chip ${on ? "is-active" : ""} ${cnt === 0 ? "is-zero" : ""}" data-job-level="${f.id}" aria-pressed="${on}">
+                      <span>${escapeHtml(f.label)}</span>
+                      <span class="job-level-chip__cnt">${cnt}</span>
+                    </button>
+                  `;
+                }).join("")}
+              </div>
+            `;
+          })()
+        : "";
+
     el.catPanel.innerHTML = `
       ${domainTabsHtml}
       ${overviewHintHtml}
       <div class="cat-head">
         <div class="cat-head__left">
-          <strong class="cat-head__title">Categorias</strong>
+          <strong class="cat-head__title">${kind === "empregos" ? "Áreas" : "Categorias"}</strong>
           <span class="cat-head__ratio">${statusText}</span>
         </div>
         <div class="cat-head__actions">
@@ -3203,9 +3561,18 @@
         </div>
       </div>
       ${gridHtml}
+      ${jobLevelBarHtml}
     `;
 
     bindDomainSwitcher();
+
+    el.catPanel.querySelectorAll("[data-job-level]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const nextLevel = btn.dataset.jobLevel || "todos";
+        state.jobLevelFilter = state.jobLevelFilter === nextLevel && nextLevel !== "todos" ? "todos" : nextLevel;
+        refreshRadarViews();
+      });
+    });
 
     document.getElementById("catAllBtn")?.addEventListener("click", () => {
       state.focusedTypes.clear();
@@ -3361,11 +3728,21 @@
             ? `<span class="news-row__sources">${item.fontesExtras + 1} fontes</span>`
             : "";
         const isInmet = isCityWideClimateAlert(item);
+        const isJob = item.kind === "empregos";
+        const isJobCityOnly = isUnlocalizedJob(item);
         const inmetSev = isInmet ? getInmetSeverity(item) : null;
         const originPill = isInmet
           ? `<span class="inmet-sev-tag" style="--item-sev:${inmetSev.color}">INMET · ${escapeHtml(inmetSev.label)}</span>`
+          : isJob
+          ? buildJobBadgesHtml(item)
           : buildOriginBadgeHtml(item);
         const icoBg = isInmet ? inmetSev.color : meta.color;
+        const jobCompany = isJob ? item.extra?.empresa || item.localNome || "" : "";
+        const jobLocText = isJob
+          ? [jobCompany ? (item.extra?.via_consultoria ? `Via ${jobCompany}` : jobCompany) : "", isJobCityOnly ? (item.extra?.modalidade === "remoto" ? "Remoto" : "Local a confirmar") : item.bairro || item.endereco]
+              .filter(Boolean)
+              .join(" · ")
+          : "";
 
         return `
           <article class="news-row" data-evt-kind="${item.kind}" data-evt-id="${escapeHtml(item.id)}" role="listitem">
@@ -3381,15 +3758,19 @@
                 ${
                   isInmet
                     ? `<span class="news-row__loc">Toda a cidade${formatClimateValidity(item) ? ` · ${escapeHtml(formatClimateValidity(item))}` : ""}</span>`
+                    : isJob && isJobCityOnly
+                    ? `<span class="news-row__loc">${escapeHtml(jobLocText || "Local a confirmar")}</span>`
+                    : isJob && !item.bairroNorm
+                    ? `<span class="news-row__loc">${escapeHtml(jobLocText || locParts.join(" · ") || item.cidade)}</span>`
                     : (item.afetados || []).length > 1
                     ? `<span class="news-row__loc" title="${escapeHtml(item.afetados.map((a) => a.label).join(", "))}">${item.afetados.length} bairros afetados</span>`
                     : item.bairroNorm
-                    ? `<button type="button" class="news-row__loc-btn" data-card-bairro="${escapeHtml(item.bairroNorm)}" data-card-bairro-label="${escapeHtml(item.bairroOficial || item.bairro)}" title="Filtrar bairro ${escapeHtml(item.bairroOficial || item.bairro)}">${escapeHtml(locParts.join(" · ") || item.bairroOficial || item.bairro)}</button>`
+                    ? `<button type="button" class="news-row__loc-btn" data-card-bairro="${escapeHtml(item.bairroNorm)}" data-card-bairro-label="${escapeHtml(item.bairroOficial || item.bairro)}" title="Filtrar bairro ${escapeHtml(item.bairroOficial || item.bairro)}">${escapeHtml(isJob ? jobLocText : locParts.join(" · ") || item.bairroOficial || item.bairro)}</button>`
                     : `<span class="news-row__loc">${escapeHtml(locParts.join(" · ") || item.cidade)}</span>`
                 }
                 <span class="news-row__right">
                   ${sourcesBadge}
-                  ${item.link ? `<a class="news-row__ext" href="${escapeHtml(item.link)}" target="_blank" rel="noopener noreferrer" title="Abrir matéria original">↗</a>` : ""}
+                  ${item.link ? `<a class="news-row__ext" href="${escapeHtml(item.link)}" target="_blank" rel="noopener noreferrer" title="${isJob ? "Abrir vaga original" : "Abrir matéria original"}">↗</a>` : ""}
                 </span>
               </div>
             </div>
@@ -3595,7 +3976,7 @@
         <div class="status-kpi">
           <span class="status-kpi__label">Google Geo</span>
           <span class="status-kpi__val">${Number(data.google_geo_mes) || 0}</span>
-          <span class="status-kpi__sub">de ${Number(data.google_geo_limite) || 8500}/mês</span>
+          <span class="status-kpi__sub">de ${Number(data.google_geo_limite) || 3500}/mês</span>
         </div>
         <div class="status-kpi">
           <span class="status-kpi__label">Cron Pontual</span>
@@ -3951,18 +4332,19 @@
     }
 
     const dom = getActiveDomain();
+    const isJob = dom.kind === "empregos";
     const prec = { rua: 0, bairro: 0, cidade: 0 };
     for (const it of getReportItems({ ignoreBairro: true })) {
-      if (isCityWideClimateAlert(it)) continue;
+      if (isCityWideClimateAlert(it) || isUnlocalizedJob(it)) continue;
       prec[it.precisao in prec ? it.precisao : "bairro"]++;
     }
     el.mapLegend.hidden = false;
     el.mapLegend.innerHTML = `
       <span class="map-legend__label">Legenda</span>
       <ul class="map-legend__list">
-        ${legendRow(legendPin(dom.color, dom.icon), "Local exato", "Rua, endereço ou local citado na notícia", prec.rua)}
-        ${legendRow(legendPin(dom.color, dom.icon, "radar-pin--approx"), "Bairro", "Ponto aproximado no bairro citado", prec.bairro)}
-        ${legendRow(legendPin(dom.color, dom.icon, "radar-pin--approx radar-pin--cidade"), "Cidade", "Sem bairro na notícia: pino próximo ao centro", prec.cidade)}
+        ${legendRow(legendPin(dom.color, dom.icon), isJob ? "Empresa" : "Local exato", isJob ? "Endereço físico da empresa contratante" : "Rua, endereço ou local citado na notícia", prec.rua)}
+        ${legendRow(legendPin(dom.color, dom.icon, "radar-pin--approx"), "Bairro", isJob ? "Bairro citado na vaga" : "Ponto aproximado no bairro citado", prec.bairro)}
+        ${isJob ? "" : legendRow(legendPin(dom.color, dom.icon, "radar-pin--approx radar-pin--cidade"), "Cidade", "Sem bairro na notícia: pino próximo ao centro", prec.cidade)}
       </ul>`;
   }
 
@@ -4033,6 +4415,7 @@
 
     if (state.currentCitySlug !== cityObj.slug) {
       state.climateCardExpanded = false;
+      state.jobsCardExpanded = false;
       state.liveTrafficSlug = "";
       state.liveTrafficIncidents = [];
     }
@@ -4062,6 +4445,7 @@
       let trafficJson = null;
       let servicosJson = null;
       let climaJson = null;
+      let empregosJson = null;
 
       const reqDays = cityObj.overview
         ? getRequestedOverviewDays()
@@ -4103,17 +4487,18 @@
         state.activeDomainTab = "crimes";
       } else {
         const feedUrl = (escopo) => `${API_BASE}/api/feed?cidade=${qSlug}&escopo=${escopo}&days=${reqDays}`;
-        [cityGeo, crimesJson, eventsJson, trafficJson, servicosJson, climaJson] = await Promise.all([
+        [cityGeo, crimesJson, eventsJson, trafficJson, servicosJson, climaJson, empregosJson] = await Promise.all([
           fetchJsonSafe(`${API_BASE}/api/city-geo?cidade=${qSlug}`),
           fetchJsonSafe(feedUrl("crime")),
           fetchJsonSafe(feedUrl("evento")),
           fetchJsonSafe(feedUrl("transito")),
           fetchJsonSafe(feedUrl("servicos")),
           fetchJsonSafe(feedUrl("clima")),
+          fetchJsonSafe(feedUrl("emprego")),
         ]);
       }
 
-      if (!cityObj.national && !cityObj.overview && !crimesJson && !eventsJson && !trafficJson && !servicosJson && !climaJson) {
+      if (!cityObj.national && !cityObj.overview && !crimesJson && !eventsJson && !trafficJson && !servicosJson && !climaJson && !empregosJson) {
         // Os dados vêm só do banco (API). Fora do ar: mantém o que já está na tela em vez de mostrar dado velho.
         if (!map) initMap();
         if (el.feedStatusText) el.feedStatusText.textContent = "Sem conexão com o banco";
@@ -4128,6 +4513,7 @@
       ingestTraffic(trafficJson);
       ingestPeriodDomain("servicos", servicosJson);
       ingestPeriodDomain("clima", climaJson);
+      ingestPeriodDomain("empregos", empregosJson);
 
       if (state.selectedBairro && !state.selectedBairroLabel) {
         const match = getAllLoadedItems()

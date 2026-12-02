@@ -178,6 +178,9 @@ function mapRowToFrontendOccurrence(row) {
   if (row.area_json && typeof row.area_json === "object" && /Polygon$/.test(String(row.area_json.type || ""))) {
     item.area = row.area_json;
   }
+  if (row.extra_json && typeof row.extra_json === "object" && !Array.isArray(row.extra_json) && Object.keys(row.extra_json).length) {
+    item.extra = row.extra_json;
+  }
 
   return item;
 }
@@ -463,7 +466,7 @@ async function handleWeather(request, env, ctx, url) {
 async function handleFeed(request, env, ctx, url) {
   const slug = (url.searchParams.get("cidade") || "").trim().toLowerCase();
   const escopoRaw = (url.searchParams.get("escopo") || "crime").trim().toLowerCase();
-  const escopo = ["crime", "evento", "transito", "servicos", "clima"].includes(escopoRaw) ? escopoRaw : "crime";
+  const escopo = ["crime", "evento", "transito", "servicos", "clima", "emprego"].includes(escopoRaw) ? escopoRaw : "crime";
   const daysReq = Number(url.searchParams.get("days") || DEFAULT_PUBLIC_DAYS);
   const days = Number.isFinite(daysReq) ? Math.max(1, Math.min(Math.trunc(daysReq), MAX_PUBLIC_DAYS)) : DEFAULT_PUBLIC_DAYS;
   const limitReq = Number(url.searchParams.get("limit") || 500);
@@ -528,7 +531,7 @@ async function handleOverview(request, env, ctx, url) {
   const daysReq = Number(url.searchParams.get("days") || DEFAULT_PUBLIC_DAYS);
   const days = Number.isFinite(daysReq) ? Math.max(1, Math.min(Math.trunc(daysReq), MAX_PUBLIC_DAYS)) : DEFAULT_PUBLIC_DAYS;
   const escopoRaw = (url.searchParams.get("escopo") || "all").trim().toLowerCase();
-  const escopo = ["all", "crime", "transito", "evento", "servicos", "clima"].includes(escopoRaw) ? escopoRaw : "all";
+  const escopo = ["all", "crime", "transito", "evento", "servicos", "clima", "emprego"].includes(escopoRaw) ? escopoRaw : "all";
   const uf = (url.searchParams.get("uf") || "").trim().toUpperCase().replace(/[^A-Z]/g, "").slice(0, 2);
 
   return withEdgeCache(request, ctx, 600, async () => {
@@ -574,7 +577,7 @@ async function handleNeighborhoodStats(request, env, ctx, url) {
   const daysReq = Number(url.searchParams.get("days") || MAX_PUBLIC_DAYS);
   const days = Number.isFinite(daysReq) ? Math.max(1, Math.min(Math.trunc(daysReq), MAX_PUBLIC_DAYS)) : MAX_PUBLIC_DAYS;
   const escopoRaw = (url.searchParams.get("escopo") || "all").trim().toLowerCase();
-  const escopo = ["all", "crime", "transito", "evento", "servicos", "clima"].includes(escopoRaw) ? escopoRaw : "all";
+  const escopo = ["all", "crime", "transito", "evento", "servicos", "clima", "emprego"].includes(escopoRaw) ? escopoRaw : "all";
 
   return withEdgeCache(request, ctx, 600, async () => {
     const rows = await sbFetch(env, "/rest/v1/rpc/get_neighborhood_stats", {
@@ -655,13 +658,13 @@ function sanitizeOccurrenceForDb(raw) {
   const dataLocal = String(raw.data_local || raw.data || "").trim();
   if (!id || !titulo || !/^\d{4}-\d{2}-\d{2}$/.test(dataLocal)) return null;
 
-  const escopo = ["crime", "evento", "transito", "servicos", "clima"].includes(raw.escopo) ? raw.escopo : "crime";
+  const escopo = ["crime", "evento", "transito", "servicos", "clima", "emprego"].includes(raw.escopo) ? raw.escopo : "crime";
   const esfera = ["municipal", "estadual", "federal"].includes(raw.esfera) ? raw.esfera : "municipal";
   const precisao = ["rua", "bairro", "cidade"].includes(raw.precisao) ? raw.precisao : "bairro";
   const geoFonte = ["cache", "ibge", "osm", "google", "ssp_oficial", "manual"].includes(raw.geo_fonte)
     ? raw.geo_fonte
     : "manual";
-  const origem = ["midia", "nota_policial", "microdado_ssp", "agenda_oficial", "alerta_inmet", "concessionaria"].includes(raw.origem)
+  const origem = ["midia", "nota_policial", "microdado_ssp", "agenda_oficial", "alerta_inmet", "concessionaria", "portal_empregos"].includes(raw.origem)
     ? raw.origem
     : "midia";
 
@@ -702,6 +705,9 @@ function sanitizeOccurrenceForDb(raw) {
     fonte_principal: String(raw.fonte_principal || raw.fonte || "").trim().slice(0, 140),
     link_principal: String(raw.link_principal || raw.link || "").trim().slice(0, 600),
     dedup_fingerprint: raw.dedup_fingerprint ? String(raw.dedup_fingerprint).trim().slice(0, 128) : null,
+    ...(raw.extra_json && typeof raw.extra_json === "object" && !Array.isArray(raw.extra_json)
+      ? { extra_json: raw.extra_json }
+      : {}),
   };
 
   return row;
@@ -799,7 +805,7 @@ async function handleStatus(request, env, ctx) {
         fontes_ativas: activeSources,
         fontes_com_falha: degradedSources,
         google_geo_mes: Number(googleCalls || 0),
-        google_geo_limite: 8500,
+        google_geo_limite: Number(env.GOOGLE_GEO_MONTHLY_LIMIT || 3500),
         cron_github_ativo: Boolean(env.GITHUB_REPO && env.GITHUB_DISPATCH_TOKEN),
         ultimas_execucoes: Array.isArray(runs) ? runs : [],
       },
@@ -1057,6 +1063,10 @@ export default {
     if (utcHour === 10 || utcHour === 21) {
       const eventsWf = env.GITHUB_WORKFLOW_EVENTS || "ingest-events-daily.yml";
       ctx.waitUntil(triggerGithubWorkflow(env, eventsWf));
+    }
+    if (utcHour === 11 || utcHour === 22) {
+      const jobsWf = env.GITHUB_WORKFLOW_JOBS || "ingest-jobs-daily.yml";
+      ctx.waitUntil(triggerGithubWorkflow(env, jobsWf));
     }
     // Previsão do tempo a cada 6h, ~1h após as rodadas dos modelos (00/06/12/18 UTC)
     if (utcHour % 6 === 1) {

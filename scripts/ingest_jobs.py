@@ -1,0 +1,931 @@
+#!/usr/bin/env python3
+"""
+RadarBR — Coletor de Empregos (Camada Empregos).
+
+Fonte nacional gratuita, JSON estruturado, sem chave (custo zero de LLM):
+  API pública do Radar de Empregos -> https://radardeempregos.com/api/portal/jobs
+
+Regras de qualidade e proteção de custo:
+  - Respeita rate limit da API (<= 1.8 req/s) e retry em 429/503.
+  - Classifica cada vaga em 8 áreas (`JOB_TYPES`) + perfil de experiência (`aprendiz_estagio`,
+    `inicio`, `experiencia`, `lideranca`, `nao_informado`) e modalidade (`presencial`, `hibrido`, `remoto`).
+  - NUNCA geocodifica consultorias de RH, recrutadoras, agregadores ou vagas confidenciais:
+    se a vaga citar bairro explícito da cidade, plota no bairro; senão fica como abrangência
+    municipal (`precisao='cidade'`, `local_a_confirmar=True`) para aparecer no card lateral/flutuante.
+  - NUNCA chuta filial de redes multi-loja (farmácias, varejo, bancos) sem unidade/bairro citado.
+  - Empresas contratantes reais na cidade passam por:
+    Cache Supabase (hit + cache negativo 30d) -> OSM/Nominatim (grátis) -> Google Places Text Search Pro
+    com FieldMask mínimo (5.000 grátis/mês), trava mensal (`GOOGLE_GEO_MONTHLY_LIMIT=3500`) e trava
+    por execução (`--max-google-calls`, padrão 40).
+  - Validade automática de 14 dias (`data_fim_local`): se a vaga sumir da fonte, expira sozinha.
+
+Uso:
+  python scripts/ingest_jobs.py --cidade maringa-pr --dry-run
+  python scripts/ingest_jobs.py --cidade maringa-pr --max-google-calls 20
+  python scripts/ingest_jobs.py --min-pop 100000 --max-google-calls 40
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import ssl
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from datetime import date, datetime, timedelta, timezone
+from typing import Any
+
+from location_engine import find_neighborhood
+from radarbr_lib import (
+    DEFAULT_USER_AGENT,
+    JOB_TYPES,
+    LayeredGeocoder,
+    SupabaseClient,
+    build_dedup_fingerprint,
+    get_env,
+    load_local_dev_vars,
+    load_monitored_cities,
+    normalize_text,
+    tz_from_name,
+)
+
+PORTAL_JOBS_URL = "https://radardeempregos.com/api/portal/jobs"
+JOB_TTL_DAYS = 14
+DEFAULT_MAX_GOOGLE_PER_RUN = 40
+DEFAULT_GOOGLE_MONTHLY_CAP = 3500
+API_MIN_INTERVAL_SEC = 0.6  # <= 1.66 req/s (limite recomendado: 2 req/s)
+
+# Mapeamento das 20+ famílias da API para as 8 áreas da camada Empregos
+FAMILY_TO_JOB_TIPO: dict[str, str] = {
+    "comercial-vendas": "comercio_vendas",
+    "varejo-loja": "comercio_vendas",
+    "logistica": "operacoes_logistica",
+    "industria": "operacoes_logistica",
+    "manutencao": "operacoes_logistica",
+    "construcao": "operacoes_logistica",
+    "agronegocio": "operacoes_logistica",
+    "administrativo": "adm_financas",
+    "financeiro": "adm_financas",
+    "compras-suprimentos": "adm_financas",
+    "rh": "adm_financas",
+    "juridico": "adm_financas",
+    "gestao-projetos": "adm_financas",
+    "atendimento": "atendimento_servicos",
+    "hotelaria": "atendimento_servicos",
+    "limpeza": "atendimento_servicos",
+    "seguranca": "atendimento_servicos",
+    "tecnologia": "tecnologia_dados",
+    "dados-bi": "tecnologia_dados",
+    "engenharia": "tecnologia_dados",
+    "saude": "saude",
+    "educacao": "educacao_midia",
+    "marketing": "educacao_midia",
+    "design": "educacao_midia",
+}
+
+# Regras determinísticas de fallback quando `family` vem vazio ou "outros"
+_TITLE_AREA_RULES: list[tuple[str, tuple[str, ...]]] = [
+    (
+        "saude",
+        (
+            "enfermeir",
+            "tecnico de enfermagem",
+            "farmaceut",
+            "fisioterap",
+            "nutricion",
+            "odontolog",
+            "dentista",
+            "medic",
+            "biomedic",
+            "psicolog",
+            "hospital",
+            "clinica",
+            "saude",
+        ),
+    ),
+    (
+        "tecnologia_dados",
+        (
+            "desenvolvedor",
+            "programador",
+            "software",
+            "devops",
+            "fullstack",
+            "full stack",
+            "frontend",
+            "backend",
+            "dados",
+            "data ",
+            "qa ",
+            "suporte ti",
+            "sistemas",
+            "engenheiro",
+            "engenharia",
+            "ti ",
+            "analista de ti",
+            "crm",
+        ),
+    ),
+    (
+        "comercio_vendas",
+        (
+            "vendedor",
+            "vendas",
+            "comercial",
+            "promotor",
+            "repositor",
+            "operador de caixa",
+            "fiscal de caixa",
+            "operador de loja",
+            "operador(a) de loja",
+            "loja",
+            "varejo",
+            "consultor de vendas",
+            "executivo de vendas",
+            "representante comercial",
+            "gerente de loja",
+        ),
+    ),
+    (
+        "operacoes_logistica",
+        (
+            "motorista",
+            "logistica",
+            "estoquista",
+            "almoxarif",
+            "empilhadeira",
+            "producao",
+            "operador de producao",
+            "mecanico",
+            "eletricista",
+            "manutencao",
+            "soldador",
+            "pedreiro",
+            "obra",
+            "frigorifico",
+            "transportes",
+            "entregador",
+            "frentista",
+            "agronegocio",
+            "agronom",
+        ),
+    ),
+    (
+        "adm_financas",
+        (
+            "administrativ",
+            "financeir",
+            "contabil",
+            "fiscal",
+            "folha de pagamento",
+            "recursos humanos",
+            "recrutamento",
+            "comprador",
+            "suprimentos",
+            "licitac",
+            "faturamento",
+            "cobranca",
+            "auditor",
+            "advogad",
+            "juridic",
+            "secretaria",
+        ),
+    ),
+    (
+        "atendimento_servicos",
+        (
+            "atendente",
+            "recepcion",
+            "telemarketing",
+            "call center",
+            "customer success",
+            "sac",
+            "cozinheir",
+            "garcom",
+            "barista",
+            "arrumadeira",
+            "camareira",
+            "copeir",
+            "auxiliar de limpeza",
+            "zelador",
+            "porteiro",
+            "vigilante",
+            "seguranca patrimonial",
+            "sushiman",
+        ),
+    ),
+    (
+        "educacao_midia",
+        (
+            "professor",
+            "docente",
+            "pedagog",
+            "instrutor",
+            "monitor escolar",
+            "marketing",
+            "social media",
+            "midia",
+            "designer",
+            "design grafico",
+            "redator",
+            "jornalista",
+            "comunicacao",
+        ),
+    ),
+]
+
+# Consultorias de RH, recrutadoras, agregadores e vagas confidenciais (NUNCA geocodificar a sede delas!)
+_RECRUITER_EXACT = {
+    "jobbol",
+    "infojobs",
+    "catho",
+    "gupy",
+    "indeed",
+    "linkedin",
+    "vagas",
+    "vagas com",
+    "grupo",
+    "confidencial",
+    "empresa confidencial",
+    "sigiloso",
+    "anonimo",
+    "randstad",
+    "adecco",
+    "gi group",
+    "luandre",
+    "manpower",
+    "manpowergroup",
+    "michael page",
+    "page personnel",
+    "robert half",
+    "kelly services",
+    "employer",
+    "ciee",
+    "iel",
+    "nube",
+    "super estagios",
+    "abre",
+    "rhf",
+    "rhf talentos",
+    "rheserva",
+    "funcional recursos",
+    "w1 consultoria",
+}
+
+_RECRUITER_PATTERNS = re.compile(
+    r"\b("
+    r"recrutamento|selecao|selecao de pessoal|recursos humanos|gestao de pessoas|"
+    r"consultoria em rh|consultoria de rh|agencia de emprego|agencia de empregos|"
+    r"talentos|headhunter|staffing|outsourcing de rh|rhf|jobbol|rheserva|"
+    r"confidencial|sigilosa|trabalho temporario|estagiarios\(as\) e aprendizes"
+    r")\b",
+    re.IGNORECASE,
+)
+
+# Grandes redes com múltiplas lojas/agências na mesma cidade:
+# só ganham pino se o título citar explicitamente loja/unidade/bairro (ex.: "Zona 01", "loja Coronel Antonino")
+_MULTI_BRANCH_PATTERNS = re.compile(
+    r"\b("
+    r"pague menos|clamed|droga raia|drogasil|raia drogasil|farmacia sao joao|farmacias sao joao|"
+    r"panvel|nissei|drogaria sao paulo|drogarias pacheco|extrabom|"
+    r"magalu|magazine luiza|casas bahia|americanas|lojas americanas|lojas renner|renner|"
+    r"riachuelo|c&a|marisa|pernambucanas|havan|lojas cem|"
+    r"lojas - gpa|gpa|pao de acucar|extra mercado|carrefour|atacadao|assai|assai atacadista|"
+    r"supermercados bh|muffato|condor|angeloni|bistek|komprao|amigao|"
+    r"o boticario|grupo boticario|boticario|cacau show|chillibeans|"
+    r"mcdonald|burger king|subway|bobs|habibs|madero|"
+    r"banco do brasil|itau|bradesco|santander|caixa economica|sicoob|sicredi|pagbank|c6bank|c6 bank|"
+    r"localiza|movida|unidas|correios|vivo|claro|tim brasil"
+    r")\b",
+    re.IGNORECASE,
+)
+
+# Extrai unidade explícita citada no título (ex.: "loja Coronel Antonino", "Unidade Zona 01", "Shopping Catuaí")
+_UNIT_HINT_RE = re.compile(
+    r"\b((?:loja|unidade|filial|shopping|park|plaza|mall|campus|posto|terminal)\s+[a-z0-9][a-z0-9\s]{1,36}?)"
+    r"(?:\s*[-–/|,(]|$)",
+    re.IGNORECASE,
+)
+
+
+def classify_job_area(family: str | None, title: str = "") -> str:
+    """Mapeia `family` da API (ou título como fallback) para uma das 8 áreas oficiais."""
+    fam_norm = normalize_text(family or "").replace(" ", "-")
+    if fam_norm in FAMILY_TO_JOB_TIPO:
+        return FAMILY_TO_JOB_TIPO[fam_norm]
+    t_norm = normalize_text(title)
+    for area, keywords in _TITLE_AREA_RULES:
+        if any(k in t_norm for k in keywords):
+            return area
+    return "outro_emprego"
+
+
+def classify_job_level(seniority: str | None, title: str = "", job_type: str | None = None) -> tuple[str, str]:
+    """Retorna (nivel_slug, rotulo_exibicao) entre:
+    - aprendiz_estagio: Aprendiz / Estágio / Trainee
+    - inicio: 1º Emprego / Júnior / Entrada
+    - experiencia: Pleno / Sênior / Especialista
+    - lideranca: Liderança / Gerência / Diretoria
+    - nao_informado: Não informado
+    """
+    sen = normalize_text(seniority or "")
+    jt = normalize_text(job_type or "")
+    t = normalize_text(title or "")
+    combined = f"{sen} {jt} {t}"
+
+    # 1. Aprendiz / Estágio / Trainee (prioridade máxima — muito buscado por jovens/estudantes)
+    if (
+        any(k in sen for k in ("aprendiz", "estagio", "estagiario", "trainee"))
+        or any(k in jt for k in ("aprendiz", "estagio", "trainee"))
+        or re.search(r"\b(jovem aprendiz|menor aprendiz|aprendiz|estagiari[oa]|estagio|trainee)\b", t)
+    ):
+        if "aprendiz" in combined:
+            return "aprendiz_estagio", "Aprendiz"
+        if "estag" in combined:
+            return "aprendiz_estagio", "Estágio"
+        return "aprendiz_estagio", "Trainee"
+
+    # 2. Liderança / Gerência / Diretoria
+    if any(
+        k in sen for k in ("gerente", "diretor", "director", "lideranca", "executive", "head", "c-level")
+    ) or re.search(
+        r"\b(gerente|coordenador(?:a)?|supervisor(?:a)?|diretor(?:a)?|encarregad[oa]|lider de|head de)\b", t
+    ):
+        return "lideranca", "Liderança"
+
+    # 3. Com experiência (Pleno / Sênior / Especialista)
+    if any(k in sen for k in ("pleno", "senior", "especialista", "mid-level", "mid-senior")) or re.search(
+        r"\b(pleno|pl\.?|senior|sr\.?|especialista|analista\s+(?:ii|iii|pleno|senior)|consultor\s+(?:pleno|senior))\b",
+        t,
+    ):
+        if "senior" in combined or re.search(r"\bsr\.?\b", t):
+            return "experiencia", "Sênior"
+        if "especialista" in combined:
+            return "experiencia", "Especialista"
+        return "experiencia", "Pleno"
+
+    # 4. Início / 1º Emprego / Júnior
+    if any(k in sen for k in ("junior", "entry level", "entry-level")) or re.search(
+        r"\b(primeiro emprego|1o emprego|sem experiencia|junior|jr\.?|auxiliar|ajudante|assistente|atendente|operador(?:a)?|repositor(?:a)?|caixa|frentista|arrumadeira|camareira|copeir[oa]|promotor(?:a)?)\b",
+        t,
+    ):
+        if "primeiro emprego" in t or "sem experiencia" in t:
+            return "inicio", "1º Emprego"
+        if "junior" in combined or re.search(r"\bjr\.?\b", t):
+            return "inicio", "Júnior"
+        return "inicio", "Nível inicial"
+
+    return "nao_informado", ""
+
+
+def normalize_work_model(work_model: str | None, remote: Any = False, title: str = "") -> str:
+    wm = normalize_text(work_model or "")
+    t = normalize_text(title or "")
+    if "hibrid" in wm or "hibrid" in t:
+        return "hibrido"
+    if remote is True or "remot" in wm or "home office" in t or re.search(r"\bremoto\b", t):
+        return "remoto"
+    if "presencial" in wm:
+        return "presencial"
+    return "presencial"
+
+
+def is_recruiter_or_aggregator(company: str) -> bool:
+    norm = re.sub(r"[^a-z0-9\s()]+", " ", normalize_text(company)).strip()
+    if not norm or len(norm) <= 2:
+        return True
+    if norm in _RECRUITER_EXACT:
+        return True
+    if _RECRUITER_PATTERNS.search(norm):
+        return True
+    # Consultoria genérica (ex.: "Acerta Consultoria", "Talentos RH")
+    if re.search(r"\bconsultoria\b", norm) and not re.search(
+        r"\b(engenharia|ti|software|financeir|contabil|juridic)\b", norm
+    ):
+        return True
+    if re.search(r"\brh\b", norm):
+        return True
+    return False
+
+
+def is_multi_branch_chain(company: str) -> bool:
+    norm = normalize_text(company)
+    if not norm:
+        return False
+    return bool(_MULTI_BRANCH_PATTERNS.search(norm))
+
+
+def clean_company_display(company: str) -> str:
+    """Remove sufixos de cidade/ruído do nome da empresa (ex.: 'Pague Menos | Vagas em Farmácias' -> 'Pague Menos')."""
+    raw = re.sub(r"\s+", " ", (company or "")).strip(" -–|/")
+    raw = re.sub(r"\s*\|\s*vagas.*$", "", raw, flags=re.IGNORECASE).strip()
+    raw = re.sub(r"\s*[-–]\s*cia\.?\s+latino\s+americana\s+de\s+medicamentos.*$", "", raw, flags=re.IGNORECASE).strip()
+    if (
+        "," in raw
+        and len(raw.split(",")) >= 2
+        and normalize_text(raw.split(",")[0]) in normalize_text(raw.split(",")[1])
+    ):
+        # Ex.: "ibis, ibis Styles, ibis budget" -> "ibis"
+        raw = raw.split(",")[0].strip()
+    return raw[:140]
+
+
+def extract_unit_hint(title: str, city_name: str = "") -> str:
+    """Extrai dica de unidade/loja/shopping citada no título (ex.: 'loja Coronel Antonino', 'Shopping Catuaí')."""
+    if not title:
+        return ""
+    m = _UNIT_HINT_RE.search(title)
+    if not m:
+        return ""
+    hint = re.sub(r"\s+", " ", m.group(1)).strip(" -–/|,:.")
+    city_norm = normalize_text(city_name)
+    hint_norm = normalize_text(hint)
+    if not hint_norm or len(hint_norm) < 5:
+        return ""
+    # Evita capturar "loja Campo Grande" (apenas o nome da cidade)
+    if city_norm and re.sub(r"^(loja|unidade|filial)\s+", "", hint_norm) == city_norm:
+        return ""
+    return hint[:80]
+
+
+def job_matches_city(job: dict[str, Any], city: dict[str, Any]) -> bool:
+    """Garante que a vaga retornada pela busca textual pertence realmente à cidade/UF alvo."""
+    city_uf = str(city.get("uf") or "").strip().upper()
+    job_uf = str(job.get("uf") or "").strip().upper()
+    if job_uf and city_uf and job_uf != city_uf:
+        return False
+
+    city_norm = normalize_text(city.get("nome") or "")
+    if not city_norm:
+        return False
+
+    loc_norm = normalize_text(str(job.get("location") or ""))
+    title_norm = normalize_text(str(job.get("title") or ""))
+
+    # Match com fronteira de palavra no campo location (principal) ou título
+    pattern = rf"(?<![a-z0-9]){re.escape(city_norm)}(?![a-z0-9])"
+    if loc_norm and re.search(pattern, loc_norm):
+        return True
+    if not job_uf and loc_norm in ("brazil", "brasil", ""):
+        return False
+    if job_uf == city_uf and re.search(pattern, title_norm):
+        return True
+    return False
+
+
+def parse_job_timestamp(job: dict[str, Any], tz_name: str) -> tuple[str, str, str]:
+    """Retorna (data_hora_utc_iso, data_local_yyyy_mm_dd, hora_local_hh_mm)."""
+    tz, _ = tz_from_name(tz_name)
+    for key in ("published_at", "captured_at", "date_posted"):
+        raw = str(job.get(key) or "").strip()
+        if not raw:
+            continue
+        try:
+            if len(raw) == 10 and re.match(r"^\d{4}-\d{2}-\d{2}$", raw):
+                dt_local = datetime.fromisoformat(f"{raw}T12:00:00").replace(tzinfo=tz)
+                return dt_local.astimezone(timezone.utc).isoformat(), raw, ""
+            dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            dt_local = dt.astimezone(tz)
+            has_time = str(job.get("published_at_precision") or "") != "day"
+            hora = dt_local.strftime("%H:%M") if has_time else ""
+            return dt.astimezone(timezone.utc).isoformat(), dt_local.strftime("%Y-%m-%d"), hora
+        except Exception:
+            continue
+    now_utc = datetime.now(timezone.utc)
+    now_local = now_utc.astimezone(tz)
+    return now_utc.isoformat(), now_local.strftime("%Y-%m-%d"), now_local.strftime("%H:%M")
+
+
+def _build_ssl_context() -> ssl.SSLContext:
+    """Usa o bundle `certifi` se instalado (evita falso erro de raiz expirada do Let's Encrypt no Windows/Py3.10)."""
+    try:
+        import certifi
+
+        return ssl.create_default_context(cafile=certifi.where())
+    except Exception:
+        return ssl.create_default_context()
+
+
+class PortalJobsClient:
+    """Cliente HTTP gentil para `radardeempregos.com/api/portal/jobs` (respeita rate limit e retries)."""
+
+    def __init__(self, base_url: str = PORTAL_JOBS_URL, min_interval: float = API_MIN_INTERVAL_SEC) -> None:
+        self.base_url = base_url
+        self.min_interval = min_interval
+        self._last_req = 0.0
+        self._ssl_ctx = _build_ssl_context()
+
+    def _throttle(self) -> None:
+        elapsed = time.time() - self._last_req
+        if elapsed < self.min_interval:
+            time.sleep(self.min_interval - elapsed)
+        self._last_req = time.time()
+
+    def fetch_city_jobs(self, city_name: str, uf: str, since: str = "30d", limit: int = 100) -> list[dict[str, Any]]:
+        params = {
+            "q": city_name,
+            "uf": uf.upper(),
+            "desde": since,
+            "sort": "recentes",
+            "limit": str(max(1, min(limit, 100))),
+            "page": "1",
+        }
+        url = f"{self.base_url}?{urllib.parse.urlencode(params)}"
+        for attempt in range(3):
+            self._throttle()
+            req = urllib.request.Request(
+                url,
+                headers={"User-Agent": DEFAULT_USER_AGENT, "Accept": "application/json"},
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=25, context=self._ssl_ctx) as resp:
+                    data = json.loads(resp.read().decode("utf-8"))
+                jobs = data.get("jobs") or data.get("items") or []
+                return jobs if isinstance(jobs, list) else []
+            except urllib.error.HTTPError as exc:
+                if exc.code in (429, 502, 503, 504) and attempt < 2:
+                    time.sleep(1.5 * (attempt + 1))
+                    continue
+                raise
+            except Exception:
+                if attempt < 2:
+                    time.sleep(1.0 * (attempt + 1))
+                    continue
+                raise
+        return []
+
+
+def build_job_occurrence(
+    job: dict[str, Any],
+    city: dict[str, Any],
+    geocoder: LayeredGeocoder,
+    company_geo_memo: dict[tuple[str, str, str], dict[str, Any] | None],
+    today_date: date,
+) -> dict[str, Any] | None:
+    """Converte uma vaga da API em registro compatível com `public.occurrences` (`escopo='emprego'`)."""
+    job_id = str(job.get("id") or "").strip()
+    title = re.sub(r"\s+", " ", str(job.get("title") or "")).strip()
+    link = str(job.get("url") or "").strip()
+    if not job_id or not title or not link.startswith(("http://", "https://")):
+        return None
+
+    city_slug = str(city["slug"])
+    city_nome = str(city["nome"])
+    city_uf = str(city["uf"]).upper()
+    tz_name = str(city.get("timezone") or "America/Sao_Paulo")
+
+    company_raw = str(job.get("company") or "").strip()
+    company_display = clean_company_display(company_raw)
+    area = classify_job_area(job.get("family"), title)
+    if area not in JOB_TYPES:
+        area = "outro_emprego"
+    nivel, nivel_label = classify_job_level(job.get("seniority"), title, job.get("job_type"))
+    modalidade = normalize_work_model(job.get("work_model"), job.get("remote"), title)
+    salary_label = str(job.get("salary_label") or job.get("salary") or "").strip()[:80]
+    origin_domain = str(
+        job.get("origin_domain") or job.get("origin") or job.get("source") or "radardeempregos.com"
+    ).strip()
+
+    via_consultoria = is_recruiter_or_aggregator(company_raw)
+    multi_unidade = (not via_consultoria) and is_multi_branch_chain(company_raw)
+    unit_hint = extract_unit_hint(title, city_nome)
+
+    # 1. Verifica bairro explícito citado no título (custo zero: dicionário IBGE/CNEFE local)
+    # Ignora entradas genéricas que repetem o próprio nome da cidade/distrito-sede (ex.: "Maringá" em Maringá/PR)
+    geocoder.load_city_context(city_slug)
+    city_norm = normalize_text(city_nome)
+    ignored_nb = {city_norm, "sede", "distrito sede", "zona urbana", "area urbana", "centro urbano"}
+    nb_entries = [e for e in (geocoder._neighborhoods_by_city.get(city_slug) or []) if e[0] not in ignored_nb]
+    nb_match = find_neighborhood(nb_entries, title, unit_hint) if modalidade != "remoto" else None
+    bairro_disp = nb_match[0] if nb_match else ""
+
+    # 2. Resolução de coordenadas (honesta: só vira pino se empresa/unidade ou bairro forem reais!)
+    lat = float(city["lat"])
+    lng = float(city["lng"])
+    precisao = "cidade"
+    geo_fonte = "manual"
+    endereco = ""
+    local_a_confirmar = False
+
+    if modalidade == "remoto":
+        # Vaga remota nunca vai como pino no centro nem consome geocodificação
+        precisao = "cidade"
+        geo_fonte = "manual"
+        local_a_confirmar = False
+    elif via_consultoria:
+        # Regra de ouro: NUNCA geocodificar o endereço do escritório da consultoria/agregador
+        if nb_match:
+            lat, lng = round(float(nb_match[1]), 6), round(float(nb_match[2]), 6)
+            precisao = "bairro"
+            geo_fonte = "ibge"
+        else:
+            precisao = "cidade"
+            geo_fonte = "manual"
+            local_a_confirmar = True
+    elif multi_unidade:
+        # Rede multi-loja (farmácias, varejo, bancos): só plota se citar unidade ou bairro
+        geo_hit = None
+        if unit_hint or bairro_disp:
+            hint = unit_hint or bairro_disp
+            memo_key = (city_slug, normalize_text(company_display), normalize_text(hint))
+            if memo_key not in company_geo_memo:
+                company_geo_memo[memo_key] = geocoder.geocode_company(city, company_display, hint)
+            geo_hit = company_geo_memo[memo_key]
+        if geo_hit:
+            lat, lng = geo_hit["lat"], geo_hit["lng"]
+            precisao = geo_hit["precisao"]
+            geo_fonte = geo_hit["geo_fonte"]
+            endereco = geo_hit.get("endereco", "")
+        elif nb_match:
+            lat, lng = round(float(nb_match[1]), 6), round(float(nb_match[2]), 6)
+            precisao = "bairro"
+            geo_fonte = "ibge"
+        else:
+            precisao = "cidade"
+            geo_fonte = "manual"
+            local_a_confirmar = True
+    else:
+        # Empresa contratante local/identificável: tenta cache -> OSM -> Google Places Pro (deduplicado por empresa)
+        memo_key = (city_slug, normalize_text(company_display), normalize_text(unit_hint or bairro_disp))
+        if company_display:
+            if memo_key not in company_geo_memo:
+                company_geo_memo[memo_key] = geocoder.geocode_company(city, company_display, unit_hint or bairro_disp)
+            geo_hit = company_geo_memo[memo_key]
+        else:
+            geo_hit = None
+
+        if geo_hit:
+            lat, lng = geo_hit["lat"], geo_hit["lng"]
+            precisao = geo_hit["precisao"]
+            geo_fonte = geo_hit["geo_fonte"]
+            endereco = geo_hit.get("endereco", "")
+            # Se o endereço formatado citar um bairro conhecido da cidade e não tínhamos bairro ainda, aproveita
+            if not bairro_disp and endereco:
+                addr_nb = find_neighborhood(nb_entries, endereco)
+                if addr_nb:
+                    bairro_disp = addr_nb[0]
+        elif nb_match:
+            lat, lng = round(float(nb_match[1]), 6), round(float(nb_match[2]), 6)
+            precisao = "bairro"
+            geo_fonte = "ibge"
+        else:
+            precisao = "cidade"
+            geo_fonte = "manual"
+            local_a_confirmar = True
+
+    data_hora_utc, data_local, hora_local = parse_job_timestamp(job, tz_name)
+    valid_until = (today_date + timedelta(days=JOB_TTL_DAYS)).isoformat()
+
+    # Resumo compacto legível para busca e card
+    resumo_parts: list[str] = []
+    if company_display:
+        resumo_parts.append(f"Via {company_display}" if via_consultoria else company_display)
+    mod_label = {"presencial": "Presencial", "hibrido": "Híbrido", "remoto": "Remoto"}.get(modalidade, "Presencial")
+    resumo_parts.append(mod_label)
+    if nivel_label:
+        resumo_parts.append(nivel_label)
+    if salary_label:
+        resumo_parts.append(salary_label)
+    resumo = " · ".join(resumo_parts)
+
+    skills_raw = job.get("skills") if isinstance(job.get("skills"), list) else []
+    skills = [str(s).strip()[:40] for s in skills_raw if str(s).strip()][:5]
+
+    extra_json: dict[str, Any] = {
+        "empresa": company_display,
+        "modalidade": modalidade,
+        "nivel": nivel,
+        "nivel_label": nivel_label,
+        "via_consultoria": via_consultoria,
+        "multi_unidade": multi_unidade,
+        "local_a_confirmar": local_a_confirmar,
+        "origem_dominio": origin_domain[:80],
+    }
+    if salary_label:
+        extra_json["salario"] = salary_label
+    if skills:
+        extra_json["habilidades"] = skills
+
+    occ_id = f"job-{city_slug}-{job_id}"
+    fp = build_dedup_fingerprint(city_slug, "emprego", data_local, area, bairro_disp, f"{company_display} {title}")
+
+    return {
+        "id": occ_id,
+        "city_slug": city_slug,
+        "escopo": "emprego",
+        "esfera": "municipal",
+        "tipo": area,
+        "titulo": title[:280],
+        "resumo": resumo[:1000],
+        "data_hora_utc": data_hora_utc,
+        "data_local": data_local,
+        "hora_local": hora_local or None,
+        "data_fim_local": valid_until,
+        "hora_fim_local": None,
+        "cidade_nome": city_nome,
+        "uf": city_uf,
+        "local_nome": company_display[:180] if company_display else None,
+        "bairro": bairro_disp[:140],
+        "endereco": endereco[:260],
+        "lat": round(lat, 6),
+        "lng": round(lng, 6),
+        "precisao": precisao,
+        "geo_fonte": geo_fonte,
+        "origem": "portal_empregos",
+        "gratuito": None,
+        "gravidade": None,
+        "fonte_principal": origin_domain[:140] or "Radar de Empregos",
+        "link_principal": link[:600],
+        "dedup_fingerprint": fp,
+        "extra_json": extra_json,
+    }
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Coleta vagas de emprego (Radar de Empregos) para o RadarBR")
+    parser.add_argument("--cidade", default="", help="Slug de uma cidade específica (ex.: maringa-pr)")
+    parser.add_argument("--uf", default="", help="Filtrar cidades monitoradas por UF (ex.: PR)")
+    parser.add_argument("--min-pop", type=int, default=100000, help="População mínima para cidades monitoradas")
+    parser.add_argument("--max-cities", type=int, default=0, help="Limite opcional de cidades por execução (0 = todas)")
+    parser.add_argument("--max-per-city", type=int, default=80, help="Máximo de vagas coletadas por cidade (1..100)")
+    parser.add_argument("--since", default="30d", choices=["24h", "7d", "30d"], help="Janela de busca na API")
+    parser.add_argument(
+        "--max-google-calls",
+        type=int,
+        default=DEFAULT_MAX_GOOGLE_PER_RUN,
+        help=f"Trava rígida de chamadas Google Places por execução (padrão: {DEFAULT_MAX_GOOGLE_PER_RUN})",
+    )
+    parser.add_argument(
+        "--no-google", action="store_true", help="Desliga Google Places e usa apenas Cache + OSM + Bairros"
+    )
+    parser.add_argument("--no-osm", action="store_true", help="Desliga consultas ao OSM/Nominatim")
+    parser.add_argument("--dry-run", action="store_true", help="Não grava no Supabase e não gasta cota paga do Google")
+    parser.add_argument(
+        "--allow-google-dry-run",
+        action="store_true",
+        help="Permite testar Google Places mesmo em --dry-run (respeitando --max-google-calls)",
+    )
+    parser.add_argument("--worker-name", default="ingest-jobs", help="Nome do worker para telemetria")
+    args = parser.parse_args()
+
+    dev_vars = load_local_dev_vars()
+    sb_url = get_env("SUPABASE_URL", dev_vars)
+    sb_key = get_env("SUPABASE_SERVICE_ROLE_KEY", dev_vars)
+    google_key = "" if args.no_google else get_env("GOOGLE_MAPS_API_KEY", dev_vars)
+    google_monthly_cap = int(get_env("GOOGLE_GEO_MONTHLY_LIMIT", dev_vars, str(DEFAULT_GOOGLE_MONTHLY_CAP)))
+
+    sb: SupabaseClient | None = None
+    if sb_url and sb_key:
+        sb = SupabaseClient(sb_url, sb_key)
+    elif not args.dry_run:
+        print("ERRO: SUPABASE_URL e SUPABASE_SERVICE_ROLE_KEY são obrigatórios sem --dry-run.", file=sys.stderr)
+        return 1
+
+    cities: list[dict[str, Any]] = []
+    if sb:
+        if args.cidade:
+            q = urllib.parse.quote(args.cidade.strip().lower())
+            cities = sb.get_all(
+                f"/rest/v1/cities?select=slug,nome,uf,regiao,capital,populacao,lat,lng,timezone,bbox_json&slug=eq.{q}",
+                order="slug",
+            )
+        else:
+            cities = load_monitored_cities(sb, min_pop=args.min_pop)
+            if args.uf:
+                uf_up = args.uf.strip().upper()
+                cities = [c for c in cities if str(c.get("uf") or "").upper() == uf_up]
+    elif args.cidade:
+        # Modo dry-run offline mínimo (ex.: teste local sem credenciais Supabase)
+        print(
+            "ERRO: Informe SUPABASE_URL/SUPABASE_SERVICE_ROLE_KEY em .dev.vars para carregar metadados da cidade.",
+            file=sys.stderr,
+        )
+        return 1
+
+    if args.max_cities > 0:
+        cities = cities[: args.max_cities]
+
+    if not cities:
+        print("Nenhuma cidade selecionada para coleta de empregos.")
+        return 0
+
+    geocoder = LayeredGeocoder(
+        sb=sb,
+        google_api_key=google_key,
+        google_monthly_cap=google_monthly_cap,
+        max_google_calls_per_run=max(0, args.max_google_calls),
+        enable_osm=not args.no_osm,
+        dry_run=args.dry_run and not args.allow_google_dry_run,
+    )
+
+    run_id = None
+    if sb and not args.dry_run:
+        try:
+            inserted = sb.insert(
+                "ingestion_runs",
+                {
+                    "worker_name": args.worker_name,
+                    "regiao": args.uf.upper() if args.uf else ("cidade" if args.cidade else "nacional"),
+                    "escopo": "emprego",
+                    "status": "running",
+                },
+            )
+            if isinstance(inserted, list) and inserted:
+                run_id = inserted[0].get("run_id")
+            elif isinstance(inserted, dict):
+                run_id = inserted.get("run_id")
+        except Exception as exc:
+            print(f"[aviso] Falha ao registrar início em ingestion_runs: {exc}", file=sys.stderr)
+
+    client = PortalJobsClient()
+    today_date = datetime.now(timezone.utc).date()
+    company_geo_memo: dict[tuple[str, str, str], dict[str, Any] | None] = {}
+    all_rows: list[dict[str, Any]] = []
+    errors: list[str] = []
+    total_read = 0
+
+    for city in cities:
+        slug = city["slug"]
+        try:
+            raw_jobs = client.fetch_city_jobs(city["nome"], city["uf"], since=args.since, limit=args.max_per_city)
+        except Exception as exc:
+            msg = f"{slug}: {exc}"
+            errors.append(msg)
+            print(f"[erro] {msg}", file=sys.stderr)
+            continue
+
+        total_read += len(raw_jobs)
+        city_rows: list[dict[str, Any]] = []
+        seen_ids: set[str] = set()
+        for job in raw_jobs:
+            if not job_matches_city(job, city):
+                continue
+            occ = build_job_occurrence(job, city, geocoder, company_geo_memo, today_date)
+            if not occ or occ["id"] in seen_ids:
+                continue
+            seen_ids.add(occ["id"])
+            city_rows.append(occ)
+
+        all_rows.extend(city_rows)
+        pins_rua = sum(1 for r in city_rows if r["precisao"] == "rua")
+        pins_bairro = sum(1 for r in city_rows if r["precisao"] == "bairro")
+        sem_local = sum(1 for r in city_rows if r["precisao"] == "cidade")
+        print(
+            f"[empregos] {city['nome']}/{city['uf']}: {len(city_rows)}/{len(raw_jobs)} vagas válidas "
+            f"(empresa={pins_rua}, bairro={pins_bairro}, card_cidade={sem_local})"
+        )
+
+    upserted = 0
+    if sb and not args.dry_run and all_rows:
+        for i in range(0, len(all_rows), 100):
+            batch = all_rows[i : i + 100]
+            sb.upsert("occurrences", "id", batch)
+            upserted += len(batch)
+
+    if args.dry_run:
+        print("\n=== Amostra (dry-run) ===")
+        for row in all_rows[:15]:
+            ex = row.get("extra_json") or {}
+            print(
+                f"  [{row['precisao']:6s}|{row['geo_fonte']:6s}] {row['tipo']:20s} | "
+                f"{ex.get('nivel_label') or '-':13s} | {ex.get('empresa') or '-':26s} | "
+                f"{row['titulo'][:52]} | {row['bairro'] or row['endereco'][:35] or 'Card cidade'}"
+            )
+
+    print(
+        f"\nResumo Empregos: cidades={len(cities)} lidos={total_read} gravados={upserted} "
+        f"cache_hits={geocoder.cache_hits} neg_cache_hits={geocoder.negative_cache_hits} "
+        f"osm_calls={geocoder.osm_calls_used} google_places_calls={geocoder.google_places_calls_used} "
+        f"erros={len(errors)}"
+    )
+
+    if sb and run_id and not args.dry_run:
+        status = "ok" if not errors else ("partial" if upserted > 0 else "error")
+        try:
+            sb.patch(
+                f"/rest/v1/ingestion_runs?run_id=eq.{urllib.parse.quote(str(run_id))}",
+                {
+                    "status": status,
+                    "finished_at": datetime.now(timezone.utc).isoformat(),
+                    "itens_lidos": total_read,
+                    "itens_llm": 0,
+                    "novos": upserted,
+                    "duplicados": max(0, total_read - len(all_rows)),
+                    "google_geo_calls": geocoder.google_calls_used,
+                    "erros_json": errors[:30],
+                },
+            )
+        except Exception as exc:
+            print(f"[aviso] Falha ao fechar ingestion_runs: {exc}", file=sys.stderr)
+
+    return 0 if (not errors or upserted > 0 or args.dry_run) else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
