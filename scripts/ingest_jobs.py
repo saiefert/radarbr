@@ -36,6 +36,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections import Counter
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
@@ -56,6 +57,8 @@ from radarbr_lib import (
 PORTAL_JOBS_URL = "https://radardeempregos.com/api/portal/jobs"
 JOB_TTL_DAYS = 14
 DEFAULT_MAX_GOOGLE_PER_RUN = 40
+DEFAULT_MAX_OSM_PER_RUN = 180
+DEFAULT_MAX_GEO_PER_CITY = 6
 DEFAULT_GOOGLE_MONTHLY_CAP = 3500
 API_MIN_INTERVAL_SEC = 0.6  # <= 1.66 req/s (limite recomendado: 2 req/s)
 
@@ -567,6 +570,7 @@ def build_job_occurrence(
     geocoder: LayeredGeocoder,
     company_geo_memo: dict[tuple[str, str, str], dict[str, Any] | None],
     today_date: date,
+    allow_external_geo: bool = True,
 ) -> dict[str, Any] | None:
     """Converte uma vaga da API em registro compatível com `public.occurrences` (`escopo='emprego'`)."""
     job_id = str(job.get("id") or "").strip()
@@ -635,7 +639,9 @@ def build_job_occurrence(
             hint = unit_hint or bairro_disp
             memo_key = (city_slug, normalize_text(company_display), normalize_text(hint))
             if memo_key not in company_geo_memo:
-                company_geo_memo[memo_key] = geocoder.geocode_company(city, company_display, hint)
+                company_geo_memo[memo_key] = geocoder.geocode_company(
+                    city, company_display, hint, allow_external=allow_external_geo
+                )
             geo_hit = company_geo_memo[memo_key]
         if geo_hit:
             lat, lng = geo_hit["lat"], geo_hit["lng"]
@@ -655,7 +661,9 @@ def build_job_occurrence(
         memo_key = (city_slug, normalize_text(company_display), normalize_text(unit_hint or bairro_disp))
         if company_display:
             if memo_key not in company_geo_memo:
-                company_geo_memo[memo_key] = geocoder.geocode_company(city, company_display, unit_hint or bairro_disp)
+                company_geo_memo[memo_key] = geocoder.geocode_company(
+                    city, company_display, unit_hint or bairro_disp, allow_external=allow_external_geo
+                )
             geo_hit = company_geo_memo[memo_key]
         else:
             geo_hit = None
@@ -762,6 +770,18 @@ def main() -> int:
         help=f"Trava rígida de chamadas Google Places por execução (padrão: {DEFAULT_MAX_GOOGLE_PER_RUN})",
     )
     parser.add_argument(
+        "--max-osm-calls",
+        type=int,
+        default=DEFAULT_MAX_OSM_PER_RUN,
+        help=f"Trava rígida de chamadas OSM/Nominatim por execução (padrão: {DEFAULT_MAX_OSM_PER_RUN})",
+    )
+    parser.add_argument(
+        "--max-geo-per-city",
+        type=int,
+        default=DEFAULT_MAX_GEO_PER_CITY,
+        help=f"Máximo de novas empresas geocodificadas externamente por cidade nesta execução (0 = sem limite; padrão: {DEFAULT_MAX_GEO_PER_CITY})",
+    )
+    parser.add_argument(
         "--no-google", action="store_true", help="Desliga Google Places e usa apenas Cache + OSM + Bairros"
     )
     parser.add_argument("--no-osm", action="store_true", help="Desliga consultas ao OSM/Nominatim")
@@ -800,6 +820,10 @@ def main() -> int:
             if args.uf:
                 uf_up = args.uf.strip().upper()
                 cities = [c for c in cities if str(c.get("uf") or "").upper() == uf_up]
+            # Prioriza capitais e cidades mais populosas para o orçamento de geocodificação de empresas
+            cities.sort(
+                key=lambda c: (not bool(c.get("capital")), -(int(c.get("populacao") or 0)), str(c.get("slug") or ""))
+            )
     elif args.cidade:
         # Modo dry-run offline mínimo (ex.: teste local sem credenciais Supabase)
         print(
@@ -820,6 +844,7 @@ def main() -> int:
         google_api_key=google_key,
         google_monthly_cap=google_monthly_cap,
         max_google_calls_per_run=max(0, args.max_google_calls),
+        max_osm_calls_per_run=max(0, args.max_osm_calls),
         enable_osm=not args.no_osm,
         dry_run=args.dry_run and not args.allow_google_dry_run,
     )
@@ -847,10 +872,23 @@ def main() -> int:
     today_date = datetime.now(timezone.utc).date()
     company_geo_memo: dict[tuple[str, str, str], dict[str, Any] | None] = {}
     all_rows: list[dict[str, Any]] = []
+    pending_upsert: list[dict[str, Any]] = []
+    upserted = 0
     errors: list[str] = []
     total_read = 0
+    max_geo_per_city = 0 if args.cidade else max(0, args.max_geo_per_city)
 
-    for city in cities:
+    def flush_pending() -> None:
+        nonlocal upserted
+        if not sb or args.dry_run or not pending_upsert:
+            return
+        for i in range(0, len(pending_upsert), 100):
+            batch = pending_upsert[i : i + 100]
+            sb.upsert("occurrences", "id", batch)
+            upserted += len(batch)
+        pending_upsert.clear()
+
+    for idx_city, city in enumerate(cities, start=1):
         slug = city["slug"]
         try:
             raw_jobs = client.fetch_city_jobs(city["nome"], city["uf"], since=args.since, limit=args.max_per_city)
@@ -861,32 +899,40 @@ def main() -> int:
             continue
 
         total_read += len(raw_jobs)
+        matched_jobs = [job for job in raw_jobs if job_matches_city(job, city)]
+        # Prioriza empresas com mais vagas abertas na cidade: 1 geocodificação ilumina várias vagas
+        comp_freq = Counter(normalize_text(clean_company_display(str(j.get("company") or ""))) for j in matched_jobs)
+        matched_jobs.sort(key=lambda j: -comp_freq[normalize_text(clean_company_display(str(j.get("company") or "")))])
+
         city_rows: list[dict[str, Any]] = []
         seen_ids: set[str] = set()
-        for job in raw_jobs:
-            if not job_matches_city(job, city):
-                continue
-            occ = build_job_occurrence(job, city, geocoder, company_geo_memo, today_date)
+        city_ext_start = geocoder.osm_calls_used + geocoder.google_calls_used
+        for job in matched_jobs:
+            city_ext_used = (geocoder.osm_calls_used + geocoder.google_calls_used) - city_ext_start
+            allow_ext = max_geo_per_city == 0 or city_ext_used < max_geo_per_city
+            occ = build_job_occurrence(job, city, geocoder, company_geo_memo, today_date, allow_external_geo=allow_ext)
             if not occ or occ["id"] in seen_ids:
                 continue
             seen_ids.add(occ["id"])
             city_rows.append(occ)
 
         all_rows.extend(city_rows)
+        pending_upsert.extend(city_rows)
+        if len(pending_upsert) >= 250 or idx_city % 15 == 0:
+            flush_pending()
+
         pins_rua = sum(1 for r in city_rows if r["precisao"] == "rua")
         pins_bairro = sum(1 for r in city_rows if r["precisao"] == "bairro")
         sem_local = sum(1 for r in city_rows if r["precisao"] == "cidade")
-        print(
-            f"[empregos] {city['nome']}/{city['uf']}: {len(city_rows)}/{len(raw_jobs)} vagas válidas "
-            f"(empresa={pins_rua}, bairro={pins_bairro}, card_cidade={sem_local})"
-        )
+        if city_rows or len(cities) <= 30:
+            print(
+                f"[{idx_city}/{len(cities)}] {city['nome']}/{city['uf']}: {len(city_rows)}/{len(raw_jobs)} vagas "
+                f"(empresa={pins_rua}, bairro={pins_bairro}, card={sem_local}) "
+                f"[osm={geocoder.osm_calls_used} g={geocoder.google_places_calls_used}]",
+                flush=True,
+            )
 
-    upserted = 0
-    if sb and not args.dry_run and all_rows:
-        for i in range(0, len(all_rows), 100):
-            batch = all_rows[i : i + 100]
-            sb.upsert("occurrences", "id", batch)
-            upserted += len(batch)
+    flush_pending()
 
     if args.dry_run:
         print("\n=== Amostra (dry-run) ===")

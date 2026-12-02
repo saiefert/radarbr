@@ -51,5 +51,7 @@ jobs:
             python scripts/ingest_jobs.py \
               --min-pop 100000 \
               --max-google-calls "$MAX_G" \
+              --max-osm-calls 180 \
+              --max-geo-per-city 6 \
               --worker-name "gha-empregos-daily"
           fi

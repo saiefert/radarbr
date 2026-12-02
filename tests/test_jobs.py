@@ -31,7 +31,9 @@ class FakeGeocoder(LayeredGeocoder):
         self._company_hits = company_hits or {}
         self.company_queries: list[tuple[str, str]] = []
 
-    def geocode_company(self, city, company_name: str, unit_hint: str = ""):
+    def geocode_company(self, city, company_name: str, unit_hint: str = "", allow_external: bool = True):
+        if not allow_external:
+            return None
         self.company_queries.append((company_name, unit_hint))
         key = normalize_text(f"{company_name} {unit_hint}".strip())
         if key in self._company_hits:

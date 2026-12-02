@@ -2101,6 +2101,7 @@ class LayeredGeocoder:
         google_api_key: str = "",
         google_monthly_cap: int = 3500,
         max_google_calls_per_run: int | None = None,
+        max_osm_calls_per_run: int | None = None,
         enable_osm: bool = True,
         dry_run: bool = False,
     ) -> None:
@@ -2108,6 +2109,7 @@ class LayeredGeocoder:
         self.google_api_key = google_api_key.strip()
         self.google_monthly_cap = google_monthly_cap
         self.max_google_calls_per_run = max_google_calls_per_run
+        self.max_osm_calls_per_run = max_osm_calls_per_run
         self.enable_osm = enable_osm
         self.dry_run = dry_run
         self.google_calls_used = 0
@@ -2338,9 +2340,16 @@ class LayeredGeocoder:
             return None
         return None
 
+    def _can_call_osm(self) -> bool:
+        if not self.enable_osm:
+            return False
+        if self.max_osm_calls_per_run is not None and self.osm_calls_used >= self.max_osm_calls_per_run:
+            return False
+        return True
+
     def _query_osm_place(self, query: str, city: dict[str, Any], company_name: str) -> tuple[float, float, str] | None:
         """Busca estabelecimento/empresa no OSM (Nominatim gratuito), validando o nome retornado."""
-        if not self.enable_osm:
+        if not self._can_call_osm():
             return None
         elapsed = time.time() - self._last_osm_ts
         if elapsed < 1.15:
@@ -2452,10 +2461,16 @@ class LayeredGeocoder:
                 return "multi_branch", None
         return "ok", matching[0]
 
-    def geocode_company(self, city: dict[str, Any], company_name: str, unit_hint: str = "") -> dict[str, Any] | None:
+    def geocode_company(
+        self,
+        city: dict[str, Any],
+        company_name: str,
+        unit_hint: str = "",
+        allow_external: bool = True,
+    ) -> dict[str, Any] | None:
         """Resolve endereço físico de uma empresa contratante na cidade com proteção rigorosa de custo:
         1. Cache positivo/negativo em `geocode_cache` (0 requisições)
-        2. OSM / Nominatim (grátis)
+        2. OSM / Nominatim (grátis, respeitando `max_osm_calls_per_run`)
         3. Google Places API (New) Text Search Pro (FieldMask mínimo + trava mensal e por execução + cache negativo)
         """
         company_clean = re.sub(r"\s+", " ", company_name or "").strip()
@@ -2485,6 +2500,9 @@ class LayeredGeocoder:
                     "geo_fonte": "cache",
                     "endereco": str(hit.get("endereco_formatado") or ""),
                 }
+
+        if not allow_external:
+            return None
 
         search_query = f"{company_clean} {unit_clean}".strip() if unit_clean else company_clean
 
