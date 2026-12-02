@@ -1552,12 +1552,16 @@
     map.on("zoomend", () => {
       if (state.cityMeta?.overview) {
         renderNationalOverviewLayer();
+      } else if (state.cityMeta && !state.cityMeta.national) {
+        renderNationalOverviewLayer({ excludeSlug: state.currentCitySlug });
       }
       scheduleViewportCitySync();
     });
     map.on("moveend", () => {
       if (state.cityMeta?.overview && map.getZoom() > ZOOM_STATE_MAX) {
         renderNationalOverviewLayer();
+      } else if (state.cityMeta && !state.cityMeta.national) {
+        renderNationalOverviewLayer({ excludeSlug: state.currentCitySlug });
       }
       scheduleViewportCitySync();
     });
@@ -1657,16 +1661,16 @@
         return;
       }
 
-      // 3. Ainda bem aproximado (>= 10), mas arrastou para outra cidade vizinha
+      // 3. Ainda bem aproximado (>= 10), mas arrastou para outra cidade vizinha (inclusive regiões metropolitanas)
       if (zoom >= ZOOM_DRILL_IN) {
         const curCenter = state.cityGeo?.centro || state.cityMeta?.centro;
         if (curCenter) {
           const mapCenter = map.getCenter();
           const distCur = haversineKm(mapCenter.lat, mapCenter.lng, Number(curCenter.lat), Number(curCenter.lng));
-          if (distCur > 35) {
-            const hit = findNearestCityForViewport(28);
+          if (distCur > 8) {
+            const hit = findNearestCityForViewport(30);
             const hitSlug = hit ? (hit.city.city_slug || hit.city.slug) : "";
-            if (hit && hitSlug && hitSlug !== state.currentCitySlug && hit.dist + 8 < distCur) {
+            if (hit && hitSlug && hitSlug !== state.currentCitySlug && hit.dist < distCur * 0.72) {
               ensureOverviewCityRegistered(hit.city);
               autoDrillInFlight = true;
               try {
@@ -1749,17 +1753,18 @@
     for (const [tipo, n] of from) into.set(tipo, (into.get(tipo) || 0) + n);
   }
 
-  function renderNationalOverviewLayer() {
+  function renderNationalOverviewLayer({ excludeSlug = "" } = {}) {
     if (!map || !overviewLayer) return;
     overviewLayer.clearLayers();
-    if (!state.cityMeta?.overview) return;
+    const isOverview = Boolean(state.cityMeta?.overview);
+    if (!isOverview && !excludeSlug) return;
 
     const zoom = map.getZoom();
     const rows = state.overviewCities || [];
     if (!rows.length) return;
     const dom = getActiveDomain();
 
-    if (zoom <= ZOOM_STATE_MAX) {
+    if (isOverview && zoom <= ZOOM_STATE_MAX) {
       // State-level aggregation (Brasil -> Estados)
       const byUf = new Map();
       for (const r of rows) {
@@ -1814,9 +1819,13 @@
         });
       }
     } else {
-      // Municipality-level bubbles (Estado -> Municípios), filtradas pela área visível para manter o mapa fluido
+      // Municipality-level bubbles (Estado -> Municípios), filtradas pela área visível para manter o mapa fluido.
+      // Quando uma cidade está aberta (excludeSlug), os municípios vizinhos continuam visíveis ao redor dela!
       const bounds = map.getBounds().pad(0.25);
+      const ringZ = excludeSlug ? 160 : 240;
       for (const c of rows) {
+        const cSlug = c.city_slug || c.slug || "";
+        if (excludeSlug && cSlug === excludeSlug) continue;
         const lat = Number(c.lat);
         const lng = Number(c.lng);
         if (!Number.isFinite(lat) || !Number.isFinite(lng) || !bounds.contains([lat, lng])) continue;
@@ -1837,10 +1846,15 @@
           `,
           iconSize: [0, 0],
         });
-        const marker = L.marker([lat, lng], { icon, zIndexOffset: 240 }).addTo(overviewLayer);
+        const marker = L.marker([lat, lng], { icon, zIndexOffset: ringZ }).addTo(overviewLayer);
         marker.on("click", () => {
           const slug = ensureOverviewCityRegistered(c);
-          if (slug) loadCityData(slug, { silent: false, fit: true });
+          if (slug) {
+            state.selectedBairro = "";
+            state.selectedBairroLabel = "";
+            syncBairroUrlParam();
+            loadCityData(slug, { silent: false, fit: true });
+          }
         });
       }
     }
@@ -2136,6 +2150,9 @@
       return;
     }
     renderNeighborhoodMapLayers();
+    if (!state.cityMeta?.national) {
+      renderNationalOverviewLayer({ excludeSlug: state.currentCitySlug });
+    }
 
     if (!state.showPointsLayer) return;
 
@@ -2448,8 +2465,6 @@
         }
         state.selectedBairro = "";
         state.selectedBairroLabel = "";
-        state.focusedTypes.clear();
-        state.noneSelected = false;
         syncBairroUrlParam();
         loadCityData(opt.city.slug, { silent: false, fit: true });
       } else {
@@ -3736,6 +3751,20 @@
       refreshRadarViews();
       if (fit) fitMapToCity(true);
       loadWeather(cityObj); // assíncrono: não atrasa o mapa
+      // Se abriu direto numa cidade (ex.: link ?cidade=), carrega os vizinhos em segundo plano
+      if (!cityObj.overview && !cityObj.national && !state.overviewCities.length && state.usingApi) {
+        const ovDays = getRequestedOverviewDays();
+        fetchJsonSafe(`${API_BASE}/api/overview?days=${ovDays}`).then((ov) => {
+          if (Array.isArray(ov?.cidades) && ov.cidades.length) {
+            state.overviewCities = ov.cidades;
+            state.overviewUpdatedAt = ov.atualizado_em || state.overviewUpdatedAt || "";
+            state.overviewLoadedDays = ovDays;
+            if (state.cityMeta && !state.cityMeta.overview && !state.cityMeta.national) {
+              renderNationalOverviewLayer({ excludeSlug: state.currentCitySlug });
+            }
+          }
+        });
+      }
 
       if (!silent) showToast(`${cityObj.rotulo || cityObj.nome} atualizado`);
     } finally {
