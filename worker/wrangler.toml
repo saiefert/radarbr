@@ -12,3 +12,7 @@ META_CACHE_TTL = "1800"
 # Opcional (Fase 1): descomentando abaixo, o Cloudflare dispara o GitHub Actions no minuto exato
 # [triggers]
 # crons = ["5 * * * *"]
+
+[observability.logs]
+enabled = true
+invocation_logs = true
