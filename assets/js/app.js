@@ -3733,28 +3733,18 @@
     el.weatherModal.hidden = true;
   }
 
-  // Legenda flutuante: precisão do local dos pinos da camada ativa (com contagem)
-  const LEGEND_OPEN_KEY = "radarbr_legend_open";
-
-  function isLegendOpen() {
-    try {
-      const saved = localStorage.getItem(LEGEND_OPEN_KEY);
-      if (saved === "1" || saved === "0") return saved === "1";
-    } catch {}
-    return isDesktop();
-  }
-
+  // Legenda minimalista horizontal ao lado de "Enquadrar"
   function legendPin(color, icon, extraCls = "") {
     const dom = getActiveDomain();
     return `<span class="radar-pin radar-pin--sample ${dom.pinCls} ${extraCls}" style="background:${color}" aria-hidden="true">${icon}</span>`;
   }
 
-  function legendRow(sample, title, desc, count = null) {
+  function legendRow(sample, title, tooltip, count) {
     return `
-      <li class="map-legend__row">
+      <li class="map-legend__row" title="${escapeHtml(tooltip)}">
         <span class="map-legend__sample">${sample}</span>
-        <span class="map-legend__txt"><strong>${title}</strong>${desc ? `<small>${desc}</small>` : ""}</span>
-        ${count === null ? "" : `<span class="map-legend__cnt">${count}</span>`}
+        <strong>${escapeHtml(title)}</strong>
+        <span class="map-legend__cnt">${count}</span>
       </li>`;
   }
 
@@ -3762,68 +3752,28 @@
     if (!el.mapLegend) return;
     if (!el.mapLegend.dataset.bound) {
       el.mapLegend.dataset.bound = "1";
-      el.mapLegend.addEventListener("click", (ev) => {
-        if (!ev.target.closest("[data-legend-toggle]")) return;
-        try { localStorage.setItem(LEGEND_OPEN_KEY, isLegendOpen() ? "0" : "1"); } catch {}
-        renderMapLegend();
-      });
       L.DomEvent.disableClickPropagation(el.mapLegend);
       L.DomEvent.disableScrollPropagation(el.mapLegend);
     }
-    if (state.cityMeta?.overview) {
+    if (state.cityMeta?.overview || !state.showPointsLayer) {
       el.mapLegend.hidden = true;
       return;
     }
-    el.mapLegend.hidden = false;
 
     const dom = getActiveDomain();
-    const open = isLegendOpen();
-    const chevron = `<svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="${open ? "M5.5 12.5L10 8l4.5 4.5" : "M5.5 8L10 12.5 14.5 8"}" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
-    const head = `
-      <button type="button" class="map-legend__head" data-legend-toggle aria-expanded="${open}">
-        <span class="map-legend-dom-ico" style="--dom-color:${dom.color}">${dom.icon}</span>
-        <span class="map-legend__title">Legenda <em>${escapeHtml(dom.label)}</em></span>
-        ${chevron}
-      </button>`;
-    el.mapLegend.classList.toggle("is-open", open);
-    if (!open) {
-      el.mapLegend.innerHTML = head;
-      return;
-    }
-
-    if (!state.showPointsLayer) {
-      el.mapLegend.innerHTML = `${head}<div class="map-legend__body"><p class="map-legend__empty">Pinos ocultos: ligue "Pontos" no canto do mapa.</p></div>`;
-      return;
-    }
     const prec = { rua: 0, bairro: 0, cidade: 0 };
-    let inmetCount = 0;
     for (const it of getReportItems({ ignoreBairro: true })) {
-      if (isCityWideClimateAlert(it)) {
-        inmetCount += 1;
-        continue;
-      }
+      if (isCityWideClimateAlert(it)) continue;
       prec[it.precisao in prec ? it.precisao : "bairro"]++;
     }
-    const inmetNote = inmetCount
-      ? `<p class="map-legend__note">${inmetCount} ${inmetCount === 1 ? "aviso oficial do INMET aparece" : "avisos oficiais do INMET aparecem"} no card e no halo da cidade (não como pinos).</p>`
-      : "";
-
+    el.mapLegend.hidden = false;
     el.mapLegend.innerHTML = `
-      ${head}
-      <div class="map-legend__body">
-        <h4>Precisão do local</h4>
-        <ul class="map-legend__list">
-          ${legendRow(legendPin(dom.color, dom.icon), "Local exato", "Rua, endereço ou local citado na notícia", prec.rua)}
-          ${legendRow(legendPin(dom.color, dom.icon, "radar-pin--approx"), "Bairro aproximado", "Algum ponto do bairro citado, não o endereço", prec.bairro)}
-          ${legendRow(
-            legendPin(dom.color, dom.icon, "radar-pin--approx radar-pin--cidade"),
-            "Só a cidade",
-            "A notícia não diz o bairro: o pino fica perto do centro e não indica o bairro onde cai",
-            prec.cidade
-          )}
-        </ul>
-        ${inmetNote}
-      </div>`;
+      <span class="map-legend__label">Legenda</span>
+      <ul class="map-legend__list">
+        ${legendRow(legendPin(dom.color, dom.icon), "Local exato", "Rua, endereço ou local citado na notícia", prec.rua)}
+        ${legendRow(legendPin(dom.color, dom.icon, "radar-pin--approx"), "Bairro", "Ponto aproximado no bairro citado", prec.bairro)}
+        ${legendRow(legendPin(dom.color, dom.icon, "radar-pin--approx radar-pin--cidade"), "Cidade", "Sem bairro na notícia: pino próximo ao centro", prec.cidade)}
+      </ul>`;
   }
 
   function refreshRadarViews() {

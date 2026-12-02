@@ -1901,12 +1901,13 @@ body[data-tab="relatorios"] .map-stage {
   body.is-left-collapsed .map-toggles { left: 136px; }
   .map-bairro-banner { top: 14px; }
   .map-climate-card {
-    top: 56px;
-    left: 14px;
+    top: 14px;
+    right: 14px;
+    left: auto;
     transform: none;
-    width: min(370px, calc(100% - 310px));
+    width: min(370px, calc(100% - 28px));
   }
-  .map-climate-card--below-banner { top: 56px; }
+  .map-climate-card--below-banner { top: 14px; }
 
   .map-fabs, .mobile-status-strip, .bottom-nav { display: none !important; }
 
@@ -1915,11 +1916,14 @@ body[data-tab="relatorios"] .map-stage {
     position: absolute;
     bottom: 14px;
     left: 14px;
+    right: 60px;
     z-index: 12;
     flex-wrap: wrap;
     align-items: center;
     gap: 8px;
+    pointer-events: none;
   }
+  .map-controls-bar > * { pointer-events: auto; }
   .map-pill-group {
     display: inline-flex;
     align-items: center;
@@ -2176,88 +2180,68 @@ body[data-tab="relatorios"] .map-stage {
 .coverage__title { grid-column: 1; color: var(--ink-muted); line-height: 1.3; }
 .coverage li a { grid-column: 2; grid-row: 1 / span 2; align-self: center; font-weight: 700; white-space: nowrap; }
 
-/* ============ MAP LEGEND (floating card) ============ */
+/* ============ MAP LEGEND (minimalist horizontal pill beside Enquadrar) ============ */
 .map-legend {
-  position: absolute;
-  left: 12px;
-  bottom: 50px;
-  z-index: 16;
-  width: min(300px, calc(100% - 24px));
-  max-height: min(62vh, calc(100% - 140px));
-  display: flex;
-  flex-direction: column;
-  border-radius: 14px;
-  background: rgba(255, 255, 255, 0.97);
-  backdrop-filter: blur(12px);
-  border: 1px solid rgba(15, 23, 42, 0.12);
-  box-shadow: var(--shadow-md);
-  color: var(--ink);
-  overflow: hidden;
-}
-.map-legend:not(.is-open) { width: auto; }
-.map-legend[hidden] { display: none; }
-.map-legend__head {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: 8px;
-  width: 100%;
-  padding: 9px 11px;
-  border: 0;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  cursor: pointer;
-  text-align: left;
-  flex: none;
+  gap: 10px;
+  height: 36px;
+  padding: 0 12px;
+  border-radius: var(--radius-pill);
+  background: rgba(255, 255, 255, 0.96);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid rgba(15, 23, 42, 0.12);
+  box-shadow: var(--shadow-sm);
+  color: var(--ink);
+  white-space: nowrap;
 }
-.map-legend.is-open .map-legend__head { border-bottom: 1px solid var(--border); }
-.map-legend__head > svg { width: 16px; height: 16px; margin-left: auto; color: var(--ink-subtle); flex: none; }
-.map-legend__title { font-size: 12.5px; font-weight: 800; letter-spacing: 0.01em; white-space: nowrap; }
-.map-legend__title em { font-style: normal; font-weight: 600; color: var(--ink-subtle); margin-left: 4px; }
-.map-legend-dom-ico {
-  width: 22px;
-  height: 22px;
-  border-radius: 6px;
-  display: grid;
-  place-items: center;
-  color: #fff;
-  background: var(--dom-color, var(--ink));
-  flex: none;
-}
-.map-legend-dom-ico svg { width: 14px; height: 14px; }
-.map-legend__body { overflow-y: auto; padding: 4px 11px 10px; }
-.map-legend__body h4 {
-  margin: 6px 0 4px;
-  font-size: 10px;
-  font-weight: 800;
-  letter-spacing: 0.07em;
-  text-transform: uppercase;
-  color: var(--ink-subtle);
-}
-.map-legend__list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
-.map-legend__row { display: flex; align-items: center; gap: 9px; }
-.map-legend__sample { width: 30px; height: 30px; display: grid; place-items: center; flex: none; }
-.map-legend__txt { display: flex; flex-direction: column; min-width: 0; font-size: 12px; line-height: 1.25; }
-.map-legend__txt strong { font-weight: 700; }
-.map-legend__txt small { font-size: 10.5px; color: var(--ink-subtle); line-height: 1.3; }
-.map-legend__cnt {
-  margin-left: auto;
-  min-width: 22px;
-  padding: 1px 6px;
-  border-radius: 6px;
-  background: var(--surface-soft);
+.map-legend[hidden] { display: none; }
+.map-legend__label {
   font-size: 11px;
   font-weight: 800;
-  text-align: center;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--ink-subtle);
+  padding-right: 8px;
+  border-right: 1px solid var(--border);
+}
+.map-legend__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+}
+.map-legend__row {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  color: var(--ink);
+  cursor: default;
+}
+.map-legend__row strong { font-weight: 700; }
+.map-legend__cnt {
+  font-size: 11px;
+  font-weight: 800;
+  color: var(--ink-subtle);
   font-variant-numeric: tabular-nums;
-  color: var(--ink-muted);
 }
-.map-legend__empty { margin: 2px 0 4px; font-size: 11.5px; color: var(--ink-subtle); }
-.radar-pin--sample { transform: none !important; width: 22px; height: 22px; box-shadow: 0 1px 4px rgba(15, 23, 42, 0.25); }
-.radar-pin--sample svg { width: 11.5px; height: 11.5px; }
+.map-legend__sample {
+  width: 18px;
+  height: 18px;
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+}
+.radar-pin--sample {
+  transform: none !important;
+  width: 16px;
+  height: 16px;
+  border-width: 1.5px;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.22);
+}
+.radar-pin--sample svg { width: 9px; height: 9px; }
 .radar-pin--sample:hover { transform: none !important; }
-
-
-@media (min-width: 860px) {
-  .map-legend { top: 14px; right: 14px; left: auto; bottom: auto; max-height: calc(100% - 120px); }
-}

@@ -171,11 +171,8 @@
       <!-- Map top-center banner when a neighborhood is focused -->
       <div class="map-bairro-banner" id="mapBairroBanner" hidden></div>
 
-      <!-- Map top-center official INMET weather alert card (replaces stacked center pins in Clima) -->
+      <!-- Map top-right official INMET weather alert card (replaces stacked center pins in Clima) -->
       <aside class="map-climate-card" id="mapClimateCard" aria-label="Avisos meteorológicos oficiais" hidden></aside>
-
-      <!-- Legenda flutuante (app.js): tipos da camada ativa, precisão do local e destaques -->
-      <aside class="map-legend" id="mapLegend" aria-label="Legenda do mapa"></aside>
 
       <!-- Mobile floating update pill -->
       <button type="button" class="mobile-status-strip" id="mobileStatusStrip" title="Ver status dos robôs">
@@ -216,6 +213,8 @@
           <span>Enquadrar</span>
         </button>
 
+        <!-- Legenda minimalista horizontal ao lado de Enquadrar -->
+        <aside class="map-legend" id="mapLegend" aria-label="Legenda do mapa" hidden></aside>
       </div>
     </section>
   </main>
