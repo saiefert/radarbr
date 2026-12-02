@@ -6,8 +6,8 @@
 
 Pipeline completo de engenharia de IA e dados geoespaciais **100% gratuito em produção** que monitora, deduplica, classifica via LLM, geocodifica e publica em mapa interativo ocorrências de **Crimes, Operações Policiais (PC/PM/PF/PRF), Acidentes de Trânsito, Eventos Culturais/Esportivos, Serviços Essenciais (cortes de energia/água, obras, interdições) e Alertas de Clima/Defesa Civil** em **28 cidades brasileiras** (27 capitais + Maringá) e na **visão nacional da Polícia Federal**.
 
-> **Demo no ar:** *(adicione aqui a URL do site publicado — ex.: Cloudflare Workers/Pages)*  
-> **Preview do mapa:** *(adicione aqui um GIF ou screenshot em `assets/img/preview.gif`)*
+> **Demo no ar:** [radarbr.josmar-saiefert.workers.dev](https://radarbr.josmar-saiefert.workers.dev/)  
+> **Preview do mapa:** ![RadarBR](assets/img/og-radarbr.png)
 
 ---
 
