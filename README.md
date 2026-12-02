@@ -4,12 +4,12 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Python 3.10+ stdlib](https://img.shields.io/badge/Python-3.10%2B%20stdlib--only-3776AB.svg)](scripts/radarbr_lib.py)
 
-**O problema:** informações sobre segurança, trânsito, falta de água/energia, alertas de tempestade e eventos ficam espalhadas em centenas de portais locais — muitas vezes com a mesma ocorrência repetida em 8 sites diferentes e sem mapa por bairro.  
-**O que o RadarBR faz:** transforma notícias locais, mapas oficiais de concessionárias e avisos do INMET em um **mapa urbano em tempo real por cidade e bairro**, pensado para moradores acompanharem o que acontece perto de casa e para demonstrar um pipeline completo de **Engenharia de IA + Dados Geoespaciais a custo zero em produção** (Python stdlib, GitHub Actions, LLMs no plano gratuito, Supabase + PostGIS e Cloudflare Workers).
+**O problema:** informações sobre segurança, trânsito, falta de água/energia, alertas de tempestade, eventos e vagas de emprego ficam espalhadas em centenas de portais locais — muitas vezes com a mesma ocorrência repetida em 8 sites diferentes e sem mapa por bairro.  
+**O que o RadarBR faz:** transforma notícias locais, mapas oficiais de concessionárias, avisos do INMET e portais de vagas em um **mapa urbano em tempo real por cidade e bairro**, pensado para moradores acompanharem o que acontece perto de casa e para demonstrar um pipeline completo de **Engenharia de IA + Dados Geoespaciais a custo zero em produção** (Python stdlib, GitHub Actions, LLMs no plano gratuito, Supabase + PostGIS e Cloudflare Workers).
 
 > **Site no ar:** [radarbr.org](https://radarbr.org/)
 
-![RadarBR — Mapa interativo em tempo real](assets/img/preview.png)
+![RadarBR — Mapa interativo em tempo real (Brasil, São Paulo e camadas)](assets/img/preview.gif)
 
 ---
 
@@ -30,6 +30,7 @@
   - **Cota do plano gratuito (8 mil tokens/min):** o cliente lê `x-ratelimit-remaining-tokens`/`x-ratelimit-reset-tokens`, espera antes de estourar e, no 429, insiste no mesmo modelo (Retry-After) em vez de trocar — respostas de modelos diferentes por bloco deixavam o resultado instável.
   - **Falhas de IA nunca em silêncio:** modelo aposentado (404), cota (429) ou JSON inválido aparecem no resumo da coleta e em `ingestion_runs.erros_json`.
 - **Tempo & previsão (formato híbrido):** previsão do **Open-Meteo** (CC BY 4.0) gravada a cada 6h em `public.weather_forecasts` (períodos madrugada/manhã/tarde/noite das próximas 48h + 7 dias, com histórico) por `scripts/ingest_weather_forecast.py`; o tempo atual é servido ao vivo pelo Worker (`/api/weather`, cache de 30 min) e aparece num widget no cabeçalho junto dos avisos do INMET vigentes.
+- **Empregos no mapa (camada dedicada):** coleta diária de vagas por UF e cidade (`scripts/ingest_jobs.py` e coletor local `scripts/ingest_maringacom_jobs.py`), com geocodificação controlada de empresas/bairros (sem estourar cotas), renovação baseada em listagem ativa e card híbrido no mapa para vagas sem endereço exato.
 
 ---
 
@@ -144,6 +145,8 @@ RadarBR/
 │   ├── radarbr_lib.py                   # Biblioteca core (stdlib): Supabase REST, AI Security, LLM & Geocoder 4 camadas
 │   ├── ingest_worker.py                 # Worker CLI de coleta horária/diária e telemetria
 │   ├── ingest_inmet_alerts.py           # Alertas oficiais do INMET (clima) sem LLM: mesorregião IBGE -> cidades
+│   ├── ingest_jobs.py                   # Coleta diária de vagas de emprego por UF/cidade com geocodificação controlada
+│   ├── ingest_maringacom_jobs.py        # Coletor de vagas do empregos.maringa.com com bairro informado e renovação ativa
 │   ├── ingest_weather_forecast.py       # Previsão Open-Meteo a cada 6h (períodos + 7 dias) em weather_forecasts
 │   ├── incident_clustering.py           # Agrupamento de casos: LLM agrupa o bloco + validação + fallback heurístico
 │   ├── cluster_incidents.py             # Aplica as fusões no Supabase (auditoria em occurrence_merges, --undo)
@@ -178,6 +181,8 @@ RadarBR/
     ├── ci-tests.yml                     # CI: lint (Ruff + ESLint), testes unitários e eval offline em cada push/PR
     ├── ingest-crimes-hourly.yml         # Coleta horária em matriz (crimes, trânsito, serviços e clima por região + PF nacional)
     ├── ingest-events-daily.yml          # Coleta diária (2x/dia) de eventos culturais e esportivos
+    ├── ingest-jobs-daily.yml            # Coleta diária de vagas de emprego
+    ├── ingest-maringacom-jobs.yml       # Coleta de vagas do empregos.maringa.com
     ├── weather-forecast-6h.yml          # Previsão do tempo (Open-Meteo) a cada 6 horas
     └── seed-neighborhoods.yml           # Atualização dos bairros oficiais do IBGE
 ```

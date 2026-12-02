@@ -1,7 +1,7 @@
 {
   "name": "RadarBR — Radar Urbano por Cidade & Bairro",
   "short_name": "RadarBR",
-  "description": "Mapa interativo em tempo real com segurança, trânsito, eventos, serviços essenciais, alertas de clima e estatísticas por bairro nas cidades do Brasil.",
+  "description": "Mapa interativo em tempo real com segurança, trânsito, eventos, serviços essenciais, alertas de clima, vagas de emprego e estatísticas por bairro nas cidades do Brasil.",
   "start_url": "./",
   "display": "standalone",
   "background_color": "#f6f7f9",
