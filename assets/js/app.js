@@ -1297,7 +1297,7 @@
 
   function setActiveDomain(kind) {
     if (!DOMAIN_BY_KIND[kind]) return;
-    if (state.cityMeta?.national && kind !== "crimes") return;
+    if (state.cityMeta?.national && !state.cityMeta?.overview && kind !== "crimes") return;
     const changed = state.activeDomainTab !== kind;
     state.activeDomainTab = kind;
     state.focusedTypes.clear();
