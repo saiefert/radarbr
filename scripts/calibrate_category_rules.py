@@ -23,7 +23,7 @@ def collect() -> list[dict]:
     sb = L.SupabaseClient(L.get_env("SUPABASE_URL", dv), L.get_env("SUPABASE_SERVICE_ROLE_KEY", dv))
     cities = {c["slug"]: c for c in sb.get_all("/rest/v1/cities?select=slug,nome,uf,timezone,capital,populacao", order="slug")}
     srcs = sb.get_all("/rest/v1/sources?select=id,city_slug,url,nome,config_json&city_slug=not.is.null", order="id")
-    cat = json.load(open(ROOT / "data" / "feeds_locais.json", encoding="utf-8"))["cidades"]
+    cat = json.loads((ROOT / "data" / "feeds_locais.json").read_text(encoding="utf-8"))["cidades"]
     want = ["curitiba-pr", "salvador-ba", "recife-pe", "goiania-go", "manaus-am", "porto-alegre-rs", "londrina-pr",
             "campinas-sp", "joinville-sc", "uberlandia-mg", "feira-de-santana-ba", "juiz-de-fora-mg", "belem-pa",
             "fortaleza-ce", "campo-grande-ms", "maringa-pr", "sorocaba-sp", "cuiaba-mt"]
