@@ -653,7 +653,6 @@ TRAFFIC_KEYWORDS = (
 EVENT_KEYWORDS = (
     "show",
     "festival",
-    "feira",
     "corrida de rua",
     "maratona",
     "meia maratona",
@@ -803,14 +802,18 @@ def passes_prefilter(titulo: str, resumo: str, target_escopo: str) -> bool:
     if target_escopo == "transito":
         return any(k in txt for k in TRAFFIC_KEYWORDS)
     if target_escopo == "evento":
-        return any(k in txt for k in EVENT_KEYWORDS)
+        return any(k in txt for k in EVENT_KEYWORDS) or bool(_FEIRA_EVENTO_RE.search(_WEEKDAY_FEIRA_RE.sub(" ", txt)))
     if target_escopo == "servicos":
         return any(k in txt for k in SERVICE_KEYWORDS) or bool(_OBRA_RE.search(txt))
     if target_escopo == "clima":
         return any(k in txt for k in CLIMA_KEYWORDS)
-    return any(k in txt for k in CRIME_KEYWORDS + TRAFFIC_KEYWORDS + EVENT_KEYWORDS)
+    return any(k in txt for k in CRIME_KEYWORDS + TRAFFIC_KEYWORDS + EVENT_KEYWORDS) or bool(
+        _FEIRA_EVENTO_RE.search(_WEEKDAY_FEIRA_RE.sub(" ", txt))
+    )
 
 
+_WEEKDAY_FEIRA_RE = re.compile(r"\b(?:segunda|terca|quarta|quinta|sexta)[-\s]+feira\b")
+_FEIRA_EVENTO_RE = re.compile(r"\bfeiras?\b")
 _OBRA_RE = re.compile(r"\bobras?\b")
 _ENERGIA_RE = re.compile(
     r"\b(energia|luz|apagao|eletric\w*|copel|cpfl|energisa|enel|cemig|neoenergia|equatorial|light|celesc|coelba|celpe)\b"
@@ -1020,7 +1023,9 @@ def heuristic_classify_item(item: dict[str, Any], target_escopo: str, default_es
             tipo = "familia_infantil"
         elif any(k in txt for k in ("mutirao", "adocao", "vacinacao", "prefeitura", "comunitaria", "servico")):
             tipo = "comunidade_acao"
-        elif any(k in txt for k in ("festival", "feira", "gastronom", "encantada", "natal", "arrai", "festa")):
+        elif any(k in txt for k in ("festival", "gastronom", "encantada", "natal", "arrai", "festa")) or bool(
+            _FEIRA_EVENTO_RE.search(_WEEKDAY_FEIRA_RE.sub(" ", txt))
+        ):
             tipo = "festival_feira"
         else:
             tipo = "outro_evento"

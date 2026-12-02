@@ -431,6 +431,42 @@ class TestDedupClusteringAndGeocoding(unittest.TestCase):
         self.assertEqual(lib.heuristic_classify_item(moto_item, "transito", "municipal")["tipo"], "moto")
         self.assertEqual(lib.heuristic_classify_item(capot_item, "transito", "municipal")["tipo"], "capotamento")
 
+    def test_parse_rss_strips_wordpress_and_midiamax_boilerplate_footer(self) -> None:
+        rss = b"""<?xml version="1.0" encoding="UTF-8"?>
+        <rss version="2.0"><channel>
+          <item>
+            <title>Homem e preso em Aquidauana</title>
+            <link>https://midiamax.com.br/policia/2026/teste/</link>
+            <description>Suspeito foi detido. Originalmente publicado em Homem e preso em Aquidauana , Conteudo original de Midiamax | Jornal de Campo Grande e Mato Grosso do Sul .</description>
+            <pubDate>Tue, 01 Dec 2026 22:45:00 GMT</pubDate>
+          </item>
+        </channel></rss>"""
+        items = ingest_worker.parse_rss_or_atom(rss, "Midiamax", "America/Campo_Grande", limit=5)
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0]["resumo"], "Suspeito foi detido.")
+        self.assertNotIn("Campo Grande", items[0]["resumo"])
+
+    def test_weekday_feira_does_not_trigger_event_festival_feira(self) -> None:
+        # Regressão: "sexta-feira" não pode passar no pré-filtro de evento nem virar festival_feira
+        fumace = "Fumacê percorre cinco regiões nesta sexta-feira – CGNotícias"
+        self.assertFalse(lib.passes_prefilter(fumace, "", "evento"))
+        cls = lib.heuristic_classify_item(
+            {"titulo": fumace, "resumo": "", "data_local": "2026-11-27", "hora_local": "12:12"},
+            "evento",
+            "municipal",
+        )
+        self.assertNotEqual(cls["tipo"], "festival_feira")
+
+        # Feira real continua passando e virando festival_feira mesmo com dia da semana na frase
+        feira_real = "Feira de Ciências da Reme apresenta 170 projetos a partir de terça-feira (01)"
+        self.assertTrue(lib.passes_prefilter(feira_real, "", "evento"))
+        cls_real = lib.heuristic_classify_item(
+            {"titulo": feira_real, "resumo": "", "data_local": "2026-11-29", "hora_local": "08:16"},
+            "evento",
+            "municipal",
+        )
+        self.assertEqual(cls_real["tipo"], "festival_feira")
+
     def test_gpkg_polygon_extraction_and_simplification(self) -> None:
         # Constroi um blob binario GeoPackage valido (sem envelope, WKB Polygon 2D)
         ring = [

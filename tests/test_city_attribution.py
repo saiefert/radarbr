@@ -210,6 +210,178 @@ class DirectFeedCityTests(unittest.TestCase):
             city = self.resolve(cg, cities["campo-grande-ms"], text, cities, _no_neighbourhoods)
             self.assertEqual(city and city["slug"], expected, text)
 
+    def test_midiamax_boilerplate_footer_and_weak_locative_cities_are_caught(self) -> None:
+        # Casos reais que vazaram para Campo Grande-MS em 01/12:
+        # 1) rodapé do Midiamax ("Jornal de Campo Grande") sobrepujando "em Aquidauana" e "em Ponta Porã";
+        # 2) "Chacina em Natal" ignorada porque "natal" estava bloqueada como palavra fraca;
+        # 3) "Centro de Três Lagoas" casando com o bairro "Centro" de Campo Grande;
+        # 4) fonte gnews_rss curada (domains) sem config_json.cidades;
+        # 5) alerta da "Região Sul" entrando em cidade do Centro-Oeste.
+        cities = {
+            "campo-grande-ms": {
+                "slug": "campo-grande-ms",
+                "nome": "Campo Grande",
+                "uf": "MS",
+                "regiao": "centro-oeste",
+                "capital": True,
+                "populacao": 900_000,
+            },
+            "aquidauana-ms": {
+                "slug": "aquidauana-ms",
+                "nome": "Aquidauana",
+                "uf": "MS",
+                "regiao": "centro-oeste",
+                "capital": False,
+                "populacao": 47_000,
+            },
+            "ponta-pora-ms": {
+                "slug": "ponta-pora-ms",
+                "nome": "Ponta Porã",
+                "uf": "MS",
+                "regiao": "centro-oeste",
+                "capital": False,
+                "populacao": 92_000,
+            },
+            "tres-lagoas-ms": {
+                "slug": "tres-lagoas-ms",
+                "nome": "Três Lagoas",
+                "uf": "MS",
+                "regiao": "centro-oeste",
+                "capital": False,
+                "populacao": 132_000,
+            },
+            "navirai-ms": {
+                "slug": "navirai-ms",
+                "nome": "Naviraí",
+                "uf": "MS",
+                "regiao": "centro-oeste",
+                "capital": False,
+                "populacao": 50_000,
+            },
+            "bonito-ba": {
+                "slug": "bonito-ba",
+                "nome": "Bonito",
+                "uf": "BA",
+                "regiao": "nordeste",
+                "capital": False,
+                "populacao": 15_000,
+            },
+            "bonito-ms": {
+                "slug": "bonito-ms",
+                "nome": "Bonito",
+                "uf": "MS",
+                "regiao": "centro-oeste",
+                "capital": False,
+                "populacao": 23_000,
+            },
+            "natal-rn": {
+                "slug": "natal-rn",
+                "nome": "Natal",
+                "uf": "RN",
+                "regiao": "nordeste",
+                "capital": True,
+                "populacao": 750_000,
+            },
+            "fortaleza-ce": {
+                "slug": "fortaleza-ce",
+                "nome": "Fortaleza",
+                "uf": "CE",
+                "regiao": "nordeste",
+                "capital": True,
+                "populacao": 2_400_000,
+            },
+        }
+        cg_rss = {"city_slug": "campo-grande-ms", "tipo_coleta": "rss", "config_json": {"cidades": ["campo-grande-ms"]}}
+        cg_domains = {
+            "city_slug": "campo-grande-ms",
+            "tipo_coleta": "gnews_rss",
+            "config_json": {"domains": ["campograndenews.com.br"]},
+        }
+        nbs = lambda slug: ["centro", "jardim noroeste"] if slug == "campo-grande-ms" else []  # noqa: E731
+
+        midiamax_footer = (
+            "Possui dois assassinatos contra mulheres em 2010 Originalmente publicado em Homem que já matou "
+            "duas mulheres é preso por tentativa de feminicídio em Aquidauana , Conteúdo original de Midiamax | "
+            "Jornal de Campo Grande e Mato Grosso do Sul ."
+        )
+        self.assertIsNone(
+            self.resolve(
+                cg_rss,
+                cities["campo-grande-ms"],
+                "Homem que já matou duas mulheres é preso por tentativa de feminicídio em Aquidauana",
+                cities,
+                nbs,
+                summary=midiamax_footer,
+            )
+        )
+        self.assertIsNone(
+            self.resolve(
+                cg_rss,
+                cities["campo-grande-ms"],
+                "Chacina em Natal pode estar ligada a guerra entre facções criminosas",
+                cities,
+                nbs,
+                summary="Na madrugada desta terça-feira, oito pessoas foram mortas a tiros",
+            )
+        )
+        self.assertIsNone(
+            self.resolve(
+                cg_rss,
+                cities["campo-grande-ms"],
+                "Assalto no Centro de Três Lagoas deixa comerciante ferido",
+                cities,
+                nbs,
+            )
+        )
+        self.assertIsNone(
+            self.resolve(
+                cg_domains,
+                cities["campo-grande-ms"],
+                "Preso suspeito de matar estudante de medicina em Ponta Porã",
+                cities,
+                nbs,
+            )
+        )
+        self.assertIsNone(
+            self.resolve(
+                cg_rss,
+                cities["campo-grande-ms"],
+                "PF apreende carro com placas do Paraguai carregado com 1 tonelada de maconha em Naviraí",
+                cities,
+                nbs,
+            )
+        )
+        self.assertIsNone(
+            self.resolve(
+                cg_rss,
+                cities["campo-grande-ms"],
+                "Inmet mantém aviso de grande perigo para tempestades na Região Sul",
+                cities,
+                nbs,
+            )
+        )
+        # Matéria legítima de Campo Grande (mesmo com rodapé do Midiamax) continua em Campo Grande
+        kept = self.resolve(
+            cg_rss,
+            cities["campo-grande-ms"],
+            "Haitiano é baleado no pé ao sair de casa no Jardim Noroeste",
+            cities,
+            nbs,
+            summary="A vítima pediu socorro Originalmente publicado em Midiamax | Jornal de Campo Grande.",
+        )
+        self.assertEqual(kept and kept["slug"], "campo-grande-ms")
+
+        # Desempate por UF: "em Bonito" em um jornal do MS resolve para Bonito/MS (não Bonito/BA)
+        from ingest_worker import other_city_cited
+
+        cited = other_city_cited(
+            "Assalto em Bonito assusta turistas",
+            "Assalto em Bonito assusta turistas",
+            cities["campo-grande-ms"],
+            cities.values(),
+        )
+        self.assertEqual(cited and cited["slug"], "bonito-ms")
+
 
 class AffectedNeighbourhoodTests(unittest.TestCase):
     # (normalizado, exibição), do maior para o menor, como o geocodificador entrega

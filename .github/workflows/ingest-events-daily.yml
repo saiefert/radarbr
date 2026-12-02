@@ -20,11 +20,12 @@ concurrency:
 jobs:
   ingest-eventos:
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    # --prazo-llm 8 limita a fase de IA para que o enriquecimento/upsert sempre termine antes do teto do job
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        fatia: [1, 2, 3, 4]
+        fatia: [1, 2, 3, 4, 5, 6]
     steps:
       - name: Checkout repositório
         uses: actions/checkout@v4
@@ -51,12 +52,14 @@ jobs:
               --escopo evento \
               --max-per-source 12 \
               --max-llm 60 \
+              --prazo-llm 8 \
               --worker-name "gha-eventos-manual"
           else
             python scripts/ingest_worker.py \
-              --fatia "${{ matrix.fatia }}/4" \
+              --fatia "${{ matrix.fatia }}/6" \
               --escopo evento \
               --max-per-source 10 \
               --max-llm 60 \
+              --prazo-llm 8 \
               --worker-name "gha-eventos-f${{ matrix.fatia }}"
           fi

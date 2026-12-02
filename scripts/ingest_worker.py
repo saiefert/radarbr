@@ -228,6 +228,7 @@ def parse_rss_or_atom(xml_bytes: bytes, source_name: str, tz_name: str, limit: i
             titulo = maybe_title.strip()
 
         fonte = pub_source or source_name
+        raw_desc = strip_rss_boilerplate(raw_desc)
         # Evita resumo duplicado com o próprio título
         if normalize_text(raw_desc).startswith(normalize_text(titulo)[:45]):
             raw_desc = ""
@@ -470,12 +471,40 @@ def needs_city_mention(src: dict[str, Any]) -> bool:
     )
 
 
+_RSS_BOILERPLATE_RE = re.compile(
+    r"(?:"
+    r"\bOriginalmente publicado em\b"
+    r"|\bConte[uú]do original de\b"
+    r"|\bPublicado originalmente em\b"
+    r"|\bThe post\b.+\bappeared first on\b"
+    r"|\bO post\b.+\bapareceu primeiro em\b"
+    r"|\bThe post\b[^.]{0,160}$"
+    r"|\bLeia mais\s*[»>]"
+    r"|\bContinue lendo\b"
+    r").*$",
+    re.I | re.S,
+)
+
+
+def strip_rss_boilerplate(text: str) -> str:
+    """Remove rodapés automáticos de RSS (ex.: 'Originalmente publicado em ... Jornal de Campo Grande')
+    para que o nome do portal não engane o detector de cidade nem suje o resumo."""
+    return _RSS_BOILERPLATE_RE.sub("", text or "").strip(" \t\r\n·|,-–—…")
+
+
+def text_mentions_city_name(text: str, city: dict[str, Any]) -> bool:
+    """A cidade (nome inteiro, fora de um nome maior como 'São Paulo do Potengi') é citada."""
+    norm = f" {normalize_text(strip_rss_boilerplate(text))} "
+    cname = normalize_text(city["nome"])
+    return bool(re.search(rf" {re.escape(cname)} (?!(?:do|da|de|dos|das) )", norm))
+
+
 def text_mentions_city(text: str, city: dict[str, Any], neighborhood_names: list[str]) -> bool:
     """A cidade (nome inteiro, fora de um nome maior como "São Paulo do Potengi") ou um bairro dela é citado."""
-    norm = f" {normalize_text(text)} "
-    cname = normalize_text(city["nome"])
-    if re.search(rf" {re.escape(cname)} (?!(?:do|da|de|dos|das) )", norm):
+    cleaned = strip_rss_boilerplate(text)
+    if text_mentions_city_name(cleaned, city):
         return True
+    norm = f" {normalize_text(cleaned)} "
     return any(len(n) >= 5 and f" {n} " in norm for n in neighborhood_names)
 
 
@@ -564,8 +593,41 @@ WEAK_CITY_NAMES = {
     "capitao",
     "palmeiras",
 }
+# Cidades relevantes cujo nome também é palavra comum: sozinhas ("Natal Iluminado") não provam lugar,
+# mas com preposição locativa explícita ("Chacina em Natal", "em Fortaleza", "em Bonito") ou UF ("Natal-RN") sim.
+LOCATIVE_ONLY_CITIES = {
+    "natal",
+    "vitoria",
+    "palmas",
+    "fortaleza",
+    "campinas",
+    "santos",
+    "boa vista",
+    "bonito",
+    "santa maria",
+    "sao jose",
+    "franca",
+    "barreiras",
+    "patos",
+    "passos",
+    "alvorada",
+    "formosa",
+    "trindade",
+    "paranaiba",
+    "rio negro",
+    "registro",
+}
 # Município com nome de estado (Paraná-RN, Mato Grosso-PB, Tocantins-MG, Amazonas...) não prova nada
 STATE_NAME_NORMS = {normalize_text(n) for n in UF_NAMES.values()}
+# Macrorregiões do país citadas em manchetes regionais ("tempestades na Região Sul")
+MACRO_REGIONS = {
+    "regiao norte": "norte",
+    "regiao nordeste": "nordeste",
+    "regiao centro-oeste": "centro-oeste",
+    "regiao centro oeste": "centro-oeste",
+    "regiao sudeste": "sudeste",
+    "regiao sul": "sul",
+}
 
 
 # "Cidade Monções", "Jardim das Vertentes", "Alto Tietê", "Rodovia Raposo Tavares": bairro/região/via, não município
@@ -578,40 +640,94 @@ PLACE_PREFIX = re.compile(
 # Rua com nome de cidade citada sem "Rua" ("cruzamento da Maracaju com a 14 de Julho", "na Corumbá com a Ceará"):
 # município não leva artigo feminino ("em Corumbá"), rua leva
 STREET_ARTICLE = re.compile(r"(?:(?<![\wÀ-ÿ])(?:na|da|pela|à)|com a|até a)\s+$", re.I)
+LOCATIVE_BEFORE = re.compile(r"(?<![\wÀ-ÿ])(?:em|cidade de|munic[ií]pio de)\s+$", re.I)
+EXTENDED_PROPER_AFTER = re.compile(r"^\s+(?:d[aeo]s?\s+[A-ZÀ-Ý]|Dumont\b)")
 
 
 def is_weak_city_name(norm: str) -> bool:
     return norm in WEAK_CITY_NAMES or any(f" {norm} " in f" {st} " for st in STATE_NAME_NORMS)
 
 
+def other_macro_region_cited(text: str, current: dict[str, Any]) -> bool:
+    """True quando o texto cita explicitamente outra macrorregião ('na Região Sul') diferente da cidade."""
+    cur_reg = str(current.get("regiao") or "").strip().lower()
+    if not cur_reg:
+        return False
+    norm = f" {normalize_text(strip_rss_boilerplate(text))} "
+    for label, reg in MACRO_REGIONS.items():
+        if reg != cur_reg and f" {label} " in norm:
+            return True
+    return False
+
+
 def other_city_cited(
-    title: str, text: str, current: dict[str, Any], cities: Iterable[dict[str, Any]]
+    title: str,
+    text: str,
+    current: dict[str, Any],
+    cities: Iterable[dict[str, Any]],
+    current_neighborhoods: Iterable[str] = (),
 ) -> dict[str, Any] | None:
-    """Município (diferente do atual) escrito como nome próprio no título/resumo; o de nome mais longo vence."""
-    best = None
-    norm_text = f" {normalize_text(text)} "
+    """Município (diferente do atual) escrito como nome próprio no título/resumo.
+    Desempate: nome mais longo > UF explícita > mesma UF da cidade atual > capital > população."""
+    cleaned = strip_rss_boilerplate(text)
+    norm_text = f" {normalize_text(cleaned)} "
+    cur_norm = normalize_text(current.get("nome") or "")
+    cur_uf = str(current.get("uf") or "").strip().upper()
+    home_nb = {normalize_text(n) for n in current_neighborhoods if n}
+
+    best: dict[str, Any] | None = None
+    best_score: tuple[int, int, int, int, int] = (-1, -1, -1, -1, -1)
+
     for c in cities:
         if "_norm" not in c:
             c["_norm"] = normalize_text(c["nome"])
-        if f" {c['_norm']} " not in norm_text:  # filtro rápido antes da regex com maiúscula
+        norm = c["_norm"]
+        if f" {norm} " not in norm_text:  # filtro rápido antes da regex com maiúscula
             continue
         # A própria cidade e as homônimas de outra UF ("Campo Grande"-AL numa matéria de Campo Grande-MS)
-        if c["slug"] == current["slug"] or c["_norm"] == normalize_text(current.get("nome") or ""):
+        if c["slug"] == current["slug"] or norm == cur_norm:
             continue
+        if len(norm) < 4:
+            continue
+        is_state_name = any(f" {norm} " in f" {st} " for st in STATE_NAME_NORMS)
+        if is_state_name:
+            continue
+        needs_locative = norm in WEAK_CITY_NAMES
+        if needs_locative and (norm not in LOCATIVE_ONLY_CITIES or norm in home_nb):
+            continue
+
         name = c["nome"]
-        norm = c["_norm"]
-        if len(norm) < 4 or is_weak_city_name(norm):
-            continue
+        uf = str(c.get("uf") or "").strip().upper()
         found = False
-        for m in re.finditer(rf"(?<![\wÀ-ÿ'’]){re.escape(name)}(?![\wÀ-ÿ'’])", text):
-            before = text[max(0, m.start() - 25) : m.start()]
-            if not PLACE_PREFIX.search(before) and not STREET_ARTICLE.search(before):
-                found = True
+        explicit_uf = False
+        for m in re.finditer(rf"(?<![\wÀ-ÿ'’]){re.escape(name)}(?![\wÀ-ÿ'’])", cleaned):
+            before = cleaned[max(0, m.start() - 25) : m.start()]
+            after = cleaned[m.end() : m.end() + 25]
+            if PLACE_PREFIX.search(before) or STREET_ARTICLE.search(before):
+                continue
+            has_uf = bool(uf and re.match(rf"^\s*[-/,(\s]\s*{re.escape(uf)}\b", after))
+            if needs_locative:
+                if EXTENDED_PROPER_AFTER.match(after):
+                    continue
+                if not LOCATIVE_BEFORE.search(before) and not has_uf:
+                    continue
+            found = True
+            if has_uf:
+                explicit_uf = True
                 break
         if not found:
             continue
-        if best is None or len(norm) > len(best["_norm"]):
+
+        score = (
+            len(norm),
+            1 if explicit_uf else 0,
+            1 if (cur_uf and uf == cur_uf) else 0,
+            1 if c.get("capital") else 0,
+            int(c.get("populacao") or 0),
+        )
+        if score > best_score:
             best = c
+            best_score = score
     return best
 
 
@@ -621,27 +737,62 @@ def resolve_direct_feed_city(
     text: str,
     cities_by_slug: dict[str, dict[str, Any]],
     neighborhoods_of: Any,
+    *,
+    summary: str = "",
 ) -> dict[str, Any] | None:
-    """Cidade de uma matéria de feed direto do catálogo de jornais locais (config_json.cidades = cidades em
-    que o veículo aparece no Guia de Mídia). None = não dá para atribuir com segurança (descartar).
-    - Cita uma das cidades do veículo (nome ou bairro): vai para ela.
-    - Veículo regional (3+ cidades, ex.: G1 Norte do Paraná) ou com config_json.exige_citacao (editorias do g1,
-      que trazem o estado inteiro mesmo quando só uma cidade da UF é coberta): sem citação, descarta.
-    - Jornal local: fica na cidade dele, a menos que o texto cite outro município."""
+    """Cidade de uma matéria de feed local/curado (config_json.cidades ou city_slug da fonte).
+    None = não dá para atribuir com segurança (descartar).
+    Prioridade:
+    1. Nome explícito de uma cidade do veículo no título -> vai para ela.
+    2. Outro município citado no título -> descarta (mesmo que o resumo/rodapé cite a cidade ou 'Centro').
+    3. Nome explícito no resumo limpo (sem rodapé de RSS) -> vai para ela.
+    4. Outro município citado no resumo limpo -> descarta.
+    5. Bairro de uma cidade do veículo -> vai para ela.
+    6. Veículo regional (3+ cidades) ou com config_json.exige_citacao: sem citação, descarta.
+    7. Jornal local sem outro município/macrorregião conflitante -> fica na cidade dele."""
     cfg = src.get("config_json") or {}
     slugs = [s for s in (cfg.get("cidades") or []) if s in cities_by_slug]
+    if not slugs and city is not None and city.get("slug") in cities_by_slug:
+        slugs = [city["slug"]]
     if not slugs:
         return city
+
+    title_clean = strip_rss_boilerplate(text)
+    summary_clean = strip_rss_boilerplate(summary)
+    full_clean = f"{title_clean} {summary_clean}".strip()
+    home = cities_by_slug[slugs[0]]
+    home_nbs = neighborhoods_of(home["slug"])
+
+    # 1. Título cita explicitamente o nome de uma das cidades do veículo
     for slug in slugs:
-        if text_mentions_city(text, cities_by_slug[slug], neighborhoods_of(slug)):
+        if text_mentions_city_name(title_clean, cities_by_slug[slug]):
             return cities_by_slug[slug]
+
+    # 2. Título cita outro município: não pode ser sobrescrito por rodapé ou bairro genérico ('Centro')
+    other_title = other_city_cited(title_clean, title_clean, home, cities_by_slug.values(), home_nbs)
+    if other_title:
+        return other_title if other_title["slug"] in slugs else None
+
+    # 3. Resumo limpo cita explicitamente o nome de uma das cidades do veículo
+    if summary_clean:
+        for slug in slugs:
+            if text_mentions_city_name(summary_clean, cities_by_slug[slug]):
+                return cities_by_slug[slug]
+
+    # 4. Resumo limpo cita outro município
+    if summary_clean:
+        other_full = other_city_cited(title_clean, full_clean, home, cities_by_slug.values(), home_nbs)
+        if other_full:
+            return other_full if other_full["slug"] in slugs else None
+
+    # 5. Sem conflito de outro município: bairro citado atribui a cidade
+    for slug in slugs:
+        if text_mentions_city(full_clean, cities_by_slug[slug], neighborhoods_of(slug)):
+            return cities_by_slug[slug]
+
     if len(slugs) >= 3 or cfg.get("exige_citacao"):
         return None
-    # Nome próprio de outro município ("em Fátima do Sul"); palavras comuns ("Natal Iluminado", "capitão") e
-    # municípios com nome de estado ("Mato Grosso"-PB) não contam
-    home = cities_by_slug[slugs[0]]
-    other = other_city_cited(text, text, home, cities_by_slug.values())
-    if other and other["slug"] not in slugs:
+    if other_macro_region_cited(full_clean, home):
         return None
     return home
 
@@ -1115,7 +1266,7 @@ def main() -> int:
         enable_osm=not args.no_osm,
         dry_run=args.dry_run,
     )
-    article_resolver = PublisherArticleResolver()
+    article_resolver = PublisherArticleResolver(max_feeds=15, timeout=8)
     venue_memory = EventVenueMemory(None if args.dry_run else sb)
 
     stats = {
@@ -1256,20 +1407,30 @@ def main() -> int:
                 stats["descartados"] += 1
                 continue
             # Busca aberta por cidade no Google News: só fica se o texto citar a cidade ou um bairro dela
-            # (antes do LLM, para não gastar tokens com matéria de outro lugar)
-            if (
-                city is not None
-                and check_city_mention
-                and not text_mentions_city(
-                    f"{it['titulo']} {it.get('resumo', '')}", city, geocoder.neighborhood_names(city["slug"])
-                )
-            ):
-                stats["descartados"] += 1
-                stats["fora_da_cidade"] += 1
-                continue
-            if catalog_feed:
+            # (e se o título não atribuir o fato a outro município)
+            if city is not None and check_city_mention:
+                home_nbs = geocoder.neighborhood_names(city["slug"])
+                title_clean = strip_rss_boilerplate(it["titulo"])
+                if not text_mentions_city_name(title_clean, city) and other_city_cited(
+                    title_clean, title_clean, city, cities_by_slug.values(), home_nbs
+                ):
+                    stats["descartados"] += 1
+                    stats["fora_da_cidade"] += 1
+                    continue
+                if not text_mentions_city(f"{title_clean} {it.get('resumo', '')}", city, home_nbs):
+                    stats["descartados"] += 1
+                    stats["fora_da_cidade"] += 1
+                    continue
+            elif catalog_feed or city is not None:
+                # Feeds diretos locais, RSS curados e portais via Google News (domains): ficam na cidade
+                # do veículo, mas descartam matérias cujo título ou resumo limpo cite outro município
                 item_city = resolve_direct_feed_city(
-                    src, city, f"{it['titulo']} {it.get('resumo', '')}", cities_by_slug, geocoder.neighborhood_names
+                    src,
+                    city,
+                    it["titulo"],
+                    cities_by_slug,
+                    geocoder.neighborhood_names,
+                    summary=it.get("resumo", ""),
                 )
                 if item_city is None:
                     stats["descartados"] += 1
@@ -1386,7 +1547,12 @@ def main() -> int:
                     resolved_slug, occ_escopo, raw_it["link"], cls["titulo"], cls["data_local"]
                 )
                 # Evento sem local: tenta título/resumo e, se preciso, a matéria completa no feed do portal
-                if occ_escopo == "evento" and resolved_city and not (cls.get("local_nome") or cls.get("endereco")):
+                if (
+                    occ_escopo == "evento"
+                    and resolved_city
+                    and not (cls.get("local_nome") or cls.get("endereco"))
+                    and not classifier.past_deadline()
+                ):
                     venue, excerpt = enrich_event_venue(
                         raw_it,
                         cls,

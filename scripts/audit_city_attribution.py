@@ -31,7 +31,10 @@ from ingest_worker import (
     UF_NAMES,
     build_dedup_fingerprint,
     other_city_cited,
+    other_macro_region_cited,
+    strip_rss_boilerplate,
     text_mentions_city,
+    text_mentions_city_name,
 )
 from radarbr_lib import (
     ROOT_DIR,
@@ -211,7 +214,7 @@ def main() -> int:
     if args.apply:
         return apply_cleanup(sb, Path(args.apply))
     geocoder = LayeredGeocoder(sb, enable_osm=False, dry_run=True)
-    cities = sb.get_all("/rest/v1/cities?select=slug,nome,uf,capital,populacao&ativa=eq.true", order="slug")
+    cities = sb.get_all("/rest/v1/cities?select=slug,nome,uf,regiao,capital,populacao&ativa=eq.true", order="slug")
     for c in cities:
         c["_norm"] = normalize_text(c["nome"])
     by_slug = {c["slug"]: c for c in cities}
@@ -226,14 +229,28 @@ def main() -> int:
         city = by_slug.get(o["city_slug"])
         if not city or is_inmet_alert(o):
             continue
-        title = o.get("titulo") or ""
-        text = f"{title} {o.get('resumo') or ''}"
-        if text_mentions_city(text, city, geocoder.neighborhood_names(city["slug"])):
+        title = strip_rss_boilerplate(o.get("titulo") or "")
+        summary = strip_rss_boilerplate(o.get("resumo") or "")
+        text = f"{title} {summary}".strip()
+        nbs = geocoder.neighborhood_names(city["slug"])
+        # Se o título cita explicitamente a própria cidade, fica
+        if text_mentions_city_name(title, city):
             continue
-        other = other_city_cited(title, text, city, cities)
+        # Título cita outro município: vence mesmo se o resumo/rodapé citava a cidade atual ou 'Centro'
+        other = other_city_cited(title, title, city, cities, nbs)
+        if not other:
+            if text_mentions_city_name(summary, city):
+                continue
+            other = other_city_cited(title, text, city, cities, nbs)
+        if not other and text_mentions_city(text, city, nbs):
+            continue
         if other:
-            # Mover só com o estado confirmado (mesma UF ou UF do destino citada); senão é só "lugar errado"
-            same_state = other["uf"] == city["uf"] or other_state_cited(text, city["uf"]) == other["uf"]
+            # Mover com estado confirmado (mesma UF, capital inequívoca ou UF do destino citada)
+            same_state = (
+                other["uf"] == city["uf"]
+                or bool(other.get("capital"))
+                or other_state_cited(text, city["uf"]) == other["uf"]
+            )
             if same_state:
                 rows.append(
                     {**o, "acao": "mover", "destino": other["slug"], "motivo": f"cita {other['nome']}/{other['uf']}"}
@@ -252,6 +269,8 @@ def main() -> int:
         uf = other_state_cited(text, city["uf"])
         if uf:
             rows.append({**o, "acao": "apagar", "destino": "", "motivo": f"cita outro estado ({uf})"})
+        elif other_macro_region_cited(text, city):
+            rows.append({**o, "acao": "apagar", "destino": "", "motivo": "cita outra macrorregião"})
 
     out = Path(args.csv)
     with out.open("w", newline="", encoding="utf-8-sig") as f:
