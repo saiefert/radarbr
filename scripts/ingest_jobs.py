@@ -288,7 +288,8 @@ _RECRUITER_PATTERNS = re.compile(
     r"recrutamento|selecao|selecao de pessoal|recursos humanos|gestao de pessoas|"
     r"consultoria em rh|consultoria de rh|agencia de emprego|agencia de empregos|"
     r"talentos|headhunter|staffing|outsourcing de rh|rhf|jobbol|rheserva|"
-    r"confidencial|sigilosa|trabalho temporario|estagiarios\(as\) e aprendizes"
+    r"confidencial|sigilosa|trabalho temporario|estagiarios\(as\) e aprendizes|"
+    r"terceirizacao|terceirizacoes|terceirizados|temporarios"
     r")\b",
     re.IGNORECASE,
 )
@@ -665,7 +666,8 @@ def build_job_occurrence(
 
     company_raw = str(job.get("company") or "").strip()
     company_display = clean_company_display(company_raw)
-    area = classify_job_area(job.get("family"), title)
+    # `area_tipo` = área já mapeada pela fonte (ex.: empregos.maringa.com); senão família da API ou título
+    area = str(job.get("area_tipo") or "") or classify_job_area(job.get("family"), title)
     if area not in JOB_TYPES:
         area = "outro_emprego"
     nivel, nivel_label = classify_job_level(job.get("seniority"), title, job.get("job_type"))
@@ -675,7 +677,8 @@ def build_job_occurrence(
         job.get("origin_domain") or job.get("origin") or job.get("source") or "radardeempregos.com"
     ).strip()
 
-    via_consultoria = is_recruiter_or_aggregator(company_raw)
+    # A fonte pode marcar agências que o nome não denuncia (ex.: agente de estágio local)
+    via_consultoria = bool(job.get("via_consultoria")) or is_recruiter_or_aggregator(company_raw)
     multi_unidade = (not via_consultoria) and is_multi_branch_chain(company_raw)
     unit_hint = extract_unit_hint(title, city_nome)
 
@@ -686,6 +689,11 @@ def build_job_occurrence(
     ignored_nb = {city_norm, "sede", "distrito sede", "zona urbana", "area urbana", "centro urbano"}
     nb_entries = [e for e in (geocoder._neighborhoods_by_city.get(city_slug) or []) if e[0] not in ignored_nb]
     nb_match = find_neighborhood(nb_entries, title, unit_hint) if modalidade != "remoto" else None
+    # Bairro informado pela fonte (campo do anúncio). Vem do cadastro do recrutador: vale para a empresa
+    # local que contrata, nunca para consultoria/agência (escritório dela) nem rede multi-loja (sede, não a loja)
+    bairro_fonte = str(job.get("bairro") or "").strip()
+    if not nb_match and bairro_fonte and modalidade != "remoto" and not via_consultoria and not multi_unidade:
+        nb_match = find_neighborhood(nb_entries, bairro_fonte)
     bairro_disp = nb_match[0] if nb_match else ""
 
     # 2. Resolução de coordenadas (honesta: só vira pino se empresa/unidade ou bairro forem reais!)
@@ -767,7 +775,8 @@ def build_job_occurrence(
             local_a_confirmar = True
 
     data_hora_utc, data_local, hora_local = parse_job_timestamp(job, tz_name)
-    valid_until = (today_date + timedelta(days=JOB_TTL_DAYS)).isoformat()
+    # A fonte pode definir validade própria (ex.: renovação diária pela listagem); padrão: 14 dias
+    valid_until = str(job.get("valid_until") or "") or (today_date + timedelta(days=JOB_TTL_DAYS)).isoformat()
 
     # Resumo compacto legível para busca e card
     resumo_parts: list[str] = []
@@ -798,6 +807,9 @@ def build_job_occurrence(
         extra_json["salario"] = salary_label
     if skills:
         extra_json["habilidades"] = skills
+    for key, value in (job.get("extra") or {}).items():
+        if value and key not in extra_json:
+            extra_json[key] = value
 
     occ_id = f"job-{city_slug}-{job_id}"
     fp = build_dedup_fingerprint(city_slug, "emprego", data_local, area, bairro_disp, f"{company_display} {title}")

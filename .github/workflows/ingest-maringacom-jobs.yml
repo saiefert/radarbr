@@ -1,0 +1,52 @@
+name: RadarBR — Empregos Maringa.Com
+
+# Só manual por enquanto: o site fica atrás do Cloudflare e ainda falta confirmar que os IPs do
+# GitHub Actions passam. Confirmado, adicionar `schedule` (2x/dia, como a coleta de Empregos).
+on:
+  workflow_dispatch:
+    inputs:
+      max_details:
+        description: "Máximo de páginas de vaga baixadas (~1,5 s cada; primeira carga ~1.000)"
+        required: false
+        default: "600"
+      dry_run:
+        description: "Só testar (não grava no Supabase)"
+        type: boolean
+        required: false
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: radarbr-ingest-maringacom-jobs
+  cancel-in-progress: false
+
+jobs:
+  ingest-maringacom:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Checkout repositório
+        uses: actions/checkout@v4
+
+      - name: Configurar Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Coletar vagas do empregos.maringa.com (sem LLM + trava Google Places)
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          GOOGLE_MAPS_API_KEY: ${{ secrets.GOOGLE_MAPS_API_KEY }}
+          GOOGLE_GEO_MONTHLY_LIMIT: "3500"
+          MAX_DETAILS: ${{ inputs.max_details || '600' }}
+          DRY_RUN: ${{ inputs.dry_run && '--dry-run' || '' }}
+        run: |
+          python scripts/ingest_maringacom_jobs.py \
+            --max-details "$MAX_DETAILS" \
+            --max-google-calls 20 \
+            --max-geo 40 \
+            --worker-name "gha-empregos-maringacom" \
+            $DRY_RUN
