@@ -24,3 +24,4 @@ __pycache__/
 pyproject.toml
 eslint.config.mjs
 .ruff_cache/
+.git-blame-ignore-revs

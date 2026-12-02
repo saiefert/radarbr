@@ -3,6 +3,7 @@
 # Lint do Python: Ruff, versão fixada no CI (.github/workflows/ci-tests.yml) para regra nova não quebrar o build.
 #   uvx ruff@0.17.6 check scripts tests          # verifica
 #   uvx ruff@0.17.6 check scripts tests --fix    # corrige o que dá sozinho
+#   uvx ruff@0.17.6 format scripts tests         # formata (o CI recusa código fora do formato)
 
 [tool.ruff]
 target-version = "py310"  # o CI usa 3.12; a máquina local ainda tem 3.10
@@ -15,4 +16,5 @@ src = ["scripts", "tests"]  # os scripts se importam entre si (radarbr_lib, inge
 select = ["E4", "E7", "E9", "F", "B", "I", "UP"]
 # Fora por decisão (2026-12-01):
 #   BLE001/S110 (except Exception): proposital, uma fonte com falha não pode derrubar a coleta inteira;
-#   formatador: reescreveria ~10 mil linhas num commit só; SIM: questão de gosto.
+#   SIM: questão de gosto (o único caso que importava, um open() sem with, foi corrigido à mão).
+# O formatador entrou num commit só dele, listado em .git-blame-ignore-revs.

@@ -1,0 +1,5 @@
+# Commits que só reformatam o código: o git blame os pula e mostra quem escreveu a linha de verdade.
+# Local: git config blame.ignoreRevsFile .git-blame-ignore-revs (o GitHub já lê este arquivo sozinho).
+
+# Format the Python code with Ruff
+5ec5274fe90dfe88c84c159b287b4af30c59ed14

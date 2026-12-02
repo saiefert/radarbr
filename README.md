@@ -114,6 +114,7 @@ O projeto mantém um **Golden Dataset rotulado** em [`evals/golden_dataset.json`
 ```bash
 # 0. Lint (o CI roda os dois com estas versões): Python com Ruff, JavaScript com ESLint
 uvx ruff@0.17.6 check scripts tests          # --fix corrige o que dá sozinho; regras em pyproject.toml
+uvx ruff@0.17.6 format scripts tests         # formata o Python (o CI confere com --check)
 npx --yes eslint@10.16.0 assets/js worker    # regras em eslint.config.mjs
 
 # 1. Testes unitários, schema validation, fallback LLM, clustering e geocoding
