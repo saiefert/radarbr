@@ -28,6 +28,8 @@ Uso:
 from __future__ import annotations
 
 import argparse
+import csv
+import io
 import json
 import re
 import ssl
@@ -56,9 +58,11 @@ from radarbr_lib import (
 
 PORTAL_JOBS_URL = "https://radardeempregos.com/api/portal/jobs"
 JOB_TTL_DAYS = 14
+JOB_MAX_CAPTURE_AGE_DAYS = 45
 DEFAULT_MAX_GOOGLE_PER_RUN = 40
 DEFAULT_MAX_OSM_PER_RUN = 180
 DEFAULT_MAX_GEO_PER_CITY = 6
+DEFAULT_MAX_JSON_PAGES_PER_UF = 8
 DEFAULT_GOOGLE_MONTHLY_CAP = 3500
 API_MIN_INTERVAL_SEC = 0.6  # <= 1.66 req/s (limite recomendado: 2 req/s)
 
@@ -530,27 +534,17 @@ class PortalJobsClient:
             time.sleep(self.min_interval - elapsed)
         self._last_req = time.time()
 
-    def fetch_city_jobs(self, city_name: str, uf: str, since: str = "30d", limit: int = 100) -> list[dict[str, Any]]:
-        params = {
-            "q": city_name,
-            "uf": uf.upper(),
-            "desde": since,
-            "sort": "recentes",
-            "limit": str(max(1, min(limit, 100))),
-            "page": "1",
-        }
+    def _get_text(self, params: dict[str, str]) -> str:
         url = f"{self.base_url}?{urllib.parse.urlencode(params)}"
         for attempt in range(3):
             self._throttle()
             req = urllib.request.Request(
                 url,
-                headers={"User-Agent": DEFAULT_USER_AGENT, "Accept": "application/json"},
+                headers={"User-Agent": DEFAULT_USER_AGENT, "Accept": "application/json, text/csv"},
             )
             try:
-                with urllib.request.urlopen(req, timeout=25, context=self._ssl_ctx) as resp:
-                    data = json.loads(resp.read().decode("utf-8"))
-                jobs = data.get("jobs") or data.get("items") or []
-                return jobs if isinstance(jobs, list) else []
+                with urllib.request.urlopen(req, timeout=30, context=self._ssl_ctx) as resp:
+                    return resp.read().decode("utf-8-sig")
             except urllib.error.HTTPError as exc:
                 if exc.code in (429, 502, 503, 504) and attempt < 2:
                     time.sleep(1.5 * (attempt + 1))
@@ -561,7 +555,92 @@ class PortalJobsClient:
                     time.sleep(1.0 * (attempt + 1))
                     continue
                 raise
-        return []
+        return ""
+
+    def fetch_uf_jobs(
+        self,
+        uf: str,
+        max_json_pages: int = DEFAULT_MAX_JSON_PAGES_PER_UF,
+        csv_supplement: bool = True,
+    ) -> list[dict[str, Any]]:
+        """Busca vagas ativas de uma UF inteira (sem `q=` nem `desde=30d`, que derrubam ~80% das vagas).
+
+        - Pagina JSON (`limit=100`, traz `family`, `work_model`, `skills`, `origin_domain`).
+        - Se a UF tiver mais vagas que `max_json_pages * 100` (ex.: SP, RJ, MG, RS, PR),
+          complementa com 1 única chamada CSV (`limit=5000`) para cobrir todas as cidades do estado.
+        """
+        uf_up = uf.upper()
+        collected: list[dict[str, Any]] = []
+        seen_ids: set[str] = set()
+        total_reported = 0
+
+        for page in range(1, max(1, max_json_pages) + 1):
+            raw_txt = self._get_text({"uf": uf_up, "sort": "recentes", "limit": "100", "page": str(page)})
+            if not raw_txt:
+                break
+            data = json.loads(raw_txt)
+            total_reported = int(data.get("total") or 0)
+            items = data.get("items") or data.get("jobs") or []
+            if not isinstance(items, list) or not items:
+                break
+            for item in items:
+                jid = str(item.get("id") or "").strip()
+                if jid and jid not in seen_ids:
+                    seen_ids.add(jid)
+                    collected.append(item)
+            if len(items) < 100 or len(collected) >= total_reported:
+                break
+
+        if csv_supplement and total_reported > len(collected):
+            try:
+                csv_txt = self._get_text({"uf": uf_up, "sort": "recentes", "limit": "5000", "format": "csv"})
+                for row in csv.DictReader(io.StringIO(csv_txt)):
+                    jid = str(row.get("id") or "").strip()
+                    if not jid or jid in seen_ids:
+                        continue
+                    seen_ids.add(jid)
+                    remote_flag = normalize_text(row.get("remote") or "") in ("true", "1", "sim", "yes")
+                    collected.append(
+                        {
+                            "id": jid,
+                            "title": row.get("title") or "",
+                            "company": row.get("company") or "",
+                            "location": row.get("location") or "",
+                            "uf": uf_up,
+                            "remote": remote_flag,
+                            "work_model": "remoto" if remote_flag else "presencial",
+                            "salary": row.get("salary") or None,
+                            "salary_label": row.get("salary") or None,
+                            "seniority": row.get("seniority") or None,
+                            "job_type": row.get("job_type") or None,
+                            "family": None,
+                            "source": row.get("source") or "",
+                            "origin_domain": row.get("source") or "",
+                            "url": row.get("url") or "",
+                            "captured_at": row.get("captured_at") or "",
+                            "date_posted": row.get("date_posted") or "",
+                        }
+                    )
+            except Exception as exc:
+                print(f"[aviso] CSV complementar {uf_up} falhou: {exc}", file=sys.stderr)
+
+        return collected
+
+
+def job_is_fresh(job: dict[str, Any], today_date: date, max_age_days: int = JOB_MAX_CAPTURE_AGE_DAYS) -> bool:
+    """Descarta apenas vagas muito antigas que eventualmente sobrem no portal."""
+    for key in ("captured_at", "published_at", "date_posted"):
+        raw = str(job.get(key) or "").strip()
+        if not raw:
+            continue
+        m = re.match(r"^(\d{4}-\d{2}-\d{2})", raw)
+        if m:
+            try:
+                d = date.fromisoformat(m.group(1))
+                return (today_date - d).days <= max_age_days
+            except Exception:
+                continue
+    return True
 
 
 def build_job_occurrence(
@@ -761,8 +840,13 @@ def main() -> int:
     parser.add_argument("--uf", default="", help="Filtrar cidades monitoradas por UF (ex.: PR)")
     parser.add_argument("--min-pop", type=int, default=100000, help="População mínima para cidades monitoradas")
     parser.add_argument("--max-cities", type=int, default=0, help="Limite opcional de cidades por execução (0 = todas)")
-    parser.add_argument("--max-per-city", type=int, default=80, help="Máximo de vagas coletadas por cidade (1..100)")
-    parser.add_argument("--since", default="30d", choices=["24h", "7d", "30d"], help="Janela de busca na API")
+    parser.add_argument("--max-per-city", type=int, default=120, help="Máximo de vagas gravadas por cidade")
+    parser.add_argument(
+        "--max-json-pages-uf",
+        type=int,
+        default=DEFAULT_MAX_JSON_PAGES_PER_UF,
+        help=f"Páginas JSON (100/pág) por UF antes do complemento CSV (padrão: {DEFAULT_MAX_JSON_PAGES_PER_UF})",
+    )
     parser.add_argument(
         "--max-google-calls",
         type=int,
@@ -888,18 +972,30 @@ def main() -> int:
             upserted += len(batch)
         pending_upsert.clear()
 
-    for idx_city, city in enumerate(cities, start=1):
-        slug = city["slug"]
-        try:
-            raw_jobs = client.fetch_city_jobs(city["nome"], city["uf"], since=args.since, limit=args.max_per_city)
-        except Exception as exc:
-            msg = f"{slug}: {exc}"
-            errors.append(msg)
-            print(f"[erro] {msg}", file=sys.stderr)
-            continue
+    # Agrupa cidades por UF mantendo a prioridade (capitais e mais populosas primeiro)
+    # Busca a API uma vez por UF (27 estados em vez de 319 buscas textuais) para não perder vagas sem cidade no título
+    uf_jobs_cache: dict[str, list[dict[str, Any]]] = {}
+    uf_errors: set[str] = set()
 
-        total_read += len(raw_jobs)
-        matched_jobs = [job for job in raw_jobs if job_matches_city(job, city)]
+    for idx_city, city in enumerate(cities, start=1):
+        uf_up = str(city["uf"]).upper()
+        if uf_up not in uf_jobs_cache and uf_up not in uf_errors:
+            try:
+                raw_uf = client.fetch_uf_jobs(uf_up, max_json_pages=args.max_json_pages_uf)
+                uf_jobs_cache[uf_up] = [j for j in raw_uf if job_is_fresh(j, today_date)]
+                total_read += len(raw_uf)
+                print(f"[uf] {uf_up}: {len(uf_jobs_cache[uf_up])}/{len(raw_uf)} vagas ativas carregadas", flush=True)
+            except Exception as exc:
+                msg = f"UF {uf_up}: {exc}"
+                errors.append(msg)
+                uf_errors.add(uf_up)
+                print(f"[erro] {msg}", file=sys.stderr)
+                continue
+
+        uf_pool = uf_jobs_cache.get(uf_up) or []
+        matched_jobs = [job for job in uf_pool if job_matches_city(job, city)]
+        if args.max_per_city > 0 and len(matched_jobs) > args.max_per_city:
+            matched_jobs = matched_jobs[: args.max_per_city]
         # Prioriza empresas com mais vagas abertas na cidade: 1 geocodificação ilumina várias vagas
         comp_freq = Counter(normalize_text(clean_company_display(str(j.get("company") or ""))) for j in matched_jobs)
         matched_jobs.sort(key=lambda j: -comp_freq[normalize_text(clean_company_display(str(j.get("company") or "")))])
@@ -926,7 +1022,7 @@ def main() -> int:
         sem_local = sum(1 for r in city_rows if r["precisao"] == "cidade")
         if city_rows or len(cities) <= 30:
             print(
-                f"[{idx_city}/{len(cities)}] {city['nome']}/{city['uf']}: {len(city_rows)}/{len(raw_jobs)} vagas "
+                f"[{idx_city}/{len(cities)}] {city['nome']}/{city['uf']}: {len(city_rows)} vagas "
                 f"(empresa={pins_rua}, bairro={pins_bairro}, card={sem_local}) "
                 f"[osm={geocoder.osm_calls_used} g={geocoder.google_places_calls_used}]",
                 flush=True,
