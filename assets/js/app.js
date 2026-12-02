@@ -1679,21 +1679,26 @@
   // ==================== NATIONAL OVERVIEW (PROGRESSIVE ZOOM: UF -> CITY) ====================
   // Ring split by category (never mixes layers: only the active domain's categories).
   // segments = [{ color, n }]; one segment draws a full ring.
-  function buildDonutRingSvg(segments, size = 40) {
-    const r = 16;
+  function buildDonutRingSvg(segments, size = 40, label = "") {
+    const r = 15.5;
     const circ = 2 * Math.PI * r;
     const total = segments.reduce((s, seg) => s + seg.n, 0) || 1;
     const gap = segments.length > 1 ? 0.9 : 0;
     let offset = 0;
     const arcs = segments
       .map((seg) => {
-        const len = Math.max((seg.n / total) * circ - gap, 0.6);
-        const arc = `<circle cx="20" cy="20" r="${r}" fill="none" stroke="${seg.color}" stroke-width="3.6" stroke-dasharray="${len.toFixed(2)} ${(circ - len).toFixed(2)}" stroke-dashoffset="${(-offset).toFixed(2)}"/>`;
+        const len = Math.max((seg.n / total) * circ - gap, 0.8);
+        const arc = `<circle cx="20" cy="20" r="${r}" fill="none" stroke="${seg.color}" stroke-width="5.2" stroke-dasharray="${len.toFixed(2)} ${(circ - len).toFixed(2)}" stroke-dashoffset="${(-offset).toFixed(2)}"/>`;
         offset += (seg.n / total) * circ;
         return arc;
       })
       .join("");
-    return `<svg viewBox="0 0 40 40" width="${size}" height="${size}" aria-hidden="true"><circle cx="20" cy="20" r="14.5" fill="#0f172a"/><g transform="rotate(-90 20 20)">${arcs}</g></svg>`;
+    const numStr = String(label);
+    const fontSize = numStr.length >= 4 ? 9.2 : numStr.length === 3 ? 10.5 : 11.5;
+    const textEl = numStr
+      ? `<text x="20" y="20.4" text-anchor="middle" dominant-baseline="central" fill="#ffffff" font-family="Plus Jakarta Sans, system-ui, sans-serif" font-size="${fontSize}" font-weight="800">${escapeHtml(numStr)}</text>`
+      : "";
+    return `<svg viewBox="0 0 40 40" width="${size}" height="${size}" aria-hidden="true"><circle cx="20" cy="20" r="13" fill="#0f172a"/><g transform="rotate(-90 20 20)">${arcs}</g>${textEl}</svg>`;
   }
 
   // Counts per category of the active domain, honouring the category filter. Rows from an older
@@ -1776,16 +1781,16 @@
 
       for (const ufItem of byUf.values()) {
         if (ufItem.total <= 0) continue;
-        const size = ufItem.total >= 200 ? 46 : ufItem.total >= 50 ? 42 : 38;
+        const size = ufItem.total >= 500 ? 50 : ufItem.total >= 150 ? 45 : 40;
+        const chipLabel = zoom <= 4 ? ufItem.uf : ufItem.nome;
         const icon = L.divIcon({
           className: "overview-ring-wrap",
           html: `
             <div class="overview-ring" title="${escapeHtml(ufItem.nome)}: ${ufItem.total} ${escapeHtml(dom.noun)} em ${ufItem.citiesCount} ${ufItem.citiesCount === 1 ? "cidade" : "cidades"}">
               <div class="overview-ring__circle" style="width:${size}px;height:${size}px">
-                ${buildDonutRingSvg(breakdownSegments(ufItem.breakdown), size)}
-                <span class="overview-ring__num">${ufItem.total}</span>
+                ${buildDonutRingSvg(breakdownSegments(ufItem.breakdown), size, ufItem.total)}
               </div>
-              <span class="overview-ring__label">${escapeHtml(ufItem.nome)}</span>
+              <span class="overview-ring__label">${escapeHtml(chipLabel)}</span>
             </div>
           `,
           iconSize: [0, 0],
@@ -1807,14 +1812,13 @@
         let total = 0;
         for (const n of breakdown.values()) total += n;
         if (total <= 0) continue;
-        const size = total >= 100 ? 42 : total >= 20 ? 38 : 34;
+        const size = total >= 100 ? 46 : total >= 20 ? 40 : 36;
         const icon = L.divIcon({
           className: "overview-ring-wrap",
           html: `
             <div class="overview-ring overview-ring--city" title="Abrir ${escapeHtml(c.nome)} — ${escapeHtml(c.uf)} (${total})">
               <div class="overview-ring__circle" style="width:${size}px;height:${size}px">
-                ${buildDonutRingSvg(breakdownSegments(breakdown), size)}
-                <span class="overview-ring__num">${total}</span>
+                ${buildDonutRingSvg(breakdownSegments(breakdown), size, total)}
               </div>
               <span class="overview-ring__label">${escapeHtml(c.nome)}</span>
             </div>
@@ -2486,6 +2490,12 @@
     if (el.navReportsCount) {
       el.navReportsCount.textContent = visibleCount.toLocaleString("pt-BR");
       el.navReportsCount.hidden = visibleCount === 0;
+    }
+    const bairrosTabBtn = document.querySelector('[data-left-tab="bairros"]');
+    if (bairrosTabBtn) {
+      const hideBairros = Boolean(state.cityMeta?.national);
+      bairrosTabBtn.hidden = hideBairros;
+      if (hideBairros && state.leftTab === "bairros") switchLeftTab("feed");
     }
   }
 
