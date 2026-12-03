@@ -33,6 +33,13 @@ def _q(v: str) -> str:
     return urllib.parse.quote(v, safe="")
 
 
+_CLUSTER_SELECT = (
+    "id,city_slug,escopo,esfera,tipo,titulo,resumo,data_hora_utc,data_local,hora_local,"
+    "data_fim_local,hora_fim_local,cidade_nome,uf,local_nome,bairro,endereco,lat,lng,"
+    "precisao,geo_fonte,origem,gratuito,gravidade,fonte_principal,link_principal,dedup_fingerprint,created_at"
+)
+
+
 def load_window(sb: SupabaseClient, days: int, cidade: str) -> list[dict[str, Any]]:
     since = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
     city_filter = f"&city_slug=eq.{_q(cidade)}" if cidade else "&city_slug=not.is.null"
@@ -41,8 +48,9 @@ def load_window(sb: SupabaseClient, days: int, cidade: str) -> list[dict[str, An
     while True:
         chunk = (
             sb.get(
-                f"/rest/v1/occurrences?select=*&data_hora_utc=gte.{_q(since)}{city_filter}"
-                f"&escopo=in.({','.join(ESCOPOS)})&order=data_hora_utc.asc&limit=1000&offset={offset}"
+                f"/rest/v1/occurrences?select={_CLUSTER_SELECT}&data_hora_utc=gte.{_q(since)}{city_filter}"
+                f"&escopo=in.({','.join(ESCOPOS)})&origem=not.in.(alerta_inmet,concessionaria)"
+                f"&order=data_hora_utc.asc&limit=1000&offset={offset}"
             )
             or []
         )
@@ -50,7 +58,6 @@ def load_window(sb: SupabaseClient, days: int, cidade: str) -> list[dict[str, An
         if len(chunk) < 1000:
             break
         offset += 1000
-    # Alertas oficiais do INMET e avisos de concessionárias (Sanepar/Celesc) já são estruturados por ocorrência/polígono
     rows = [r for r in rows if r.get("origem") not in ("alerta_inmet", "concessionaria")]
     attach_alternative_titles(sb, rows)
     return rows

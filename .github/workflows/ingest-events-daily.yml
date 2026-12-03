@@ -35,6 +35,15 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Restaurar cache local (CNEFE + municípios — economiza egress Supabase)
+        uses: actions/cache@v4
+        with:
+          path: data_cache
+          key: radarbr-datacache-v1-ev${{ matrix.fatia }}-${{ github.run_id }}
+          restore-keys: |
+            radarbr-datacache-v1-ev${{ matrix.fatia }}-
+            radarbr-datacache-v1-
+
       - name: Executar coleta de Eventos & Cultura
         if: ${{ inputs.cidade == '' || matrix.fatia == 1 }}
         env:

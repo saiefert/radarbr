@@ -12,8 +12,8 @@
 
 const MAX_PUBLIC_DAYS = 90;
 const DEFAULT_PUBLIC_DAYS = 30;
-const DEFAULT_FEED_CACHE_TTL = 300; // 5 min na edge
-const DEFAULT_META_CACHE_TTL = 1800; // 30 min para cidades/bairros
+const DEFAULT_FEED_CACHE_TTL = 900; // 15 min na edge (coletas rodam 1x/h)
+const DEFAULT_META_CACHE_TTL = 86400; // 24h para cidades e polígonos de bairros (quase estáticos)
 
 function corsHeaders(request, env) {
   const allowed = (env.ALLOWED_ORIGINS || "*").trim();
@@ -543,7 +543,7 @@ async function handleOverview(request, env, ctx, url) {
   const escopo = ["all", "crime", "transito", "evento", "servicos", "clima", "emprego"].includes(escopoRaw) ? escopoRaw : "all";
   const uf = (url.searchParams.get("uf") || "").trim().toUpperCase().replace(/[^A-Z]/g, "").slice(0, 2);
 
-  return withEdgeCache(request, ctx, 600, async () => {
+  return withEdgeCache(request, ctx, 900, async () => {
     const rpcBody = {
       p_days: days,
       p_escopo: escopo,
@@ -581,7 +581,7 @@ async function handleOverview(request, env, ctx, url) {
       {
         request,
         env,
-        cacheControl: "public, max-age=180, s-maxage=600",
+        cacheControl: "public, max-age=300, s-maxage=900",
       }
     );
   });
@@ -597,7 +597,7 @@ async function handleNeighborhoodStats(request, env, ctx, url) {
   const escopoRaw = (url.searchParams.get("escopo") || "all").trim().toLowerCase();
   const escopo = ["all", "crime", "transito", "evento", "servicos", "clima", "emprego"].includes(escopoRaw) ? escopoRaw : "all";
 
-  return withEdgeCache(request, ctx, 600, async () => {
+  return withEdgeCache(request, ctx, 900, async () => {
     const rows = await sbFetch(env, "/rest/v1/rpc/get_neighborhood_stats", {
       method: "POST",
       body: {
@@ -618,7 +618,7 @@ async function handleNeighborhoodStats(request, env, ctx, url) {
       {
         request,
         env,
-        cacheControl: "public, max-age=180, s-maxage=600",
+        cacheControl: "public, max-age=300, s-maxage=900",
       }
     );
   });

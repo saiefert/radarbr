@@ -51,6 +51,15 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Restaurar cache local (CNEFE + municípios — economiza egress Supabase)
+        uses: actions/cache@v4
+        with:
+          path: data_cache
+          key: radarbr-datacache-v1-f${{ matrix.fatia }}-${{ github.run_id }}
+          restore-keys: |
+            radarbr-datacache-v1-f${{ matrix.fatia }}-
+            radarbr-datacache-v1-
+
       - name: Executar coleta da fatia (Crimes, Trânsito, Serviços & Clima)
         if: ${{ inputs.cidade == '' || matrix.fatia == 1 }}
         env:
@@ -112,6 +121,15 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Restaurar cache local (CNEFE + municípios — economiza egress Supabase)
+        uses: actions/cache@v4
+        with:
+          path: data_cache
+          key: radarbr-datacache-v1-pf-${{ github.run_id }}
+          restore-keys: |
+            radarbr-datacache-v1-pf-
+            radarbr-datacache-v1-
+
       - name: Executar coleta Polícia Federal / PRF (Nacional)
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
@@ -142,6 +160,15 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Restaurar cache local (CNEFE + municípios — economiza egress Supabase)
+        uses: actions/cache@v4
+        with:
+          path: data_cache
+          key: radarbr-datacache-v1-inmet-${{ github.run_id }}
+          restore-keys: |
+            radarbr-datacache-v1-inmet-
+            radarbr-datacache-v1-
+
       - name: Executar coleta de avisos do INMET
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
@@ -164,6 +191,15 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+
+      - name: Restaurar cache local (CNEFE + municípios — economiza egress Supabase)
+        uses: actions/cache@v4
+        with:
+          path: data_cache
+          key: radarbr-datacache-v1-conc-${{ github.run_id }}
+          restore-keys: |
+            radarbr-datacache-v1-conc-
+            radarbr-datacache-v1-
 
       - name: Executar coleta das concessionárias (Sanepar e Celesc)
         env:

@@ -285,6 +285,7 @@ class SupabaseClient:
         headers = {
             "apikey": self.service_key,
             "Content-Type": "application/json",
+            "Accept-Encoding": "gzip",
             "User-Agent": DEFAULT_USER_AGENT,
         }
         if not self.service_key.startswith("sb_secret_") and self.service_key.count(".") == 2:
@@ -310,10 +311,16 @@ class SupabaseClient:
             req = urllib.request.Request(url, data=data, method=method, headers=self._headers(prefer))
             try:
                 with urllib.request.urlopen(req, timeout=timeout) as resp:
-                    raw = resp.read().decode("utf-8", errors="replace").strip()
+                    payload = resp.read()
+                    if "gzip" in str(resp.headers.get("Content-Encoding") or "").lower() and payload[:2] == b"\x1f\x8b":
+                        payload = gzip.decompress(payload)
+                    raw = payload.decode("utf-8", errors="replace").strip()
                     return json.loads(raw) if raw else None
             except urllib.error.HTTPError as exc:
-                detail = exc.read().decode("utf-8", errors="replace")
+                err_bytes = exc.read()
+                if "gzip" in str(exc.headers.get("Content-Encoding") or "").lower() and err_bytes[:2] == b"\x1f\x8b":
+                    err_bytes = gzip.decompress(err_bytes)
+                detail = err_bytes.decode("utf-8", errors="replace")
                 raise RuntimeError(f"Supabase HTTP {exc.code} em {method} {path}: {detail[:350]}") from exc
             except (urllib.error.URLError, ConnectionError, TimeoutError):
                 if attempt == attempts - 1:
@@ -552,11 +559,49 @@ def select_monitored_cities(
     ]
 
 
+def load_cached_cities(sb: SupabaseClient, ttl_hours: int = 24) -> list[dict[str, Any]]:
+    """Carrega os 5.570 municípios ativos com cache local comprimido (24h) para economizar egress do Supabase.
+
+    Os municípios do IBGE são praticamente estáticos; baixar 5.570 linhas 16x/hora no Actions desperdiçava GBs/mês.
+    """
+    cache_path = ROOT_DIR / "data_cache" / "cities_active_v1.json.gz"
+    try:
+        if cache_path.exists():
+            age_s = time.time() - cache_path.stat().st_mtime
+            if age_s < max(1, ttl_hours) * 3600:
+                with gzip.open(cache_path, "rt", encoding="utf-8") as fh:
+                    cached = json.load(fh)
+                if isinstance(cached, list) and len(cached) >= 100:
+                    return cached
+    except Exception:
+        pass
+
+    try:
+        rows = sb.get_all(
+            "/rest/v1/cities?select=slug,codigo_ibge,nome,uf,regiao,rotulo,capital,populacao,prioridade_coleta,lat,lng,timezone,bbox_json,ativa"
+            "&ativa=eq.true",
+            order="slug",
+        )
+    except Exception:
+        rows = sb.get_all(
+            "/rest/v1/cities?select=slug,codigo_ibge,nome,uf,regiao,rotulo,capital,populacao,lat,lng,timezone,bbox_json,ativa&ativa=eq.true",
+            order="slug",
+        )
+
+    if isinstance(rows, list) and rows:
+        try:
+            cache_path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = cache_path.with_suffix(".tmp")
+            with gzip.open(tmp, "wt", encoding="utf-8", compresslevel=6) as fh:
+                json.dump(rows, fh, ensure_ascii=False, separators=(",", ":"))
+            os.replace(tmp, cache_path)
+        except Exception:
+            pass
+    return rows
+
+
 def load_monitored_cities(sb: SupabaseClient, min_pop: int) -> list[dict[str, Any]]:
-    all_cities = sb.get_all(
-        "/rest/v1/cities?select=slug,codigo_ibge,nome,uf,capital,populacao,lat,lng,timezone&ativa=eq.true",
-        order="slug",
-    )
+    all_cities = load_cached_cities(sb)
     src_rows = sb.get_all("/rest/v1/sources?select=id,city_slug&ativa=eq.true&city_slug=not.is.null", order="id")
     sourced = {r["city_slug"] for r in src_rows if r.get("city_slug")}
     return select_monitored_cities(all_cities, sourced, min_pop)

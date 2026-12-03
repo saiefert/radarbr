@@ -33,6 +33,15 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Restaurar cache local (municípios — economiza egress Supabase)
+        uses: actions/cache@v4
+        with:
+          path: data_cache
+          key: radarbr-datacache-v1-wx-${{ github.run_id }}
+          restore-keys: |
+            radarbr-datacache-v1-wx-
+            radarbr-datacache-v1-
+
       - name: Gravar previsão das cidades monitoradas
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}

@@ -34,6 +34,15 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Restaurar cache local (CNEFE + municípios — economiza egress Supabase)
+        uses: actions/cache@v4
+        with:
+          path: data_cache
+          key: radarbr-datacache-v1-jobs-${{ github.run_id }}
+          restore-keys: |
+            radarbr-datacache-v1-jobs-
+            radarbr-datacache-v1-
+
       - name: Executar coleta de Empregos (sem LLM + trava Google Places)
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}

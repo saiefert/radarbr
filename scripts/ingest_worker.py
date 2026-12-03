@@ -54,6 +54,7 @@ from radarbr_lib import (
     extract_venue,
     get_env,
     is_roundup_title,
+    load_cached_cities,
     load_local_dev_vars,
     load_run_budget,
     normalize_text,
@@ -995,9 +996,10 @@ def find_similar_occurrence_id(
 
 
 def load_recent_dedup_state(
-    sb: SupabaseClient, city_slugs: list[str], days: int = 35
+    sb: SupabaseClient, city_slugs: list[str], days: int = 14, escopo: str = ""
 ) -> tuple[set[str], dict[str, str], dict[tuple[str, str, str, str], list[tuple[str, set[str]]]]]:
     since_iso = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    src_since_iso = (datetime.now(timezone.utc) - timedelta(days=min(days, 7))).strftime("%Y-%m-%dT%H:%M:%SZ")
     links: set[str] = set()
     fp_to_id: dict[str, str] = {}
     cluster_index: dict[tuple[str, str, str, str], list[tuple[str, set[str]]]] = {}
@@ -1018,12 +1020,20 @@ def load_recent_dedup_state(
                 )
                 cluster_index.setdefault(key, []).append((occ_id, title_tokens(r["titulo"])))
 
+    # Filtra escopo no banco: evita baixar ~20 mil vagas de emprego durante coletas horárias de crimes/trânsito/clima/serviços
+    escopo_filter = (
+        f"&escopo=eq.{urllib.parse.quote(escopo)}"
+        if escopo in ("crime", "transito", "evento", "servicos", "clima", "emprego")
+        else "&escopo=neq.emprego"
+    )
+
     if city_slugs:
-        for i in range(0, len(city_slugs), 10):
-            chunk = ",".join(city_slugs[i : i + 10])
+        for i in range(0, len(city_slugs), 15):
+            chunk = ",".join(city_slugs[i : i + 15])
             rows = sb.get_all(
                 f"/rest/v1/occurrences?select=id,city_slug,escopo,tipo,data_local,titulo,link_principal,dedup_fingerprint"
                 f"&city_slug=in.({urllib.parse.quote(chunk, safe=',')})"
+                f"{escopo_filter}"
                 f"&data_hora_utc=gte.{urllib.parse.quote(since_iso)}",
                 order="id",
             )
@@ -1036,10 +1046,10 @@ def load_recent_dedup_state(
         )
         ingest_rows(rows)
 
-    # Também evita reprocessar links já anexados em occurrence_sources
+    # Também evita reprocessar links já anexados em occurrence_sources (janela curta 7d)
     try:
         src_rows = sb.get_all(
-            f"/rest/v1/occurrence_sources?select=id,link&created_at=gte.{urllib.parse.quote(since_iso)}",
+            f"/rest/v1/occurrence_sources?select=id,link&created_at=gte.{urllib.parse.quote(src_since_iso)}",
             order="id",
         )
         for sr in src_rows:
@@ -1175,19 +1185,8 @@ def main() -> int:
 
     sb = SupabaseClient(sb_url, sb_key)
 
-    # 1. Carrega cidades ativas ordenadas por prioridade: Capitais mais populosas -> Cidades mais populosas
-    try:
-        # Todos os 5.570 municípios (paginado): também servem para reconhecer a cidade citada na notícia
-        all_cities = sb.get_all(
-            "/rest/v1/cities?select=slug,nome,uf,regiao,rotulo,capital,populacao,prioridade_coleta,lat,lng,timezone,bbox_json,ativa"
-            "&ativa=eq.true",
-            order="slug",
-        )
-    except Exception:
-        all_cities = sb.get_all(
-            "/rest/v1/cities?select=slug,nome,uf,regiao,rotulo,capital,lat,lng,timezone,bbox_json,ativa&ativa=eq.true",
-            order="slug",
-        )
+    # 1. Carrega cidades ativas (cache local 24h comprimido: evita baixar 5.570 cidades 16x/hora no Actions)
+    all_cities = load_cached_cities(sb)
     all_cities = sort_cities_by_priority(all_cities)
     cities_by_slug = {c["slug"]: c for c in all_cities}
     city_index = build_city_token_index(all_cities)
@@ -1265,7 +1264,10 @@ def main() -> int:
         if isinstance(created, list) and created:
             run_id = created[0].get("run_id")
 
-    seen_links, fp_to_id, cluster_index = load_recent_dedup_state(sb, target_slugs)
+    dedup_days = 35 if args.escopo == "evento" else 14
+    seen_links, fp_to_id, cluster_index = load_recent_dedup_state(
+        sb, target_slugs, days=dedup_days, escopo=args.escopo
+    )
     classifier = LLMClassifier(
         groq_key=groq_key,
         gemini_key=gemini_key,
