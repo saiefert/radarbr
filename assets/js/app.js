@@ -446,7 +446,8 @@
     empregosFeed: null,
     empregos: [],
     jobLevelFilter: "todos",
-    jobsCardExpanded: false,
+    cityCardExpanded: false,
+    cityCardHighlightId: "",
     overviewCities: [],
     overviewUpdatedAt: "",
     overviewLoadedDays: 0,
@@ -536,7 +537,7 @@
     toggleLiveTrafficBtn: document.getElementById("toggleLiveTrafficBtn"),
     mapBairroBanner: document.getElementById("mapBairroBanner"),
     mapClimateCard: document.getElementById("mapClimateCard"),
-    mapJobsCard: document.getElementById("mapJobsCard"),
+    mapCityCard: document.getElementById("mapCityCard"),
 
     leftPanel: document.getElementById("leftPanel"),
     leftPanelTotal: document.getElementById("leftPanelTotal"),
@@ -1417,6 +1418,8 @@
     state.focusedTypes.clear();
     state.noneSelected = false;
     state.jobLevelFilter = "todos";
+    state.cityCardExpanded = false;
+    state.cityCardHighlightId = "";
     state.categoriesCollapsed = false;
     const nextUrl = new URL(window.location.href);
     if (kind === "crimes") nextUrl.searchParams.delete("camada");
@@ -2580,97 +2583,190 @@
     return Boolean(item && item.kind === "clima" && item.origem === "alerta_inmet");
   }
 
-  function isUnlocalizedJob(item) {
-    return Boolean(item && item.kind === "empregos" && item.precisao === "cidade");
+  function isCityLevelOnly(item) {
+    if (!item || state.cityMeta?.national || state.cityMeta?.overview) return false;
+    if (isCityWideClimateAlert(item)) return false;
+    if (item.area) return false;
+    if (item.precisao === "cidade") return true;
+    // Sem rua e sem bairro válido: não deve virar pino falso no centro da cidade
+    return item.precisao !== "rua" && !item.bairroNorm && !(item.afetados && item.afetados.length);
   }
 
-  function hideJobsCard() {
-    if (!el.mapJobsCard) return;
-    el.mapJobsCard.hidden = true;
-    el.mapJobsCard.innerHTML = "";
+  function hideCityCard() {
+    if (!el.mapCityCard) return;
+    el.mapCityCard.hidden = true;
+    el.mapCityCard.innerHTML = "";
   }
 
-  function renderJobsCityCard(unlocalizedJobs, localizedJobsCount, pinCount) {
-    if (!el.mapJobsCard) return;
-    if (!unlocalizedJobs.length || state.cityMeta?.overview || state.cityMeta?.national || state.activeDomainTab !== "empregos") {
-      hideJobsCard();
+  const CITY_CARD_COPY = {
+    crimes: {
+      kicker: "Segurança · Sem bairro definido",
+      singular: "ocorrência na cidade sem bairro",
+      plural: "ocorrências na cidade sem bairro",
+      cta: "Ver lista",
+      linkLabel: "Ver matéria ↗",
+      bg: "#fef2f2",
+    },
+    transito: {
+      kicker: "Trânsito · Sem local exato",
+      singular: "registro na cidade sem local",
+      plural: "registros na cidade sem local",
+      cta: "Ver lista",
+      linkLabel: "Ver matéria ↗",
+      bg: "#fffbeb",
+    },
+    eventos: {
+      kicker: "Eventos · Local a confirmar",
+      singular: "evento na cidade sem endereço",
+      plural: "eventos na cidade sem endereço",
+      cta: "Ver eventos",
+      linkLabel: "Ver evento ↗",
+      bg: "#f0fdf4",
+    },
+    servicos: {
+      kicker: "Serviços · Toda a cidade",
+      singular: "aviso sem bairro específico",
+      plural: "avisos sem bairro específico",
+      cta: "Ver avisos",
+      linkLabel: "Ver aviso ↗",
+      bg: "#eff6ff",
+    },
+    clima: {
+      kicker: "Clima · Na cidade",
+      singular: "registro climático sem bairro",
+      plural: "registros climáticos sem bairro",
+      cta: "Ver lista",
+      linkLabel: "Ver matéria ↗",
+      bg: "#f5f3ff",
+    },
+    empregos: {
+      kicker: "Empregos · Local a confirmar",
+      singular: "vaga na cidade sem endereço",
+      plural: "vagas na cidade sem endereço",
+      cta: "Ver vagas",
+      linkLabel: "Ver vaga original ↗",
+      bg: "#f0fdfa",
+    },
+  };
+
+  function buildCityCardItemHtml(item, kind) {
+    const meta = getTypeMeta(kind, item.tipo);
+    const copy = CITY_CARD_COPY[kind] || CITY_CARD_COPY.crimes;
+    const isJob = kind === "empregos";
+    const isHighlighted = state.cityCardHighlightId && state.cityCardHighlightId === item.id;
+    const ex = item.extra || {};
+    const company = isJob ? ex.empresa || item.localNome || "Empresa confidencial" : "";
+    const badges = isJob ? buildJobBadgesHtml(item) : "";
+    const originPill = !isJob ? buildOriginBadgeHtml(item) : "";
+    const rawDesc = isJob ? (ex.via_consultoria ? `Via ${company}` : company) : (item.descricao || "").trim();
+    const shortDesc = rawDesc.length > 165 ? `${rawDesc.slice(0, 162).trim()}…` : rawDesc;
+    const extraSrcs = item.fontesExtras > 0 ? ` · +${item.fontesExtras} ${item.fontesExtras === 1 ? "fonte" : "fontes"}` : "";
+    const srcText = !isJob && item.fonte ? `${item.fonte}${extraSrcs}` : "";
+    const timeText = FORWARD_KINDS.has(kind) ? formatDateRangeLabel(item) : formatCompactAge(item);
+
+    return `
+      <div class="map-climate-item ${isHighlighted ? "is-highlighted" : ""}" data-city-card-id="${escapeHtml(item.id)}" style="--item-sev:${meta.color}">
+        <div class="map-climate-item__top">
+          <span class="map-climate-item__sev">${escapeHtml(meta.label)}${originPill ? ` ${originPill}` : ""}</span>
+          <span class="map-climate-item__time">${escapeHtml(timeText)}</span>
+        </div>
+        <div class="map-climate-item__title">${escapeHtml(item.titulo)}</div>
+        ${shortDesc ? `<p class="map-climate-item__desc">${escapeHtml(shortDesc)}</p>` : ""}
+        ${badges ? `<div class="map-jobs-item__badges">${badges}</div>` : ""}
+        ${
+          srcText || item.link
+            ? `<div class="map-climate-item__foot">
+                ${srcText ? `<span class="map-climate-item__src">${escapeHtml(srcText)}</span>` : "<span></span>"}
+                ${item.link ? `<a class="map-climate-item__link" href="${escapeHtml(item.link)}" target="_blank" rel="noopener noreferrer">${escapeHtml(copy.linkLabel)}</a>` : ""}
+              </div>`
+            : ""
+        }
+      </div>
+    `;
+  }
+
+  function scrollHighlightedCityCardItem(container) {
+    if (!container || !state.cityCardHighlightId) return;
+    const safeId = CSS.escape ? CSS.escape(state.cityCardHighlightId) : state.cityCardHighlightId.replace(/"/g, '\\"');
+    const row = container.querySelector(`[data-city-card-id="${safeId}"]`);
+    if (row) row.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }
+
+  function renderCityUnlocalizedCard(cityOnlyItems, localizedCount, pinCount = localizedCount) {
+    if (!el.mapCityCard) return;
+    const dom = getActiveDomain();
+    if (!cityOnlyItems.length || state.cityMeta?.overview || state.cityMeta?.national || dom.kind === "clima") {
+      hideCityCard();
       return;
     }
 
-    const dom = getDomain("empregos");
-    const expanded = Boolean(state.jobsCardExpanded);
-    const n = unlocalizedJobs.length;
-    const remoteCnt = unlocalizedJobs.filter((j) => j.extra?.modalidade === "remoto").length;
-    const consultCnt = unlocalizedJobs.filter((j) => j.extra?.via_consultoria).length;
-    const reasonParts = [];
-    if (consultCnt > 0) reasonParts.push("consultorias");
-    if (remoteCnt > 0) reasonParts.push("remotas");
-    if (n > consultCnt + remoteCnt) reasonParts.push("várias unidades ou sem endereço");
-    const pointSummary =
-      localizedJobsCount > 0
-        ? `${localizedJobsCount} ${localizedJobsCount === 1 ? "vaga" : "vagas"} em ${pinCount} ${pinCount === 1 ? "local" : "locais"} no mapa`
-        : reasonParts.length
-        ? `Vagas na cidade (${reasonParts.join(", ")})`
-        : "Vagas na cidade sem endereço definido";
+    const copy = CITY_CARD_COPY[dom.kind] || CITY_CARD_COPY.crimes;
+    const expanded = Boolean(state.cityCardExpanded);
+    const n = cityOnlyItems.length;
+    const isJob = dom.kind === "empregos";
+    let pointSummary = "";
 
-    el.mapJobsCard.style.setProperty("--sev-color", dom.color);
-    el.mapJobsCard.style.setProperty("--sev-bg", "#f0fdfa");
-    el.mapJobsCard.classList.toggle("map-climate-card--below-banner", Boolean(state.selectedBairro));
-    el.mapJobsCard.hidden = false;
+    if (isJob) {
+      const remoteCnt = cityOnlyItems.filter((j) => j.extra?.modalidade === "remoto").length;
+      const consultCnt = cityOnlyItems.filter((j) => j.extra?.via_consultoria).length;
+      const reasonParts = [];
+      if (consultCnt > 0) reasonParts.push("consultorias");
+      if (remoteCnt > 0) reasonParts.push("remotas");
+      if (n > consultCnt + remoteCnt) reasonParts.push("várias unidades ou sem endereço");
+      pointSummary =
+        localizedCount > 0
+          ? `${localizedCount} ${localizedCount === 1 ? "vaga" : "vagas"} em ${pinCount} ${pinCount === 1 ? "local" : "locais"} no mapa`
+          : reasonParts.length
+          ? `Vagas na cidade (${reasonParts.join(", ")})`
+          : "Vagas na cidade sem endereço definido";
+    } else {
+      pointSummary =
+        localizedCount > 0
+          ? `${localizedCount} ${localizedCount === 1 ? "ponto localizado" : "pontos localizados"} no mapa`
+          : "Sem bairro na notícia · fora do mapa";
+    }
 
+    el.mapCityCard.style.setProperty("--sev-color", dom.color);
+    el.mapCityCard.style.setProperty("--sev-bg", copy.bg);
+    el.mapCityCard.classList.toggle("map-climate-card--below-banner", Boolean(state.selectedBairro));
+    el.mapCityCard.hidden = false;
+
+    const maxShow = 50;
     const listHtml = expanded
       ? `
         <div class="map-climate-card__body">
-          ${unlocalizedJobs
-            .slice(0, 40)
-            .map((job) => {
-              const meta = getTypeMeta("empregos", job.tipo);
-              const ex = job.extra || {};
-              const company = ex.empresa || job.localNome || "Empresa confidencial";
-              const badges = buildJobBadgesHtml(job);
-              return `
-                <div class="map-climate-item" style="--item-sev:${meta.color}">
-                  <div class="map-climate-item__top">
-                    <span class="map-climate-item__sev">${escapeHtml(meta.label)}</span>
-                    <span class="map-climate-item__time">${escapeHtml(formatCompactAge(job))}</span>
-                  </div>
-                  <div class="map-climate-item__title">${escapeHtml(job.titulo)}</div>
-                  <p class="map-climate-item__desc">${escapeHtml(ex.via_consultoria ? `Via ${company}` : company)}</p>
-                  ${badges ? `<div class="map-jobs-item__badges">${badges}</div>` : ""}
-                  ${job.link ? `<a class="map-climate-item__link" href="${escapeHtml(job.link)}" target="_blank" rel="noopener noreferrer">Ver vaga original ↗</a>` : ""}
-                </div>
-              `;
-            })
-            .join("")}
+          ${cityOnlyItems.slice(0, maxShow).map((it) => buildCityCardItemHtml(it, dom.kind)).join("")}
           <div class="map-climate-card__foot">
-            <span>${n > 40 ? `Mostrando 40 de ${n} · veja todas na lista lateral` : "Sem pino no centro para manter o mapa limpo"}</span>
+            <span>${n > maxShow ? `Mostrando ${maxShow} de ${n} · veja todos na lista lateral` : "Sem pino no centro para manter o mapa limpo"}</span>
           </div>
         </div>
       `
       : "";
 
-    el.mapJobsCard.innerHTML = `
-      <button type="button" class="map-climate-card__head" id="jobsCardToggleBtn" aria-expanded="${expanded}">
+    el.mapCityCard.innerHTML = `
+      <button type="button" class="map-climate-card__head" id="cityCardToggleBtn" aria-expanded="${expanded}">
         <span class="map-climate-card__ico">${dom.icon}</span>
         <span class="map-climate-card__main">
-          <span class="map-climate-card__kicker">Empregos · Local a confirmar</span>
-          <span class="map-climate-card__title">${n} ${n === 1 ? "vaga na cidade sem endereço" : "vagas na cidade sem endereço"}</span>
+          <span class="map-climate-card__kicker">${escapeHtml(copy.kicker)}</span>
+          <span class="map-climate-card__title">${n} ${escapeHtml(n === 1 ? copy.singular : copy.plural)}</span>
           <span class="map-climate-card__sub">${escapeHtml(pointSummary)}</span>
         </span>
-        <span class="map-climate-card__toggle">${expanded ? "Fechar" : "Ver vagas"}</span>
+        <span class="map-climate-card__toggle">${expanded ? "Fechar" : escapeHtml(copy.cta)}</span>
       </button>
       ${listHtml}
     `;
 
-    if (!el.mapJobsCard.dataset.bound) {
-      el.mapJobsCard.dataset.bound = "1";
-      L.DomEvent.disableClickPropagation(el.mapJobsCard);
-      L.DomEvent.disableScrollPropagation(el.mapJobsCard);
+    if (!el.mapCityCard.dataset.bound) {
+      el.mapCityCard.dataset.bound = "1";
+      L.DomEvent.disableClickPropagation(el.mapCityCard);
+      L.DomEvent.disableScrollPropagation(el.mapCityCard);
     }
-    document.getElementById("jobsCardToggleBtn")?.addEventListener("click", () => {
-      state.jobsCardExpanded = !state.jobsCardExpanded;
-      renderJobsCityCard(unlocalizedJobs, localizedJobsCount, pinCount);
+    document.getElementById("cityCardToggleBtn")?.addEventListener("click", () => {
+      state.cityCardExpanded = !state.cityCardExpanded;
+      if (!state.cityCardExpanded) state.cityCardHighlightId = "";
+      renderCityUnlocalizedCard(cityOnlyItems, localizedCount, pinCount);
     });
+    if (expanded) scrollHighlightedCityCardItem(el.mapCityCard);
   }
 
   function groupJobPins(items) {
@@ -2747,32 +2843,41 @@
     el.mapClimateCard.innerHTML = "";
   }
 
-  function renderClimateCityVisuals(inmetAlerts, localizedCount) {
+  function renderClimateCityVisuals(inmetAlerts, localizedCount, cityOnlyNews = []) {
     if (climateAlertLayer) climateAlertLayer.clearLayers();
-    if (!inmetAlerts.length || state.cityMeta?.overview || state.cityMeta?.national || state.activeDomainTab !== "clima") {
+    if (
+      (!inmetAlerts.length && !cityOnlyNews.length) ||
+      state.cityMeta?.overview ||
+      state.cityMeta?.national ||
+      state.activeDomainTab !== "clima"
+    ) {
       hideClimateCard();
       return;
     }
 
+    const dom = getDomain("clima");
+    const hasInmet = inmetAlerts.length > 0;
     const sorted = [...inmetAlerts].sort((a, b) => {
       const sa = getInmetSeverity(a).level;
       const sb = getInmetSeverity(b).level;
       if (sb !== sa) return sb - sa;
       return (b.timestampMs || 0) - (a.timestampMs || 0);
     });
-    const top = sorted[0];
-    const topSev = getInmetSeverity(top);
-    const topMeta = getTypeMeta("clima", top.tipo);
-    const extraCount = sorted.length - 1;
-    const cleanTitle = String(top.titulo || "")
-      .replace(/^Aviso de\s+/i, "")
-      .replace(/\s*·\s*(Grande Perigo|Perigo Potencial|Perigo)\s*\(INMET\)\s*$/i, "")
-      .trim();
-    const validity = formatClimateValidity(top);
+    const top = sorted[0] || null;
+    const topSev = top ? getInmetSeverity(top) : { label: "Na cidade", color: dom.color, bg: "#f5f3ff" };
+    const topMeta = top ? getTypeMeta("clima", top.tipo) : dom;
+    const extraCount = Math.max(0, sorted.length - 1) + cityOnlyNews.length;
+    const cleanTitle = top
+      ? String(top.titulo || "")
+          .replace(/^Aviso de\s+/i, "")
+          .replace(/\s*·\s*(Grande Perigo|Perigo Potencial|Perigo)\s*\(INMET\)\s*$/i, "")
+          .trim()
+      : `${cityOnlyNews.length} ${cityOnlyNews.length === 1 ? "registro climático sem bairro" : "registros climáticos sem bairro"}`;
+    const validity = top ? formatClimateValidity(top) : "";
 
-    // 1. Véu atmosférico suave sobre a cidade + emblema único clicável no centro (substitui pinos empilhados)
+    // 1. Véu atmosférico suave sobre a cidade + emblema único clicável no centro (quando há aviso INMET vigente)
     const center = state.cityGeo?.centro || state.cityMeta?.centro;
-    if (map && climateAlertLayer && center && Number.isFinite(Number(center.lat)) && Number.isFinite(Number(center.lng))) {
+    if (hasInmet && map && climateAlertLayer && center && Number.isFinite(Number(center.lat)) && Number.isFinite(Number(center.lng))) {
       const lat = Number(center.lat);
       const lng = Number(center.lng);
       const radius = estimateCityHaloRadiusMeters();
@@ -2794,7 +2899,7 @@
             <span class="climate-city-badge__ico">${topMeta.icon}</span>
             <span class="climate-city-badge__txt">
               <strong>INMET · ${escapeHtml(topSev.label)}</strong>
-              <small>${escapeHtml(cleanTitle || topMeta.label)}${extraCount > 0 ? ` · +${extraCount}` : ""}</small>
+              <small>${escapeHtml(cleanTitle || topMeta.label)}${sorted.length > 1 ? ` · +${sorted.length - 1}` : ""}</small>
             </span>
           </div>
         `,
@@ -2803,64 +2908,84 @@
       const badgeMarker = L.marker([lat, lng], { icon: badgeIcon, zIndexOffset: 185 }).addTo(climateAlertLayer);
       badgeMarker.on("click", () => {
         state.climateCardExpanded = !state.climateCardExpanded;
-        renderClimateCityVisuals(sorted, localizedCount);
+        renderClimateCityVisuals(sorted, localizedCount, cityOnlyNews);
       });
     }
 
-    // 2. Card flutuante oficial no topo-centro do mapa
+    // 2. Card flutuante oficial no topo-direito do mapa
     if (!el.mapClimateCard) return;
     const expanded = Boolean(state.climateCardExpanded);
-    const pointSummary =
-      localizedCount > 0
-        ? `Toda a cidade · ${localizedCount} ${localizedCount === 1 ? "ponto no mapa" : "pontos no mapa"}`
-        : "Abrange toda a cidade · sem pontos isolados";
+    const pointSummary = hasInmet
+      ? localizedCount > 0
+        ? `Toda a cidade · ${localizedCount} ${localizedCount === 1 ? "ponto no mapa" : "pontos no mapa"}${cityOnlyNews.length ? ` · +${cityOnlyNews.length} sem bairro` : ""}`
+        : cityOnlyNews.length
+        ? `Toda a cidade · +${cityOnlyNews.length} ${cityOnlyNews.length === 1 ? "registro sem bairro" : "registros sem bairro"}`
+        : "Abrange toda a cidade · sem pontos isolados"
+      : localizedCount > 0
+      ? `${localizedCount} ${localizedCount === 1 ? "ponto localizado" : "pontos localizados"} no mapa`
+      : "Sem bairro definido · fora do mapa";
     const toggleLabel = expanded
       ? "Fechar"
-      : extraCount > 0
-      ? `+${extraCount} ${extraCount === 1 ? "aviso" : "avisos"}`
-      : "Detalhes";
+      : hasInmet
+      ? extraCount > 0
+        ? `+${extraCount} ${extraCount === 1 ? "item" : "itens"}`
+        : "Detalhes"
+      : "Ver lista";
 
     el.mapClimateCard.style.setProperty("--sev-color", topSev.color);
     el.mapClimateCard.style.setProperty("--sev-bg", topSev.bg);
     el.mapClimateCard.classList.toggle("map-climate-card--below-banner", Boolean(state.selectedBairro));
     el.mapClimateCard.hidden = false;
 
+    const inmetItemsHtml = sorted
+      .map((al) => {
+        const sev = getInmetSeverity(al);
+        const val = formatClimateValidity(al);
+        const desc = (al.descricao || "").trim();
+        const shortDesc = desc.length > 180 ? `${desc.slice(0, 178).trim()}…` : desc;
+        const hi = state.cityCardHighlightId && state.cityCardHighlightId === al.id ? "is-highlighted" : "";
+        return `
+          <div class="map-climate-item ${hi}" data-city-card-id="${escapeHtml(al.id)}" style="--item-sev:${sev.color}">
+            <div class="map-climate-item__top">
+              <span class="map-climate-item__sev">${escapeHtml(sev.short)} · ${escapeHtml(sev.label)}</span>
+              ${val ? `<span class="map-climate-item__time">${escapeHtml(val)}</span>` : ""}
+            </div>
+            <div class="map-climate-item__title">${escapeHtml(al.titulo)}</div>
+            ${shortDesc ? `<p class="map-climate-item__desc">${escapeHtml(shortDesc)}</p>` : ""}
+            ${al.link ? `<a class="map-climate-item__link" href="${escapeHtml(al.link)}" target="_blank" rel="noopener noreferrer">Abrir aviso oficial no INMET ↗</a>` : ""}
+          </div>
+        `;
+      })
+      .join("");
+
+    const otherNewsHtml = cityOnlyNews.length
+      ? `${hasInmet ? `<div class="map-climate-card__section-label">Na cidade sem bairro (${cityOnlyNews.length})</div>` : ""}
+         ${cityOnlyNews.slice(0, 30).map((it) => buildCityCardItemHtml(it, "clima")).join("")}`
+      : "";
+
     const listHtml = expanded
       ? `
         <div class="map-climate-card__body">
-          ${sorted
-            .map((al) => {
-              const sev = getInmetSeverity(al);
-              const val = formatClimateValidity(al);
-              const desc = (al.descricao || "").trim();
-              const shortDesc = desc.length > 180 ? `${desc.slice(0, 178).trim()}…` : desc;
-              return `
-                <div class="map-climate-item" style="--item-sev:${sev.color}">
-                  <div class="map-climate-item__top">
-                    <span class="map-climate-item__sev">${escapeHtml(sev.short)} · ${escapeHtml(sev.label)}</span>
-                    ${val ? `<span class="map-climate-item__time">${escapeHtml(val)}</span>` : ""}
-                  </div>
-                  <div class="map-climate-item__title">${escapeHtml(al.titulo)}</div>
-                  ${shortDesc ? `<p class="map-climate-item__desc">${escapeHtml(shortDesc)}</p>` : ""}
-                  ${al.link ? `<a class="map-climate-item__link" href="${escapeHtml(al.link)}" target="_blank" rel="noopener noreferrer">Abrir aviso oficial no INMET ↗</a>` : ""}
-                </div>
-              `;
-            })
-            .join("")}
+          ${inmetItemsHtml}
+          ${otherNewsHtml}
           <div class="map-climate-card__foot">
-            <span>Fonte: INMET · área urbana inteira</span>
+            <span>${hasInmet ? "Fonte: INMET · área urbana inteira" : "Sem pino no centro para manter o mapa limpo"}</span>
             <button type="button" class="map-climate-card__wx-btn" id="climateCardOpenWxBtn">Ver previsão</button>
           </div>
         </div>
       `
       : "";
 
+    const kickerText = hasInmet
+      ? `INMET · ${topSev.label}${validity ? ` · ${validity}` : ""}`
+      : "Clima · Sem bairro definido";
+
     el.mapClimateCard.innerHTML = `
       <button type="button" class="map-climate-card__head" id="climateCardToggleBtn" aria-expanded="${expanded}">
         <span class="map-climate-card__ico">${topMeta.icon}</span>
         <span class="map-climate-card__main">
-          <span class="map-climate-card__kicker">INMET · ${escapeHtml(topSev.label)}${validity ? ` · ${escapeHtml(validity)}` : ""}</span>
-          <span class="map-climate-card__title">${escapeHtml(cleanTitle || top.titulo)}</span>
+          <span class="map-climate-card__kicker">${escapeHtml(kickerText)}</span>
+          <span class="map-climate-card__title">${escapeHtml(cleanTitle || top?.titulo || "")}</span>
           <span class="map-climate-card__sub">${escapeHtml(pointSummary)}</span>
         </span>
         <span class="map-climate-card__toggle">${escapeHtml(toggleLabel)}</span>
@@ -2875,11 +3000,13 @@
     }
     document.getElementById("climateCardToggleBtn")?.addEventListener("click", () => {
       state.climateCardExpanded = !state.climateCardExpanded;
-      renderClimateCityVisuals(sorted, localizedCount);
+      if (!state.climateCardExpanded) state.cityCardHighlightId = "";
+      renderClimateCityVisuals(sorted, localizedCount, cityOnlyNews);
     });
     document.getElementById("climateCardOpenWxBtn")?.addEventListener("click", () => {
       openWeatherModal();
     });
+    if (expanded) scrollHighlightedCityCardItem(el.mapClimateCard);
   }
 
   function renderRadarMapLayers() {
@@ -2887,7 +3014,7 @@
     clearRadarMapLayers();
     if (state.cityMeta?.overview) {
       hideClimateCard();
-      hideJobsCard();
+      hideCityCard();
       detachLiveTrafficTileLayer();
       if (neighborhoodLayer) neighborhoodLayer.clearLayers();
       if (selectedBairroLayer) selectedBairroLayer.clearLayers();
@@ -2907,21 +3034,16 @@
     const inmetAlerts = dom.kind === "clima"
       ? allItems.filter((it) => isCityWideClimateAlert(it) && (it.dataFim || it.data || "") >= todayIso)
       : [];
-    const unlocalizedJobs = dom.kind === "empregos" ? allItems.filter((it) => isUnlocalizedJob(it)) : [];
-    const pinItems =
-      dom.kind === "clima"
-        ? allItems.filter((it) => !isCityWideClimateAlert(it))
-        : dom.kind === "empregos"
-        ? allItems.filter((it) => !isUnlocalizedJob(it))
-        : allItems;
+    const cityOnlyItems = allItems.filter((it) => isCityLevelOnly(it));
+    const pinItems = allItems.filter((it) => !isCityWideClimateAlert(it) && !isCityLevelOnly(it));
 
     if (dom.kind === "clima" && !state.cityMeta?.national) {
-      renderClimateCityVisuals(inmetAlerts, pinItems.length);
-      hideJobsCard();
+      renderClimateCityVisuals(inmetAlerts, pinItems.length, cityOnlyItems);
+      hideCityCard();
     } else if (dom.kind === "empregos" && !state.cityMeta?.national) {
       hideClimateCard();
       const jobGroups = groupJobPins(pinItems);
-      renderJobsCityCard(unlocalizedJobs, pinItems.length, jobGroups.length);
+      renderCityUnlocalizedCard(cityOnlyItems, pinItems.length, jobGroups.length);
       if (!state.showPointsLayer) return;
 
       const hasSelBairro = Boolean(state.selectedBairro);
@@ -2954,7 +3076,7 @@
       return;
     } else {
       hideClimateCard();
-      hideJobsCard();
+      renderCityUnlocalizedCard(cityOnlyItems, pinItems.length, pinItems.length);
     }
 
     if (!state.showPointsLayer) return;
@@ -2962,11 +3084,10 @@
     const hasSelBairro = Boolean(state.selectedBairro);
     const isForward = FORWARD_KINDS.has(dom.kind);
 
-    // Only localized items become map pins; city-wide INMET alerts use the atmospheric halo + official alert card.
+    // Only localized items (rua, bairro, or area GeoJSON) become map pins; city-only items live in the right card.
     for (const it of pinItems) {
       const meta = getTypeMeta(it.kind, it.tipo);
-      const approxCls =
-        it.precisao === "rua" ? "" : it.precisao === "cidade" ? "radar-pin--approx radar-pin--cidade" : "radar-pin--approx";
+      const approxCls = it.precisao === "rua" ? "" : "radar-pin--approx";
       const liveCls = isForward
         ? isEventActiveNow(it) ? "radar-pin--active" : ""
         : isEventRecent(it) ? "radar-pin--recent" : "";
@@ -3012,7 +3133,7 @@
     const pts = [];
     if (preferPoints) {
       getReportItems()
-        .filter((it) => !isCityWideClimateAlert(it) && !isUnlocalizedJob(it))
+        .filter((it) => !isCityWideClimateAlert(it) && !isCityLevelOnly(it))
         .forEach((it) => pts.push([it.displayLat, it.displayLng]));
     }
     if (pts.length >= 2) {
@@ -3034,24 +3155,29 @@
   }
 
   function focusEventOnMap(kind, id) {
-    // Aviso oficial INMET (cidade inteira): abre o card oficial em vez de tentar focar um pino no centro
-    const climateItem = kind === "clima" ? (state.clima || []).find((x) => x.id === id) : null;
-    if (climateItem && isCityWideClimateAlert(climateItem)) {
+    const sourceList = getSourceByKind(kind) || [];
+    const item = sourceList.find((x) => x.id === id) || null;
+
+    // Aviso oficial INMET ou registro climático sem bairro: abre o card de Clima à direita destacando o item
+    if (item && kind === "clima" && (isCityWideClimateAlert(item) || isCityLevelOnly(item))) {
+      state.cityCardHighlightId = id;
       state.climateCardExpanded = true;
       if (kind !== state.activeDomainTab) setActiveDomain(kind);
       else refreshRadarViews();
       if (!isDesktop()) switchMobileTab("mapa");
-      const c = state.cityGeo?.centro || state.cityMeta?.centro;
-      if (map && c) {
-        markProgrammaticMove(700);
-        map.flyTo([Number(c.lat), Number(c.lng)], Math.min(Math.max(map.getZoom(), 11), 12), { duration: 0.45 });
+      if (isCityWideClimateAlert(item)) {
+        const c = state.cityGeo?.centro || state.cityMeta?.centro;
+        if (map && c) {
+          markProgrammaticMove(700);
+          map.flyTo([Number(c.lat), Number(c.lng)], Math.min(Math.max(map.getZoom(), 11), 12), { duration: 0.45 });
+        }
       }
       return;
     }
-    // Vaga sem endereço/bairro definido (consultoria, multi-unidade ou remota): abre o card flutuante de vagas da cidade
-    const jobItem = kind === "empregos" ? (state.empregos || []).find((x) => x.id === id) : null;
-    if (jobItem && isUnlocalizedJob(jobItem)) {
-      state.jobsCardExpanded = true;
+    // Qualquer ocorrência sem endereço/bairro definido (em qualquer camada): abre o card à direita e destaca
+    if (item && isCityLevelOnly(item)) {
+      state.cityCardHighlightId = id;
+      state.cityCardExpanded = true;
       if (kind !== state.activeDomainTab) setActiveDomain(kind);
       else refreshRadarViews();
       if (!isDesktop()) switchMobileTab("mapa");
@@ -3889,7 +4015,7 @@
             : "";
         const isInmet = isCityWideClimateAlert(item);
         const isJob = item.kind === "empregos";
-        const isJobCityOnly = isUnlocalizedJob(item);
+        const isCityOnly = isCityLevelOnly(item);
         const inmetSev = isInmet ? getInmetSeverity(item) : null;
         const originPill = isInmet
           ? `<span class="inmet-sev-tag" style="--item-sev:${inmetSev.color}">INMET · ${escapeHtml(inmetSev.label)}</span>`
@@ -3899,7 +4025,7 @@
         const icoBg = isInmet ? inmetSev.color : meta.color;
         const jobCompany = isJob ? item.extra?.empresa || item.localNome || "" : "";
         const jobLocText = isJob
-          ? [jobCompany ? (item.extra?.via_consultoria ? `Via ${jobCompany}` : jobCompany) : "", isJobCityOnly ? (item.extra?.modalidade === "remoto" ? "Remoto" : "Local a confirmar") : item.bairro || item.endereco]
+          ? [jobCompany ? (item.extra?.via_consultoria ? `Via ${jobCompany}` : jobCompany) : "", isCityOnly ? (item.extra?.modalidade === "remoto" ? "Remoto" : "Local a confirmar") : item.bairro || item.endereco]
               .filter(Boolean)
               .join(" · ")
           : "";
@@ -3918,8 +4044,10 @@
                 ${
                   isInmet
                     ? `<span class="news-row__loc">Toda a cidade${formatClimateValidity(item) ? ` · ${escapeHtml(formatClimateValidity(item))}` : ""}</span>`
-                    : isJob && isJobCityOnly
+                    : isJob && isCityOnly
                     ? `<span class="news-row__loc">${escapeHtml(jobLocText || "Local a confirmar")}</span>`
+                    : isCityOnly
+                    ? `<span class="news-row__loc">Sem bairro definido · ver no card</span>`
                     : isJob && !item.bairroNorm
                     ? `<span class="news-row__loc">${escapeHtml(jobLocText || locParts.join(" · ") || item.cidade)}</span>`
                     : (item.afetados || []).length > 1
@@ -4493,10 +4621,19 @@
 
     const dom = getActiveDomain();
     const isJob = dom.kind === "empregos";
-    const prec = { rua: 0, bairro: 0, cidade: 0 };
+    const prec = { rua: 0, bairro: 0 };
+    let cityCardCount = 0;
+    const todayIso = new Date().toISOString().slice(0, 10);
     for (const it of getReportItems({ ignoreBairro: true })) {
-      if (isCityWideClimateAlert(it) || isUnlocalizedJob(it)) continue;
-      prec[it.precisao in prec ? it.precisao : "bairro"]++;
+      if (isCityWideClimateAlert(it)) {
+        if ((it.dataFim || it.data || "") >= todayIso) cityCardCount++;
+        continue;
+      }
+      if (isCityLevelOnly(it)) {
+        cityCardCount++;
+        continue;
+      }
+      prec[it.precisao === "rua" ? "rua" : "bairro"]++;
     }
     el.mapLegend.hidden = false;
     el.mapLegend.innerHTML = `
@@ -4504,8 +4641,23 @@
       <ul class="map-legend__list">
         ${legendRow(legendPin(dom.color, dom.icon), isJob ? "Empresa" : "Local exato", isJob ? "Endereço físico da empresa contratante" : "Rua, endereço ou local citado na notícia", prec.rua)}
         ${legendRow(legendPin(dom.color, dom.icon, "radar-pin--approx"), "Bairro", isJob ? "Bairro citado na vaga" : "Ponto aproximado no bairro citado", prec.bairro)}
-        ${isJob ? "" : legendRow(legendPin(dom.color, dom.icon, "radar-pin--approx radar-pin--cidade"), "Cidade", "Sem bairro na notícia: pino próximo ao centro", prec.cidade)}
+        ${
+          cityCardCount > 0 && !state.cityMeta?.national
+            ? `<li class="map-legend__row">
+                <button type="button" class="map-legend__card-btn" id="legendCityCardBtn" title="Ver itens na cidade sem bairro definido no card à direita">
+                  <span class="map-legend__card-dot" style="background:${dom.color}"></span>
+                  <span>No card</span>
+                  <span class="map-legend__cnt">${cityCardCount}</span>
+                </button>
+              </li>`
+            : ""
+        }
       </ul>`;
+    document.getElementById("legendCityCardBtn")?.addEventListener("click", () => {
+      if (dom.kind === "clima") state.climateCardExpanded = !state.climateCardExpanded;
+      else state.cityCardExpanded = !state.cityCardExpanded;
+      renderRadarMapLayers();
+    });
   }
 
   function refreshRadarViews() {
@@ -4586,7 +4738,8 @@
 
     if (isCitySwitch) {
       state.climateCardExpanded = false;
-      state.jobsCardExpanded = false;
+      state.cityCardExpanded = false;
+      state.cityCardHighlightId = "";
       state.liveTrafficSlug = "";
       state.liveTrafficIncidents = [];
     }
@@ -4719,7 +4872,7 @@
         setMapLoading(true, `Carregando ${cityObj.nome}…`);
         clearRadarMapLayers();
         hideClimateCard();
-        hideJobsCard();
+        hideCityCard();
         refreshRadarViews();
 
         if (fit && map && hasImmediateCenter) {
