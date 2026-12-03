@@ -2802,7 +2802,9 @@
 
   function scrollHighlightedCityCardItem(container) {
     if (!container || !state.cityCardHighlightId) return;
-    const safeId = CSS.escape ? CSS.escape(state.cityCardHighlightId) : state.cityCardHighlightId.replace(/"/g, '\\"');
+    const safeId = window.CSS?.escape
+      ? window.CSS.escape(state.cityCardHighlightId)
+      : state.cityCardHighlightId.replace(/"/g, '\\"');
     const row = container.querySelector(`[data-city-card-id="${safeId}"]`);
     if (row) row.scrollIntoView({ block: "nearest", behavior: "smooth" });
   }
