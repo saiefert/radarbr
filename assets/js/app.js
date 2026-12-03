@@ -361,6 +361,16 @@
       icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5l7 2.8v5.2c0 4.5-3 8.2-7 9.2-4-1-7-4.7-7-9.2V6.3l7-2.8z"/><path d="M12 8.3v4.2"/><circle cx="12" cy="15.6" r="0.9" fill="currentColor" stroke="none"/></svg>`,
     },
     {
+      kind: "empregos", escopo: "emprego", label: "Empregos", noun: "vagas", color: "#0f766e", catalog: JOB_TYPES, fallback: "outro_emprego", pinCls: "radar-pin--emprego",
+      activeLabel: "Vaga ativa",
+      icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="8" width="16" height="11.5" rx="2"/><path d="M9 8V6a1.5 1.5 0 0 1 1.5-1.5h3A1.5 1.5 0 0 1 15 6v2"/><path d="M4 12.8h16"/></svg>`,
+    },
+    {
+      kind: "servicos", escopo: "servicos", label: "Serviços", noun: "avisos de serviço", color: "#1d4ed8", catalog: SERVICE_TYPES, fallback: "outro_servico", pinCls: "radar-pin--servico",
+      activeLabel: "Em andamento",
+      icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.7 6.3a4 4 0 0 0-5.3 5.2l-4.9 4.8a1.6 1.6 0 0 0 2.3 2.3l4.8-4.9a4 4 0 0 0 5.2-5.3l-2.4 2.4-2.1-.4-.4-2.1 2.8-2z"/></svg>`,
+    },
+    {
       kind: "transito", escopo: "transito", label: "Trânsito", noun: "registros de trânsito", color: "#b45309", catalog: TRAFFIC_TYPES, fallback: "outro", pinCls: "radar-pin--traffic",
       icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="3" width="8" height="18" rx="3"/><circle cx="12" cy="7.5" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="12" cy="16.5" r="1.3"/></svg>`,
     },
@@ -370,19 +380,9 @@
       icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7.5h16v3a1.5 1.5 0 0 0 0 3v3H4v-3a1.5 1.5 0 0 0 0-3v-3z"/><path d="M14.5 7.5v9" stroke-dasharray="1.6 2"/></svg>`,
     },
     {
-      kind: "servicos", escopo: "servicos", label: "Serviços", noun: "avisos de serviço", color: "#1d4ed8", catalog: SERVICE_TYPES, fallback: "outro_servico", pinCls: "radar-pin--servico",
-      activeLabel: "Em andamento",
-      icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.7 6.3a4 4 0 0 0-5.3 5.2l-4.9 4.8a1.6 1.6 0 0 0 2.3 2.3l4.8-4.9a4 4 0 0 0 5.2-5.3l-2.4 2.4-2.1-.4-.4-2.1 2.8-2z"/></svg>`,
-    },
-    {
       kind: "clima", escopo: "clima", label: "Clima", noun: "alertas", color: "#6d28d9", catalog: CLIMA_TYPES, fallback: "outro_clima", pinCls: "radar-pin--clima",
       activeLabel: "Alerta vigente",
       icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 15a4 4 0 0 1-.5-8 5 5 0 0 1 9.7 1.3A3.4 3.4 0 0 1 17 15H7z"/><path d="M9 18l-.8 2M12.5 18l-.8 2M16 18l-.8 2"/></svg>`,
-    },
-    {
-      kind: "empregos", escopo: "emprego", label: "Empregos", noun: "vagas", color: "#0f766e", catalog: JOB_TYPES, fallback: "outro_emprego", pinCls: "radar-pin--emprego",
-      activeLabel: "Vaga ativa",
-      icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="8" width="16" height="11.5" rx="2"/><path d="M9 8V6a1.5 1.5 0 0 1 1.5-1.5h3A1.5 1.5 0 0 1 15 6v2"/><path d="M4 12.8h16"/></svg>`,
     },
   ];
   const DOMAIN_BY_KIND = Object.fromEntries(DOMAINS.map((d) => [d.kind, d]));
