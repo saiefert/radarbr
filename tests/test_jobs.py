@@ -440,7 +440,9 @@ class GeocoderCostProtectionTests(unittest.TestCase):
         self.assertEqual(jobs.clean_company_display("Localiza&Co"), "Localiza")
 
         self.assertEqual(
-            jobs.extract_unit_hint("Atendente de Restaurante Ii ( Vila Santos Gomes - Campo Grande/ms)", "Campo Grande"),
+            jobs.extract_unit_hint(
+                "Atendente de Restaurante Ii ( Vila Santos Gomes - Campo Grande/ms)", "Campo Grande"
+            ),
             "Vila Santos Gomes",
         )
         self.assertEqual(

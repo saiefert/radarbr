@@ -1265,9 +1265,7 @@ def main() -> int:
             run_id = created[0].get("run_id")
 
     dedup_days = 35 if args.escopo == "evento" else 14
-    seen_links, fp_to_id, cluster_index = load_recent_dedup_state(
-        sb, target_slugs, days=dedup_days, escopo=args.escopo
-    )
+    seen_links, fp_to_id, cluster_index = load_recent_dedup_state(sb, target_slugs, days=dedup_days, escopo=args.escopo)
     classifier = LLMClassifier(
         groq_key=groq_key,
         gemini_key=gemini_key,
