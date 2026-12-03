@@ -463,7 +463,15 @@
     query: "",
     precisao: "todas",
     sort: "recente",
+
+    isLoading: false,
+    loadingLabel: "",
+    pendingDomains: new Set(),
   };
+
+  let loadSeq = 0;
+  let activeLoadAbort = null;
+  const SESSION_CACHE_PREFIX = "radarbr_sc_v1_";
 
   let map = null;
   let baseLayers = {};
@@ -555,6 +563,9 @@
     openLeftCount: document.getElementById("openLeftCount"),
 
     mapLegend: document.getElementById("mapLegend"),
+    mapProgress: document.getElementById("mapProgress"),
+    mapLoadingPill: document.getElementById("mapLoadingPill"),
+    mapLoadingText: document.getElementById("mapLoadingText"),
     weatherPill: document.getElementById("weatherPill"),
     weatherPillIco: document.getElementById("weatherPillIco"),
     weatherPillTemp: document.getElementById("weatherPillTemp"),
@@ -3486,18 +3497,83 @@
     }
   }
 
+  function readSessionCache(key, maxAgeMs) {
+    try {
+      const raw = sessionStorage.getItem(SESSION_CACHE_PREFIX + key);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed.ts !== "number") return null;
+      if (Date.now() - parsed.ts > maxAgeMs) return null;
+      return parsed.data;
+    } catch {
+      return null;
+    }
+  }
+
+  function writeSessionCache(key, data) {
+    try {
+      sessionStorage.setItem(SESSION_CACHE_PREFIX + key, JSON.stringify({ ts: Date.now(), data }));
+    } catch {
+      // Quota cheia ou modo privado: ignora cache silenciosamente
+    }
+  }
+
+  function setMapLoading(on, label = "") {
+    state.isLoading = Boolean(on);
+    state.loadingLabel = on ? label || "Carregando…" : "";
+    if (el.mapProgress) el.mapProgress.hidden = !state.isLoading;
+    if (el.mapLoadingPill) el.mapLoadingPill.hidden = !state.isLoading || !state.loadingLabel;
+    if (el.mapLoadingText && state.loadingLabel) el.mapLoadingText.textContent = state.loadingLabel;
+  }
+
+  function renderSkeletonRowsHtml(count = 6) {
+    let rows = "";
+    for (let i = 0; i < count; i++) {
+      rows += `
+        <div class="skeleton-row" aria-hidden="true">
+          <span class="skeleton-dot"></span>
+          <div class="skeleton-body">
+            <span class="skeleton-line skeleton-line--short"></span>
+            <span class="skeleton-line skeleton-line--title"></span>
+            <span class="skeleton-line skeleton-line--sub"></span>
+          </div>
+        </div>
+      `;
+    }
+    return `<div class="skeleton-list" role="status" aria-label="Carregando registros">${rows}</div>`;
+  }
+
+  function ingestDomainByKind(kind, json) {
+    if (kind === "crimes") ingestCrimes(json);
+    else if (kind === "eventos") ingestEvents(json);
+    else if (kind === "transito") ingestTraffic(json);
+    else ingestPeriodDomain(kind, json);
+  }
+
+  function clearLoadedCityFeeds() {
+    ingestCrimes(null);
+    ingestEvents(null);
+    ingestTraffic(null);
+    ingestPeriodDomain("servicos", null);
+    ingestPeriodDomain("clima", null);
+    ingestPeriodDomain("empregos", null);
+  }
+
   // Exclusive layer switcher: picking a layer shows ONLY that layer on the map, list and stats
   function buildDomainSwitcherHtml(countFor) {
+    const isOverview = Boolean(state.cityMeta?.overview);
     return `
       <div class="domain-pills" role="radiogroup" aria-label="Camada exibida no mapa">
         ${DOMAINS.map((d) => {
           const on = d.kind === state.activeDomainTab;
+          const isPending = !isOverview && state.pendingDomains.has(d.kind);
           const cnt = countFor(d.kind);
+          const cntLabel = isPending ? "…" : cnt.toLocaleString("pt-BR");
           return `
-            <button type="button" class="domain-pill ${on ? "is-active" : ""} ${cnt === 0 ? "is-empty" : ""}" data-domain-tab="${d.kind}" role="radio" aria-checked="${on}" style="--dom-color:${d.color}" title="Mostrar só ${escapeHtml(d.label)} no mapa">
+            <button type="button" class="domain-pill ${on ? "is-active" : ""} ${!isPending && cnt === 0 ? "is-empty" : ""} ${isPending ? "is-loading" : ""}" data-domain-tab="${d.kind}" role="radio" aria-checked="${on}" style="--dom-color:${d.color}" title="Mostrar só ${escapeHtml(d.label)} no mapa">
               <span class="domain-pill__ico">${d.icon}</span>
               <span class="domain-pill__label">${escapeHtml(d.label)}</span>
-              <span class="domain-pill__cnt">${cnt.toLocaleString("pt-BR")}</span>
+              <span class="domain-pill__cnt">${cntLabel}</span>
             </button>
           `;
         }).join("")}
@@ -3692,6 +3768,16 @@
     if (state.cityMeta?.overview) {
       const q = normalizeText(state.query);
       const dom = getActiveDomain();
+      if (state.isLoading && !state.overviewCities.length) {
+        el.feedDivider.innerHTML = `
+          <div class="feed-divider__count">
+            <strong>Carregando</strong>
+            <span>visão nacional…</span>
+          </div>
+        `;
+        el.reportList.innerHTML = renderSkeletonRowsHtml(7);
+        return;
+      }
       const list = (state.overviewCities || [])
         .filter((c) => getOverviewCount(c) > 0)
         .filter((c) => !q || normalizeText(`${c.nome} ${c.uf} ${c.regiao || ""}`).includes(q))
@@ -3763,6 +3849,10 @@
     });
 
     const totalRawInLayer = getSourceByKind(dom.kind).length;
+    if (totalRawInLayer === 0 && (state.isLoading || state.pendingDomains.has(dom.kind))) {
+      el.reportList.innerHTML = renderSkeletonRowsHtml(6);
+      return;
+    }
     if (totalRawInLayer === 0) {
       const cityLabel = state.cityMeta?.rotulo || "esta cidade";
       el.reportList.innerHTML = `
@@ -4462,9 +4552,9 @@
   }
 
   // ==================== CITY LOADING ====================
-  async function fetchJsonSafe(url) {
+  async function fetchJsonSafe(url, { signal } = {}) {
     try {
-      const r = await fetch(url, { cache: "no-cache" });
+      const r = await fetch(url, { cache: "no-cache", signal });
       return r.ok ? await r.json() : null;
     } catch {
       return null;
@@ -4483,7 +4573,18 @@
     const cityObj = state.cities.find((c) => c.slug === slug) || state.cities[0];
     if (!cityObj) return;
 
-    if (state.currentCitySlug !== cityObj.slug) {
+    const seq = ++loadSeq;
+    if (activeLoadAbort) {
+      try { activeLoadAbort.abort(); } catch {}
+    }
+    const controller = new AbortController();
+    activeLoadAbort = controller;
+    const { signal } = controller;
+
+    const prevSlug = state.currentCitySlug;
+    const isCitySwitch = prevSlug !== cityObj.slug;
+
+    if (isCitySwitch) {
       state.climateCardExpanded = false;
       state.jobsCardExpanded = false;
       state.liveTrafficSlug = "";
@@ -4504,28 +4605,22 @@
     }
     window.history.replaceState({}, "", nextUrl);
 
+    if (!map) initMap();
     el.refreshFeedBtn.classList.add("is-spinning");
 
     const qSlug = encodeURIComponent(cityObj.slug);
+    const reqDays = cityObj.overview
+      ? getRequestedOverviewDays()
+      : state.timeWindow === "90d" || state.timeWindow === "0"
+      ? 90
+      : 30;
+    state.loadedWindowDays = reqDays;
 
     try {
-      let cityGeo = null;
-      let crimesJson = null;
-      let eventsJson = null;
-      let trafficJson = null;
-      let servicosJson = null;
-      let climaJson = null;
-      let empregosJson = null;
-
-      const reqDays = cityObj.overview
-        ? getRequestedOverviewDays()
-        : state.timeWindow === "90d" || state.timeWindow === "0"
-        ? 90
-        : 30;
-      state.loadedWindowDays = reqDays;
-
+      // 1. VISÃO NACIONAL (BRASIL): mapa aparece na hora + cache instantâneo + revalidação fluida
       if (cityObj.overview) {
-        cityGeo = {
+        state.pendingDomains.clear();
+        state.cityGeo = {
           slug: cityObj.slug,
           nome: cityObj.nome,
           uf: cityObj.uf,
@@ -4533,57 +4628,126 @@
           zoom: cityObj.zoom,
           bairros: {},
         };
-        if (forceOverview || !state.overviewCities.length || state.overviewLoadedDays !== reqDays) {
-          const ov = await fetchJsonSafe(`${API_BASE}/api/overview?days=${reqDays}`);
-          state.overviewCities = Array.isArray(ov?.cidades) ? ov.cidades : [];
-          state.overviewUpdatedAt = ov?.atualizado_em || state.overviewUpdatedAt || "";
+        buildOfficialPolygonIndex(state.cityGeo);
+        clearLoadedCityFeeds();
+
+        if (fit && map) {
+          markProgrammaticMove(950);
+          map.flyTo([NATIONAL_OVERVIEW_CITY.centro.lat, NATIONAL_OVERVIEW_CITY.centro.lng], NATIONAL_OVERVIEW_CITY.zoom, {
+            duration: 0.45,
+          });
+        }
+
+        const cachedOv = !forceOverview ? readSessionCache(`overview_${reqDays}`, 5 * 60 * 1000) : null;
+        if (!state.overviewCities.length && Array.isArray(cachedOv?.cidades) && cachedOv.cidades.length) {
+          state.overviewCities = cachedOv.cidades;
+          state.overviewUpdatedAt = cachedOv.atualizado_em || state.overviewUpdatedAt || "";
           state.overviewLoadedDays = reqDays;
         }
-        crimesJson = null;
-        eventsJson = null;
-        trafficJson = null;
-      } else if (cityObj.national && state.usingApi) {
-        cityGeo = {
-          slug: cityObj.slug,
-          nome: cityObj.nome,
-          uf: cityObj.uf,
-          centro: cityObj.centro,
-          zoom: cityObj.zoom,
-          bairros: {},
-        };
-        crimesJson = await fetchJsonSafe(`${API_BASE}/api/pf?days=${reqDays}`);
-        eventsJson = null;
-        trafficJson = null;
-        state.activeDomainTab = "crimes";
-      } else {
-        const feedUrl = (escopo) => `${API_BASE}/api/feed?cidade=${qSlug}&escopo=${escopo}&days=${reqDays}`;
-        [cityGeo, crimesJson, eventsJson, trafficJson, servicosJson, climaJson, empregosJson] = await Promise.all([
-          fetchJsonSafe(`${API_BASE}/api/city-geo?cidade=${qSlug}`),
-          fetchJsonSafe(feedUrl("crime")),
-          fetchJsonSafe(feedUrl("evento")),
-          fetchJsonSafe(feedUrl("transito")),
-          fetchJsonSafe(feedUrl("servicos")),
-          fetchJsonSafe(feedUrl("clima")),
-          fetchJsonSafe(feedUrl("emprego")),
-        ]);
-      }
 
-      if (!cityObj.national && !cityObj.overview && !crimesJson && !eventsJson && !trafficJson && !servicosJson && !climaJson && !empregosJson) {
-        // Os dados vêm só do banco (API). Fora do ar: mantém o que já está na tela em vez de mostrar dado velho.
-        if (!map) initMap();
-        if (el.feedStatusText) el.feedStatusText.textContent = "Sem conexão com o banco";
-        showToast("Não foi possível carregar os dados agora. Tente de novo em instantes.");
+        const needsFetch = forceOverview || !state.overviewCities.length || state.overviewLoadedDays !== reqDays;
+        if (needsFetch) {
+          setMapLoading(true, "Carregando visão nacional…");
+          refreshRadarViews();
+          const ov = await fetchJsonSafe(`${API_BASE}/api/overview?days=${reqDays}`, { signal });
+          if (seq !== loadSeq) return;
+          if (Array.isArray(ov?.cidades)) {
+            state.overviewCities = ov.cidades;
+            state.overviewUpdatedAt = ov.atualizado_em || state.overviewUpdatedAt || "";
+            state.overviewLoadedDays = reqDays;
+            writeSessionCache(`overview_${reqDays}`, { cidades: ov.cidades, atualizado_em: state.overviewUpdatedAt });
+          }
+          setMapLoading(false);
+        } else {
+          setMapLoading(false);
+        }
+
+        refreshRadarViews();
+        loadWeather(cityObj);
+        loadLiveTraffic(cityObj, { force: forceOverview });
+        if (!silent) showToast(`${cityObj.rotulo || cityObj.nome} atualizado`);
         return;
       }
 
-      state.cityGeo = cityGeo;
-      buildOfficialPolygonIndex(cityGeo);
-      ingestCrimes(crimesJson);
-      ingestEvents(eventsJson);
-      ingestTraffic(trafficJson);
-      ingestPeriodDomain("servicos", servicosJson);
-      ingestPeriodDomain("clima", climaJson);
-      ingestPeriodDomain("empregos", empregosJson);
+      // 2. VISÃO NACIONAL POLÍCIA FEDERAL
+      if (cityObj.national && state.usingApi) {
+        state.pendingDomains.clear();
+        state.cityGeo = {
+          slug: cityObj.slug,
+          nome: cityObj.nome,
+          uf: cityObj.uf,
+          centro: cityObj.centro,
+          zoom: cityObj.zoom,
+          bairros: {},
+        };
+        buildOfficialPolygonIndex(state.cityGeo);
+        clearLoadedCityFeeds();
+        state.activeDomainTab = "crimes";
+        setMapLoading(true, "Carregando operações federais…");
+        refreshRadarViews();
+        if (fit) fitMapToCity(false);
+
+        const crimesJson = await fetchJsonSafe(`${API_BASE}/api/pf?days=${reqDays}`, { signal });
+        if (seq !== loadSeq) return;
+        ingestCrimes(crimesJson);
+        setMapLoading(false);
+        refreshRadarViews();
+        loadWeather(cityObj);
+        loadLiveTraffic(cityObj, { force: forceOverview });
+        if (!silent) showToast(`${cityObj.rotulo || cityObj.nome} atualizado`);
+        return;
+      }
+
+      // 3. CIDADE: voo imediato + Fase 1 (geo + camada ativa) -> Fase 2 (demais camadas em segundo plano)
+      const activeDom = getActiveDomain();
+      const feedUrl = (escopo) => `${API_BASE}/api/feed?cidade=${qSlug}&escopo=${escopo}&days=${reqDays}`;
+      const hasImmediateCenter =
+        cityObj.centro && Number.isFinite(Number(cityObj.centro.lat)) && Number.isFinite(Number(cityObj.centro.lng));
+
+      if (isCitySwitch) {
+        clearLoadedCityFeeds();
+        state.cityGeo = {
+          slug: cityObj.slug,
+          nome: cityObj.nome,
+          uf: cityObj.uf,
+          centro: cityObj.centro,
+          zoom: cityObj.zoom || 12,
+          bairros: {},
+        };
+        buildOfficialPolygonIndex(state.cityGeo);
+        state.pendingDomains = new Set(DOMAINS.map((d) => d.kind));
+        setMapLoading(true, `Carregando ${cityObj.nome}…`);
+        clearRadarMapLayers();
+        hideClimateCard();
+        hideJobsCard();
+        refreshRadarViews();
+
+        if (fit && map && hasImmediateCenter) {
+          markProgrammaticMove(1100);
+          map.flyTo([Number(cityObj.centro.lat), Number(cityObj.centro.lng)], cityObj.zoom || 12, {
+            duration: 0.45,
+          });
+        }
+      } else {
+        setMapLoading(true, `Atualizando ${cityObj.nome}…`);
+      }
+
+      // Fase 1: apenas city-geo + camada ativa (2 requisições em vez de bloquear nas 7)
+      const [cityGeo, activeJson] = await Promise.all([
+        fetchJsonSafe(`${API_BASE}/api/city-geo?cidade=${qSlug}`, { signal }),
+        fetchJsonSafe(feedUrl(activeDom.escopo), { signal }),
+      ]);
+      if (seq !== loadSeq) return;
+
+      if (cityGeo) {
+        state.cityGeo = cityGeo;
+        buildOfficialPolygonIndex(cityGeo);
+      }
+      if (activeJson) {
+        ingestDomainByKind(activeDom.kind, activeJson);
+      }
+      state.pendingDomains.delete(activeDom.kind);
+      setMapLoading(false);
 
       if (state.selectedBairro && !state.selectedBairroLabel) {
         const match = getAllLoadedItems()
@@ -4592,19 +4756,50 @@
         if (match) state.selectedBairroLabel = match.label;
       }
 
-      if (!map) initMap();
       refreshRadarViews();
-      if (fit) fitMapToCity(true);
+      if (fit && (!isCitySwitch || !hasImmediateCenter)) {
+        fitMapToCity(true);
+      }
       loadWeather(cityObj); // assíncrono: não atrasa o mapa
       loadLiveTraffic(cityObj, { force: forceOverview }); // assíncrono e só busca na aba Trânsito
+
+      // Fase 2: carrega as outras 5 camadas em segundo plano, atualizando cada pílula assim que chega
+      const otherDomains = DOMAINS.filter((d) => d.kind !== activeDom.kind);
+      let anySuccess = Boolean(activeJson);
+      const phase2Promises = otherDomains.map((dom) =>
+        fetchJsonSafe(feedUrl(dom.escopo), { signal }).then((json) => {
+          if (seq !== loadSeq) return;
+          if (json) {
+            anySuccess = true;
+            ingestDomainByKind(dom.kind, json);
+          }
+          state.pendingDomains.delete(dom.kind);
+          if (state.activeDomainTab === dom.kind) {
+            refreshRadarViews();
+          } else {
+            renderCategoryPanel();
+            updateStatusPills();
+          }
+        })
+      );
+
+      Promise.all(phase2Promises).then(() => {
+        if (seq !== loadSeq) return;
+        if (!anySuccess && !cityGeo) {
+          if (el.feedStatusText) el.feedStatusText.textContent = "Sem conexão com o banco";
+          showToast("Não foi possível carregar os dados agora. Tente de novo em instantes.");
+        }
+      });
+
       // Se abriu direto numa cidade (ex.: link ?cidade=), carrega os vizinhos em segundo plano
-      if (!cityObj.overview && !cityObj.national && !state.overviewCities.length && state.usingApi) {
+      if (!state.overviewCities.length && state.usingApi) {
         const ovDays = getRequestedOverviewDays();
         fetchJsonSafe(`${API_BASE}/api/overview?days=${ovDays}`).then((ov) => {
           if (Array.isArray(ov?.cidades) && ov.cidades.length) {
             state.overviewCities = ov.cidades;
             state.overviewUpdatedAt = ov.atualizado_em || state.overviewUpdatedAt || "";
             state.overviewLoadedDays = ovDays;
+            writeSessionCache(`overview_${ovDays}`, { cidades: ov.cidades, atualizado_em: state.overviewUpdatedAt });
             if (state.cityMeta && !state.cityMeta.overview && !state.cityMeta.national) {
               renderNationalOverviewLayer({ excludeSlug: state.currentCitySlug });
             }
@@ -4614,7 +4809,9 @@
 
       if (!silent) showToast(`${cityObj.rotulo || cityObj.nome} atualizado`);
     } finally {
-      setTimeout(() => el.refreshFeedBtn.classList.remove("is-spinning"), 240);
+      if (seq === loadSeq) {
+        setTimeout(() => el.refreshFeedBtn.classList.remove("is-spinning"), 240);
+      }
     }
   }
 
@@ -4795,19 +4992,64 @@
     switchLeftTab("feed");
     bindEvents();
 
+    // 1. Inicializa o mapa IMEDIATAMENTE (tiles do Brasil começam a renderizar no frame 0, sem tela branca)
+    const requestedSlug = (URL_PARAMS.get("cidade") || "").trim().toLowerCase();
+    const initialDays = getRequestedOverviewDays();
+    const cachedCities = readSessionCache("cities", 30 * 60 * 1000);
+    const cachedOverview = readSessionCache(`overview_${initialDays}`, 5 * 60 * 1000);
+
+    state.cities = Array.isArray(cachedCities) && cachedCities.length
+      ? sortCitiesByPopulation([NATIONAL_OVERVIEW_CITY, NATIONAL_PF_CITY, ...cachedCities])
+      : [NATIONAL_OVERVIEW_CITY, NATIONAL_PF_CITY];
+    state.cityMeta = NATIONAL_OVERVIEW_CITY;
+    initMap();
+
+    const hasCachedOverview = !requestedSlug && Array.isArray(cachedOverview?.cidades) && cachedOverview.cidades.length > 0;
+    if (hasCachedOverview) {
+      state.overviewCities = cachedOverview.cidades;
+      state.overviewUpdatedAt = cachedOverview.atualizado_em || "";
+      state.overviewLoadedDays = initialDays;
+      refreshRadarViews();
+    } else {
+      setMapLoading(true, requestedSlug ? "Carregando cidade…" : "Carregando visão nacional…");
+      refreshRadarViews();
+    }
+
     try {
-      const registry = await fetchJsonSafe(`${API_BASE}/api/cities`);
+      // 2. Dispara /api/cities e /api/overview EM PARALELO (em vez de esperar uma pela outra)
+      const citiesPromise = fetchJsonSafe(`${API_BASE}/api/cities`);
+      const overviewPromise = !requestedSlug
+        ? fetchJsonSafe(`${API_BASE}/api/overview?days=${initialDays}`).then((ov) => {
+            if (Array.isArray(ov?.cidades) && ov.cidades.length) {
+              state.overviewCities = ov.cidades;
+              state.overviewUpdatedAt = ov.atualizado_em || state.overviewUpdatedAt || "";
+              state.overviewLoadedDays = initialDays;
+              writeSessionCache(`overview_${initialDays}`, {
+                cidades: ov.cidades,
+                atualizado_em: state.overviewUpdatedAt,
+              });
+              // Pinta os anéis nacionais assim que o overview chega, mesmo antes de /api/cities terminar!
+              if (state.cityMeta?.overview) {
+                setMapLoading(false);
+                refreshRadarViews();
+              }
+            }
+            return ov;
+          })
+        : Promise.resolve(null);
+
+      const [registry] = await Promise.all([citiesPromise, overviewPromise]);
       state.usingApi = Boolean(registry && Array.isArray(registry.cidades) && registry.cidades.length);
       if (!state.usingApi) throw new Error("Não foi possível conectar ao banco de dados. Recarregue a página em instantes.");
       const localCities = (registry.cidades || []).filter((c) => c && c.ativa !== false);
       if (!localCities.length) throw new Error("Nenhuma cidade ativa encontrada");
-      state.cities = sortCitiesByPopulation(
-        [NATIONAL_OVERVIEW_CITY, NATIONAL_PF_CITY, ...localCities]
-      );
+      writeSessionCache("cities", localCities);
+      state.cities = sortCitiesByPopulation([NATIONAL_OVERVIEW_CITY, NATIONAL_PF_CITY, ...localCities]);
 
-      const requestedSlug = (URL_PARAMS.get("cidade") || "").trim().toLowerCase();
       if (requestedSlug && !state.cities.some((c) => c.slug === requestedSlug)) {
-        const probe = await fetchJsonSafe(`${API_BASE}/api/cities?q=${encodeURIComponent(requestedSlug.replace(/-/g, " ").replace(/\s+[a-z]{2}$/, ""))}&limit=20`);
+        const probe = await fetchJsonSafe(
+          `${API_BASE}/api/cities?q=${encodeURIComponent(requestedSlug.replace(/-/g, " ").replace(/\s+[a-z]{2}$/, ""))}&limit=20`
+        );
         const found = (probe?.cidades || []).find((c) => c.slug === requestedSlug);
         if (found) state.cities = sortCitiesByPopulation([...state.cities, found]);
       }
@@ -4816,7 +5058,12 @@
           ? requestedSlug
           : NATIONAL_OVERVIEW_CITY.slug;
 
-      await loadCityData(initialSlug, { silent: true, fit: true });
+      if (initialSlug === NATIONAL_OVERVIEW_CITY.slug && state.overviewCities.length && state.overviewLoadedDays === initialDays) {
+        setMapLoading(false);
+        refreshRadarViews();
+      } else {
+        await loadCityData(initialSlug, { silent: true, fit: true });
+      }
 
       setInterval(() => {
         if (!document.hidden) {
@@ -4825,6 +5072,7 @@
       }, AUTO_REFRESH_MS);
     } catch (err) {
       console.error(err);
+      setMapLoading(false);
       if (el.feedStatusText) el.feedStatusText.textContent = "Erro ao carregar dados";
       showToast(err.message);
     }

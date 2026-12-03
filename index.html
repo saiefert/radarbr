@@ -157,6 +157,13 @@
     <section class="map-stage" id="mapStage" aria-label="Mapa interativo de ocorrências urbanas">
       <div id="map" class="map-canvas"></div>
 
+      <!-- Subtle progressive loading indicators on map -->
+      <div class="map-progress" id="mapProgress" aria-hidden="true" hidden></div>
+      <div class="map-loading-pill" id="mapLoadingPill" role="status" aria-live="polite" hidden>
+        <span class="map-loading-pill__spinner" aria-hidden="true"></span>
+        <span id="mapLoadingText">Carregando mapa…</span>
+      </div>
+
       <!-- Floating pill on map to reopen left sidebar when collapsed (desktop) -->
       <button type="button" class="map-reopen-btn" id="openLeftPanelBtn" title="Abrir menu e notícias" aria-label="Abrir menu e notícias">
         <svg class="ico" viewBox="0 0 20 20" fill="none" aria-hidden="true">
