@@ -431,6 +431,40 @@ class GeocoderCostProtectionTests(unittest.TestCase):
         geo.google_calls_used = 1
         self.assertFalse(geo._can_call_google())
 
+    def test_unit_hints_from_parentheses_streets_hospitals_and_clean_names(self) -> None:
+        self.assertEqual(jobs.clean_company_display("McDonald's Restaurante - Arcos Dorados"), "McDonald's")
+        self.assertEqual(
+            jobs.clean_company_display("DaVita Tratamento Renal - Apoio Administrativo no Cuidado ao Paciente"),
+            "DaVita Tratamento Renal",
+        )
+        self.assertEqual(jobs.clean_company_display("Localiza&Co"), "Localiza")
+
+        self.assertEqual(
+            jobs.extract_unit_hint("Atendente de Restaurante Ii ( Vila Santos Gomes - Campo Grande/ms)", "Campo Grande"),
+            "Vila Santos Gomes",
+        )
+        self.assertEqual(
+            jobs.extract_unit_hint("Atendente de Restaurante ( Joquei Club - Campo Grande/ms)", "Campo Grande"),
+            "Joquei Club",
+        )
+        self.assertEqual(
+            jobs.extract_unit_hint("Gestor(a) de Unidade - Campo Grande/ms (rua Rui Barbosa)", "Campo Grande"),
+            "Rua Rui Barbosa",
+        )
+        self.assertEqual(
+            jobs.extract_unit_hint("Auxiliar Administrativo Atendimento Telefônico Hospital Proncor", "Campo Grande"),
+            "Hospital Proncor",
+        )
+        self.assertEqual(
+            jobs.extract_unit_hint("Açougueiro(a) - Loja Acrissul", "Campo Grande"),
+            "Loja Acrissul",
+        )
+        # Ruído entre parênteses (modalidade/escala) não deve virar hint de local
+        self.assertEqual(
+            jobs.extract_unit_hint("Atendente (Presencial - Campo Grande/ms)", "Campo Grande"),
+            "",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

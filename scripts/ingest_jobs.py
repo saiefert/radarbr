@@ -42,7 +42,7 @@ from collections import Counter
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
-from location_engine import find_neighborhood
+from location_engine import extract_address, find_neighborhood
 from radarbr_lib import (
     DEFAULT_USER_AGENT,
     JOB_TYPES,
@@ -317,12 +317,46 @@ _MULTI_BRANCH_PATTERNS = re.compile(
     re.IGNORECASE,
 )
 
-# Extrai unidade explícita citada no título (ex.: "loja Coronel Antonino", "Unidade Zona 01", "Shopping Catuaí")
+# Extrai unidade explícita citada no título/resumo (ex.: "loja Coronel Antonino", "Hospital Proncor", "Shopping Catuaí")
 _UNIT_HINT_RE = re.compile(
-    r"\b((?:loja|unidade|filial|shopping|park|plaza|mall|campus|posto|terminal)\s+[a-z0-9][a-z0-9\s]{1,36}?)"
+    r"\b((?:loja|unidade|filial|shopping|park|plaza|mall|campus|posto|terminal|hospital|clinica|"
+    r"supermercado|hipermercado|atacado|fabrica|agencia)\s+[a-z0-9à-ÿ][a-z0-9à-ÿ\s.]{1,38}?)"
     r"(?:\s*[-–/|,(]|$)",
     re.IGNORECASE,
 )
+
+# Palavras que NUNCA são nome de bairro/local dentro de parênteses "( ... - Cidade/UF )"
+_PAREN_LOC_NOISE = {
+    "presencial",
+    "hibrido",
+    "remoto",
+    "pcd",
+    "afirmativa",
+    "exclusiva",
+    "exclusivo",
+    "temporario",
+    "temporaria",
+    "efetivo",
+    "efetiva",
+    "aprendiz",
+    "estagio",
+    "estagiario",
+    "trainee",
+    "comercial",
+    "noturno",
+    "diurno",
+    "integral",
+    "meio periodo",
+    "12x36",
+    "6x1",
+    "5x2",
+    "clt",
+    "pj",
+    "vaga",
+    "vagas",
+    "urgente",
+    "imediato",
+}
 
 
 def classify_job_area(family: str | None, title: str = "") -> str:
@@ -433,10 +467,14 @@ def is_multi_branch_chain(company: str) -> bool:
 
 
 def clean_company_display(company: str) -> str:
-    """Remove sufixos de cidade/ruído do nome da empresa (ex.: 'Pague Menos | Vagas em Farmácias' -> 'Pague Menos')."""
+    """Remove sufixos de cidade/franquia/ruído do nome da empresa para exibir limpo e geocodificar melhor."""
     raw = re.sub(r"\s+", " ", (company or "")).strip(" -–|/")
     raw = re.sub(r"\s*\|\s*vagas.*$", "", raw, flags=re.IGNORECASE).strip()
     raw = re.sub(r"\s*[-–]\s*cia\.?\s+latino\s+americana\s+de\s+medicamentos.*$", "", raw, flags=re.IGNORECASE).strip()
+    raw = re.sub(r"\s*restaurante\s*[-–]\s*arcos\s+dorados.*$", "", raw, flags=re.IGNORECASE).strip()
+    raw = re.sub(r"\s*[-–]\s*arcos\s+dorados.*$", "", raw, flags=re.IGNORECASE).strip()
+    raw = re.sub(r"\s*[-–]\s*apoio\s+administrativo.*$", "", raw, flags=re.IGNORECASE).strip()
+    raw = re.sub(r"\blocaliza\s*&\s*co\b", "Localiza", raw, flags=re.IGNORECASE).strip()
     if (
         "," in raw
         and len(raw.split(",")) >= 2
@@ -593,25 +631,93 @@ _ROLE_PREFIX_WORDS = {
 }
 
 
-def extract_unit_hint(title: str, city_name: str = "") -> str:
-    """Extrai dica de unidade/loja/shopping citada no título (ex.: 'loja Coronel Antonino', 'Shopping Catuaí')."""
-    if not title:
+def _extract_paren_location_hint(text: str, city_name: str) -> str:
+    """Extrai bairro/região dentro de parênteses antes da cidade: ex. '( Vila Santos Gomes - Campo Grande/ms )'."""
+    if not text or not city_name:
         return ""
-    m = _UNIT_HINT_RE.search(title)
-    if not m:
-        return ""
-    hint = re.sub(r"\s+", " ", m.group(1)).strip(" -–/|,:.")
     city_norm = normalize_text(city_name)
-    hint_norm = normalize_text(hint)
-    if not hint_norm or len(hint_norm) < 5:
+    if not city_norm or len(city_norm) < 3:
         return ""
-    suffix = re.sub(r"^(loja|unidade|filial)\s+", "", hint_norm).strip()
-    # Evita capturar "loja Campo Grande" (apenas o nome da cidade) ou setores internos ("loja perecíveis")
-    if city_norm and suffix == city_norm:
-        return ""
-    if suffix and suffix.split()[0] in _NON_LOCATION_UNIT_WORDS:
-        return ""
-    return hint[:80]
+    for m in re.finditer(r"\(([^()]{3,90})\)", text):
+        inner = re.sub(r"\s+", " ", m.group(1)).strip(" -–/|,:.")
+        # Caso 1: "( Vila Santos Gomes - Campo Grande/ms )" ou "( Joquei Club / Campo Grande )"
+        parts = re.split(r"\s*[-–|,]\s*", inner, maxsplit=1)
+        if len(parts) < 2:
+            parts = re.split(r"\s*/\s*", inner, maxsplit=1)
+        if len(parts) < 2:
+            continue
+        left_raw, right_raw = parts[0].strip(" -–/|,:."), parts[1].strip(" -–/|,:.")
+        right_norm = normalize_text(right_raw)
+        if not re.match(rf"^{re.escape(city_norm)}(?:\s+[a-z]{{2}})?$", right_norm):
+            continue
+        cand_norm = normalize_text(left_raw)
+        if len(cand_norm) >= 3 and cand_norm != city_norm and cand_norm not in _PAREN_LOC_NOISE:
+            words = cand_norm.split()
+            if 1 <= len(words) <= 5 and not any(w in _ROLE_PREFIX_WORDS for w in words):
+                return (left_raw or cand_norm.title())[:80]
+    return ""
+
+
+_JOB_STREET_PREFIX_RE = re.compile(
+    r"\b(rua|avenida|av\.?|travessa|alameda|estrada|praça|praca|rodovia)\b",
+    re.IGNORECASE,
+)
+
+
+def extract_unit_hint(
+    title: str,
+    city_name: str = "",
+    summary: str = "",
+    nb_entries: list[tuple[str, str, float, float]] | None = None,
+) -> str:
+    """Extrai dica de unidade/loja/shopping/rua/bairro citada no título ou resumo.
+
+    Ordem de prioridade:
+      1. Unidade explícita ('Loja Acrissul', 'Hospital Proncor', 'Shopping Catuaí', 'Unidade Zona 01')
+      2. Logradouro citado ('Rua Rui Barbosa', 'Av. Afonso Pena')
+      3. Local entre parênteses antes da cidade ('( Vila Santos Gomes - Campo Grande/ms )')
+      4. Bairro oficial da cidade citado no título/resumo (quando `nb_entries` é fornecido)
+    """
+    city_norm = normalize_text(city_name)
+    for text in (title or "", summary or ""):
+        if not text:
+            continue
+        m = _UNIT_HINT_RE.search(text)
+        if m:
+            hint = re.sub(r"\s+", " ", m.group(1)).strip(" -–/|,:.")
+            hint_norm = normalize_text(hint)
+            if hint_norm and len(hint_norm) >= 5:
+                suffix = re.sub(r"^(loja|unidade|filial)\s+", "", hint_norm).strip()
+                if not (city_norm and suffix == city_norm) and not (
+                    suffix and suffix.split()[0] in _NON_LOCATION_UNIT_WORDS
+                ):
+                    return hint[:80]
+
+    norm_title = _JOB_STREET_PREFIX_RE.sub(lambda mm: mm.group(1).capitalize(), title or "")
+    norm_summary = _JOB_STREET_PREFIX_RE.sub(lambda mm: mm.group(1).capitalize(), summary or "")
+    street = extract_address(norm_title, norm_summary)
+    if street:
+        return street[:80]
+
+    for text in (title or "", summary or ""):
+        paren_hint = _extract_paren_location_hint(text, city_name)
+        if paren_hint:
+            return paren_hint
+
+    if nb_entries:
+        nb_hit = find_neighborhood(nb_entries, title or "", summary or "")
+        if nb_hit:
+            return str(nb_hit[0])[:80]
+
+    return ""
+
+
+def is_single_branch_eligible_city(city: dict[str, Any]) -> bool:
+    """Cidades menores (< 150 mil hab.) frequentemente têm só 1 unidade de redes (McDonald's, Assaí, Havan).
+    Nelas permitimos consulta `require_unique=True`: se houver 1 unidade real, pina; se houver 2+, vai para o card.
+    """
+    pop = int(city.get("populacao") or 0)
+    return 0 < pop < 150_000
 
 
 def extract_subsidiary_hint(title: str, city_name: str, company_display: str = "") -> str:
@@ -867,7 +973,16 @@ def build_job_occurrence(
     # A fonte pode marcar agências que o nome não denuncia (ex.: agente de estágio local)
     via_consultoria = bool(job.get("via_consultoria")) or is_recruiter_or_aggregator(company_raw)
     multi_unidade = (not via_consultoria) and is_multi_branch_chain(company_raw)
-    unit_hint = extract_unit_hint(title, city_nome)
+
+    # 1. Verifica bairro/unidade explícitos citados no título/resumo (custo zero: dicionário IBGE/CNEFE local)
+    # Ignora entradas genéricas que repetem o próprio nome da cidade/distrito-sede (ex.: "Maringá" em Maringá/PR)
+    geocoder.load_city_context(city_slug)
+    city_norm = normalize_text(city_nome)
+    ignored_nb = {city_norm, "sede", "distrito sede", "zona urbana", "area urbana", "centro urbano"}
+    nb_entries = [e for e in (geocoder._neighborhoods_by_city.get(city_slug) or []) if e[0] not in ignored_nb]
+
+    job_summary = str(job.get("description") or job.get("resumo") or "").strip()
+    unit_hint = extract_unit_hint(title, city_nome, job_summary, nb_entries if modalidade != "remoto" else None)
     subsidiary_hint = (
         extract_subsidiary_hint(title, city_nome, company_display)
         if not via_consultoria and not multi_unidade and modalidade != "remoto"
@@ -875,13 +990,7 @@ def build_job_occurrence(
     )
     matched_unit = ""
 
-    # 1. Verifica bairro explícito citado no título (custo zero: dicionário IBGE/CNEFE local)
-    # Ignora entradas genéricas que repetem o próprio nome da cidade/distrito-sede (ex.: "Maringá" em Maringá/PR)
-    geocoder.load_city_context(city_slug)
-    city_norm = normalize_text(city_nome)
-    ignored_nb = {city_norm, "sede", "distrito sede", "zona urbana", "area urbana", "centro urbano"}
-    nb_entries = [e for e in (geocoder._neighborhoods_by_city.get(city_slug) or []) if e[0] not in ignored_nb]
-    nb_match = find_neighborhood(nb_entries, title, unit_hint) if modalidade != "remoto" else None
+    nb_match = find_neighborhood(nb_entries, title, unit_hint, job_summary) if modalidade != "remoto" else None
     # Bairro informado pela fonte (campo do anúncio). Vem do cadastro do recrutador: vale para a empresa
     # local que contrata, nunca para consultoria/agência (escritório dela) nem rede multi-loja (sede, não a loja)
     bairro_fonte = str(job.get("bairro") or "").strip()
@@ -913,10 +1022,11 @@ def build_job_occurrence(
             geo_fonte = "manual"
             local_a_confirmar = True
     elif multi_unidade:
-        # Rede multi-loja (farmácias, varejo, bancos): só plota se citar unidade ou bairro
+        # Rede multi-loja (Opção A): plota se citar unidade/shopping/rua/bairro, ou em cidades menores
+        # se Google Places confirmar unidade única (`require_unique=True`). Caso contrário fica no card.
         geo_hit = None
-        if unit_hint or bairro_disp:
-            hint = unit_hint or bairro_disp
+        hint = unit_hint or bairro_disp
+        if hint or is_single_branch_eligible_city(city):
             memo_key = (city_slug, normalize_text(company_display), normalize_text(hint))
             if memo_key not in company_geo_memo:
                 company_geo_memo[memo_key] = geocoder.geocode_company(
@@ -928,6 +1038,10 @@ def build_job_occurrence(
             precisao = geo_hit["precisao"]
             geo_fonte = geo_hit["geo_fonte"]
             endereco = geo_hit.get("endereco", "")
+            if not bairro_disp and endereco:
+                addr_nb = find_neighborhood(nb_entries, endereco)
+                if addr_nb:
+                    bairro_disp = addr_nb[0]
         elif nb_match:
             lat, lng = round(float(nb_match[1]), 6), round(float(nb_match[2]), 6)
             precisao = "bairro"
@@ -1091,15 +1205,16 @@ def prioritize_and_geocode_companies(
             if via_consultoria:
                 continue
             multi_unidade = is_multi_branch_chain(company_raw)
-            unit_hint = extract_unit_hint(title, city_nome)
-            nb_match = find_neighborhood(nb_entries, title, unit_hint)
+            job_summary = str(job.get("description") or job.get("resumo") or "").strip()
+            unit_hint = extract_unit_hint(title, city_nome, job_summary, nb_entries)
+            nb_match = find_neighborhood(nb_entries, title, unit_hint, job_summary)
             bairro_fonte = str(job.get("bairro") or "").strip()
             if not nb_match and bairro_fonte and not multi_unidade:
                 nb_match = find_neighborhood(nb_entries, bairro_fonte)
             bairro_disp = nb_match[0] if nb_match else ""
             hint_eff = unit_hint or bairro_disp
 
-            if multi_unidade and not hint_eff:
+            if multi_unidade and not hint_eff and not is_single_branch_eligible_city(city):
                 continue
 
             subsidiary_hint = "" if multi_unidade else extract_subsidiary_hint(title, city_nome, company_display)

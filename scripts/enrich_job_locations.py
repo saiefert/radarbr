@@ -33,6 +33,7 @@ from ingest_jobs import (
     extract_unit_hint,
     is_multi_branch_chain,
     is_recruiter_or_aggregator,
+    is_single_branch_eligible_city,
 )
 from location_engine import find_neighborhood
 from radarbr_lib import (
@@ -87,7 +88,7 @@ def main() -> int:
         filters.append(f"uf=eq.{urllib.parse.quote(args.uf.strip().upper())}")
 
     rows = sb.get_all(
-        "/rest/v1/occurrences?select=id,city_slug,titulo,local_nome,bairro,endereco,precisao,extra_json&"
+        "/rest/v1/occurrences?select=id,city_slug,titulo,resumo,local_nome,bairro,endereco,precisao,extra_json&"
         + "&".join(filters),
         order="id",
     )
@@ -118,6 +119,7 @@ def main() -> int:
     # Agrupa vagas elegíveis por (city_slug, empresa/subsidiária, hint)
     groups: dict[tuple[str, str, str], dict[str, Any]] = {}
     skipped_reasons: Counter[str] = Counter()
+    nb_entries_by_city: dict[str, list[tuple[str, str, float, float]]] = {}
 
     for r in rows:
         city_slug = str(r.get("city_slug") or "")
@@ -137,13 +139,25 @@ def main() -> int:
             skipped_reasons["consultoria"] += 1
             continue
 
+        if city_slug not in nb_entries_by_city:
+            geocoder.load_city_context(city_slug)
+            c_norm = normalize_text(str(city["nome"]))
+            ignored_nb = {c_norm, "sede", "distrito sede", "zona urbana", "area urbana", "centro urbano"}
+            nb_entries_by_city[city_slug] = [
+                e for e in (geocoder._neighborhoods_by_city.get(city_slug) or []) if e[0] not in ignored_nb
+            ]
+        nb_entries = nb_entries_by_city[city_slug]
+
         title = str(r.get("titulo") or "")
+        resumo = str(r.get("resumo") or "")
         city_nome = str(city["nome"])
         multi = bool(extra.get("multi_unidade")) or is_multi_branch_chain(company_raw)
-        unit_hint = extract_unit_hint(title, city_nome)
+        unit_hint = extract_unit_hint(title, city_nome, resumo, nb_entries)
         bairro_atual = str(r.get("bairro") or "").strip()
-        hint_eff = unit_hint or bairro_atual
-        if multi and not hint_eff:
+        nb_match = find_neighborhood(nb_entries, title, unit_hint, resumo)
+        bairro_hint = bairro_atual or (nb_match[0] if nb_match else "")
+        hint_eff = unit_hint or bairro_hint
+        if multi and not hint_eff and not is_single_branch_eligible_city(city):
             skipped_reasons["multi_unidade"] += 1
             continue
 
@@ -161,10 +175,13 @@ def main() -> int:
                 "subsidiary": subsidiary,
                 "fallback_name": fallback_name,
                 "hint": hint_eff,
+                "nb_match": nb_match,
                 "rows": [r],
             }
         else:
             grp["rows"].append(r)
+            if not grp.get("nb_match") and nb_match:
+                grp["nb_match"] = nb_match
 
     ranked = sorted(
         groups.items(),
@@ -257,15 +274,24 @@ def main() -> int:
             geo_hit = memo[fb_key]
 
         if not geo_hit:
-            continue
+            nb_fb = info.get("nb_match")
+            if nb_fb:
+                # Mesmo sem achar o POI exato no Places/OSM, o bairro citado no título coloca a vaga no bairro real
+                geo_hit = {
+                    "lat": round(float(nb_fb[1]), 6),
+                    "lng": round(float(nb_fb[2]), 6),
+                    "precisao": "bairro",
+                    "geo_fonte": "ibge",
+                    "endereco": "",
+                }
+            else:
+                continue
 
         companies_resolved += 1
         endereco = str(geo_hit.get("endereco") or "")[:260]
-        city_norm = normalize_text(str(city["nome"]))
-        ignored_nb = {city_norm, "sede", "distrito sede", "zona urbana", "area urbana", "centro urbano"}
-        nb_entries = [e for e in (geocoder._neighborhoods_by_city.get(city_slug) or []) if e[0] not in ignored_nb]
+        nb_entries = nb_entries_by_city.get(city_slug) or []
         addr_nb = find_neighborhood(nb_entries, endereco) if endereco else None
-        inferred_bairro = addr_nb[0] if addr_nb else ""
+        inferred_bairro = (addr_nb[0] if addr_nb else "") or (info["nb_match"][0] if info.get("nb_match") else "")
 
         label = f"{matched_unit} ({company_display})" if matched_unit else company_display
         print(

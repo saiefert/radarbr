@@ -54,4 +54,8 @@ jobs:
               --max-osm-calls 300 \
               --max-geo-per-city 10 \
               --worker-name "gha-empregos-daily"
+            python scripts/enrich_job_locations.py \
+              --max-google-calls 60 \
+              --max-osm-calls 200 \
+              --worker-name "gha-empregos-enrich"
           fi
