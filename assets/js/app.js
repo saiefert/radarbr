@@ -450,7 +450,7 @@
     cityCardHighlightId: "",
     overviewCities: [],
     overviewUpdatedAt: "",
-    overviewLoadedDays: 0,
+    overviewLoadedKey: "",
     loadedWindowDays: 30,
 
     // Tempo (Open-Meteo): atual ao vivo + previsão gravada a cada 6h
@@ -5177,12 +5177,13 @@
     }
   }
 
-  function getRequestedOverviewDays() {
-    if (state.timeWindow === "6h" || state.timeWindow === "24h") return 1;
-    if (state.timeWindow === "3d") return 3;
-    if (state.timeWindow === "7d") return 7;
-    if (state.timeWindow === "30d") return 30;
-    return 90;
+  function getRequestedOverviewParams() {
+    if (state.timeWindow === "6h") return { days: 1, hours: 6, key: "6h", query: "days=1&hours=6" };
+    if (state.timeWindow === "24h") return { days: 1, hours: 0, key: "1d", query: "days=1" };
+    if (state.timeWindow === "3d") return { days: 3, hours: 0, key: "3d", query: "days=3" };
+    if (state.timeWindow === "7d") return { days: 7, hours: 0, key: "7d", query: "days=7" };
+    if (state.timeWindow === "30d") return { days: 30, hours: 0, key: "30d", query: "days=30" };
+    return { days: 90, hours: 0, key: "90d", query: "days=90" };
   }
 
   async function loadCityData(slug, { silent = false, fit = true, forceOverview = false } = {}) {
@@ -5226,8 +5227,9 @@
     el.refreshFeedBtn.classList.add("is-spinning");
 
     const qSlug = encodeURIComponent(cityObj.slug);
+    const ovReq = getRequestedOverviewParams();
     const reqDays = cityObj.overview
-      ? getRequestedOverviewDays()
+      ? ovReq.days
       : state.timeWindow === "90d" || state.timeWindow === "0"
       ? 90
       : 30;
@@ -5255,24 +5257,24 @@
           });
         }
 
-        const cachedOv = !forceOverview ? readSessionCache(`overview_${reqDays}`, 5 * 60 * 1000) : null;
-        if (!state.overviewCities.length && Array.isArray(cachedOv?.cidades) && cachedOv.cidades.length) {
+        const cachedOv = !forceOverview ? readSessionCache(`overview_${ovReq.key}`, 5 * 60 * 1000) : null;
+        if (state.overviewLoadedKey !== ovReq.key && Array.isArray(cachedOv?.cidades) && cachedOv.cidades.length) {
           state.overviewCities = cachedOv.cidades;
           state.overviewUpdatedAt = cachedOv.atualizado_em || state.overviewUpdatedAt || "";
-          state.overviewLoadedDays = reqDays;
+          state.overviewLoadedKey = ovReq.key;
         }
 
-        const needsFetch = forceOverview || !state.overviewCities.length || state.overviewLoadedDays !== reqDays;
+        const needsFetch = forceOverview || !state.overviewCities.length || state.overviewLoadedKey !== ovReq.key;
         if (needsFetch) {
           setMapLoading(true, "Carregando visão nacional…");
           refreshRadarViews();
-          const ov = await fetchJsonSafe(`${API_BASE}/api/overview?days=${reqDays}`, { signal });
+          const ov = await fetchJsonSafe(`${API_BASE}/api/overview?${ovReq.query}`, { signal });
           if (seq !== loadSeq) return;
           if (Array.isArray(ov?.cidades)) {
             state.overviewCities = ov.cidades;
             state.overviewUpdatedAt = ov.atualizado_em || state.overviewUpdatedAt || "";
-            state.overviewLoadedDays = reqDays;
-            writeSessionCache(`overview_${reqDays}`, { cidades: ov.cidades, atualizado_em: state.overviewUpdatedAt });
+            state.overviewLoadedKey = ovReq.key;
+            writeSessionCache(`overview_${ovReq.key}`, { cidades: ov.cidades, atualizado_em: state.overviewUpdatedAt });
           }
           setMapLoading(false);
         } else {
@@ -5411,13 +5413,13 @@
 
       // Se abriu direto numa cidade (ex.: link ?cidade=), carrega os vizinhos em segundo plano
       if (!state.overviewCities.length && state.usingApi) {
-        const ovDays = getRequestedOverviewDays();
-        fetchJsonSafe(`${API_BASE}/api/overview?days=${ovDays}`).then((ov) => {
+        const bgOv = getRequestedOverviewParams();
+        fetchJsonSafe(`${API_BASE}/api/overview?${bgOv.query}`).then((ov) => {
           if (Array.isArray(ov?.cidades) && ov.cidades.length) {
             state.overviewCities = ov.cidades;
             state.overviewUpdatedAt = ov.atualizado_em || state.overviewUpdatedAt || "";
-            state.overviewLoadedDays = ovDays;
-            writeSessionCache(`overview_${ovDays}`, { cidades: ov.cidades, atualizado_em: state.overviewUpdatedAt });
+            state.overviewLoadedKey = bgOv.key;
+            writeSessionCache(`overview_${bgOv.key}`, { cidades: ov.cidades, atualizado_em: state.overviewUpdatedAt });
             if (state.cityMeta && !state.cityMeta.overview && !state.cityMeta.national) {
               renderNationalOverviewLayer({ excludeSlug: state.currentCitySlug });
             }
@@ -5640,9 +5642,9 @@
 
     // 1. Inicializa o mapa IMEDIATAMENTE (tiles do Brasil começam a renderizar no frame 0, sem tela branca)
     const requestedSlug = (URL_PARAMS.get("cidade") || "").trim().toLowerCase();
-    const initialDays = getRequestedOverviewDays();
+    const initialOv = getRequestedOverviewParams();
     const cachedCities = readSessionCache("cities", 30 * 60 * 1000);
-    const cachedOverview = readSessionCache(`overview_${initialDays}`, 5 * 60 * 1000);
+    const cachedOverview = readSessionCache(`overview_${initialOv.key}`, 5 * 60 * 1000);
 
     state.cities = Array.isArray(cachedCities) && cachedCities.length
       ? sortCitiesByPopulation([NATIONAL_OVERVIEW_CITY, NATIONAL_PF_CITY, ...cachedCities])
@@ -5654,7 +5656,7 @@
     if (hasCachedOverview) {
       state.overviewCities = cachedOverview.cidades;
       state.overviewUpdatedAt = cachedOverview.atualizado_em || "";
-      state.overviewLoadedDays = initialDays;
+      state.overviewLoadedKey = initialOv.key;
       refreshRadarViews();
     } else {
       setMapLoading(true, requestedSlug ? "Carregando cidade…" : "Carregando visão nacional…");
@@ -5665,12 +5667,12 @@
       // 2. Dispara /api/cities e /api/overview EM PARALELO (em vez de esperar uma pela outra)
       const citiesPromise = fetchJsonSafe(`${API_BASE}/api/cities`);
       const overviewPromise = !requestedSlug
-        ? fetchJsonSafe(`${API_BASE}/api/overview?days=${initialDays}`).then((ov) => {
+        ? fetchJsonSafe(`${API_BASE}/api/overview?${initialOv.query}`).then((ov) => {
             if (Array.isArray(ov?.cidades) && ov.cidades.length) {
               state.overviewCities = ov.cidades;
               state.overviewUpdatedAt = ov.atualizado_em || state.overviewUpdatedAt || "";
-              state.overviewLoadedDays = initialDays;
-              writeSessionCache(`overview_${initialDays}`, {
+              state.overviewLoadedKey = initialOv.key;
+              writeSessionCache(`overview_${initialOv.key}`, {
                 cidades: ov.cidades,
                 atualizado_em: state.overviewUpdatedAt,
               });
@@ -5704,7 +5706,7 @@
           ? requestedSlug
           : NATIONAL_OVERVIEW_CITY.slug;
 
-      if (initialSlug === NATIONAL_OVERVIEW_CITY.slug && state.overviewCities.length && state.overviewLoadedDays === initialDays) {
+      if (initialSlug === NATIONAL_OVERVIEW_CITY.slug && state.overviewCities.length && state.overviewLoadedKey === initialOv.key) {
         setMapLoading(false);
         refreshRadarViews();
       } else {

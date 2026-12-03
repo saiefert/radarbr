@@ -474,11 +474,13 @@ $$;
 -- CREATE OR REPLACE quando o retorno muda, então removemos a versão anterior antes (idempotente).
 -- `tipos` = {"crime:homicidio": 3, "transito:colisao": 5, ...}: o mapa desenha o anel dividido por categoria.
 DROP FUNCTION IF EXISTS public.get_national_overview(INTEGER, TEXT, TEXT);
+DROP FUNCTION IF EXISTS public.get_national_overview(INTEGER, TEXT, TEXT, INTEGER);
 
 CREATE OR REPLACE FUNCTION public.get_national_overview(
   p_days INTEGER DEFAULT 30,
   p_escopo TEXT DEFAULT 'all',
-  p_uf TEXT DEFAULT NULL
+  p_uf TEXT DEFAULT NULL,
+  p_hours INTEGER DEFAULT NULL
 )
 RETURNS TABLE (
   city_slug   TEXT,
@@ -506,7 +508,12 @@ AS $$
     SELECT o.city_slug, o.escopo, o.tipo, COUNT(*)::INTEGER AS n
     FROM public.occurrences o
     JOIN public.cities c ON c.slug = o.city_slug
-    WHERE o.data_hora_utc >= NOW() - make_interval(days => GREATEST(1, LEAST(p_days, 90)))
+    WHERE o.data_hora_utc >= NOW() - (
+        CASE
+          WHEN p_hours IS NOT NULL AND p_hours > 0 THEN make_interval(hours => GREATEST(1, LEAST(p_hours, 2160)))
+          ELSE make_interval(days => GREATEST(1, LEAST(p_days, 90)))
+        END
+      )
       AND (o.escopo <> 'emprego' OR COALESCE(o.data_fim_local, (o.data_local + INTERVAL '14 days')::date) >= CURRENT_DATE)
       AND (p_escopo = 'all' OR o.escopo = p_escopo)
       AND (p_uf IS NULL OR p_uf = '' OR UPPER(c.uf) = UPPER(p_uf))
@@ -642,8 +649,8 @@ GRANT EXECUTE ON FUNCTION public.get_public_feed(TEXT, TEXT, INTEGER, INTEGER) T
 REVOKE ALL ON FUNCTION public.get_monthly_google_geo_calls() FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.get_monthly_google_geo_calls() TO service_role;
 
-REVOKE ALL ON FUNCTION public.get_national_overview(INTEGER, TEXT, TEXT) FROM PUBLIC, anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.get_national_overview(INTEGER, TEXT, TEXT) TO service_role;
+REVOKE ALL ON FUNCTION public.get_national_overview(INTEGER, TEXT, TEXT, INTEGER) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.get_national_overview(INTEGER, TEXT, TEXT, INTEGER) TO service_role;
 
 REVOKE ALL ON FUNCTION public.get_neighborhood_stats(TEXT, INTEGER, TEXT) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.get_neighborhood_stats(TEXT, INTEGER, TEXT) TO service_role;

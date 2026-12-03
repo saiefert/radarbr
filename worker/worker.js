@@ -536,20 +536,31 @@ async function handleFeed(request, env, ctx, url) {
 async function handleOverview(request, env, ctx, url) {
   const daysReq = Number(url.searchParams.get("days") || DEFAULT_PUBLIC_DAYS);
   const days = Number.isFinite(daysReq) ? Math.max(1, Math.min(Math.trunc(daysReq), MAX_PUBLIC_DAYS)) : DEFAULT_PUBLIC_DAYS;
+  const hoursRaw = url.searchParams.get("hours");
+  const hoursReq = hoursRaw !== null && hoursRaw !== "" ? Number(hoursRaw) : 0;
+  const hours = Number.isFinite(hoursReq) && hoursReq > 0 ? Math.max(1, Math.min(Math.trunc(hoursReq), MAX_PUBLIC_DAYS * 24)) : null;
   const escopoRaw = (url.searchParams.get("escopo") || "all").trim().toLowerCase();
   const escopo = ["all", "crime", "transito", "evento", "servicos", "clima", "emprego"].includes(escopoRaw) ? escopoRaw : "all";
   const uf = (url.searchParams.get("uf") || "").trim().toUpperCase().replace(/[^A-Z]/g, "").slice(0, 2);
 
   return withEdgeCache(request, ctx, 600, async () => {
+    const rpcBody = {
+      p_days: days,
+      p_escopo: escopo,
+      p_uf: uf || null,
+      ...(hours ? { p_hours: hours } : {}),
+    };
     const [rows, runs] = await Promise.all([
       sbFetch(env, "/rest/v1/rpc/get_national_overview", {
         method: "POST",
-        body: {
-          p_days: days,
-          p_escopo: escopo,
-          p_uf: uf || null,
-        },
-      }),
+        body: rpcBody,
+      }).catch(() =>
+        // Fallback se o banco ainda estiver com a assinatura antiga de 3 argumentos
+        sbFetch(env, "/rest/v1/rpc/get_national_overview", {
+          method: "POST",
+          body: { p_days: days, p_escopo: escopo, p_uf: uf || null },
+        })
+      ),
       sbFetch(
         env,
         "/rest/v1/ingestion_runs?select=finished_at,started_at&status=in.(ok,partial)&order=finished_at.desc.nullslast,started_at.desc&limit=1"
@@ -562,6 +573,7 @@ async function handleOverview(request, env, ctx, url) {
         ok: true,
         atualizado_em: lastRunIso,
         janela_dias: days,
+        ...(hours ? { janela_horas: hours } : {}),
         escopo,
         uf: uf || null,
         cidades: Array.isArray(rows) ? rows : [],
