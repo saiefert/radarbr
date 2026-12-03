@@ -593,6 +593,13 @@
     return window.innerWidth >= 860;
   }
 
+  function trackEvent(name, params = {}) {
+    if (typeof window.gtag !== "function") return;
+    try {
+      window.gtag("event", name, params);
+    } catch {}
+  }
+
   function escapeHtml(str) {
     return String(str ?? "")
       .replace(/&/g, "&amp;")
@@ -1436,6 +1443,7 @@
     else nextUrl.searchParams.set("camada", kind);
     window.history.replaceState({}, "", nextUrl);
     if (changed) {
+      trackEvent("switch_layer", { layer: kind, city_slug: state.currentCitySlug || "brasil" });
       refreshRadarViews();
       if (kind === "transito") loadLiveTraffic(state.cityMeta);
     }
@@ -1565,6 +1573,10 @@
 
     state.selectedBairro = bairroNorm;
     state.selectedBairroLabel = displayLabel || bairroNorm;
+    trackEvent("select_bairro", {
+      city_slug: state.currentCitySlug || "",
+      bairro: state.selectedBairroLabel,
+    });
     syncBairroUrlParam();
     refreshRadarViews();
 
@@ -3513,6 +3525,7 @@
     const cleanUf = String(uf || "").trim().toUpperCase();
     const targetUf = cleanUf && cleanUf !== "BR" && UF_META_FRONTEND[cleanUf] ? cleanUf : "";
     state.selectedUf = targetUf;
+    if (targetUf) trackEvent("select_uf", { uf: targetUf });
     state.selectedBairro = "";
     state.selectedBairroLabel = "";
     syncBairroUrlParam();
@@ -4987,6 +5000,7 @@
   function openWeatherModal() {
     if (!el.weatherModal) return;
     el.weatherModal.hidden = false;
+    trackEvent("open_weather", { city_slug: state.currentCitySlug || "" });
     renderWeatherModal();
   }
 
@@ -5326,6 +5340,11 @@
         cityObj.centro && Number.isFinite(Number(cityObj.centro.lat)) && Number.isFinite(Number(cityObj.centro.lng));
 
       if (isCitySwitch) {
+        trackEvent("open_city", {
+          city_slug: cityObj.slug,
+          city_name: cityObj.nome,
+          uf: cityObj.uf || "",
+        });
         clearLoadedCityFeeds();
         state.cityGeo = {
           slug: cityObj.slug,
@@ -5581,6 +5600,10 @@
     if (el.toggleBairrosBtn) {
       el.toggleBairrosBtn.addEventListener("click", () => {
         state.showBairrosLayer = !state.showBairrosLayer;
+        trackEvent("toggle_bairros_layer", {
+          city_slug: state.currentCitySlug || "",
+          enabled: state.showBairrosLayer,
+        });
         try { localStorage.setItem("radarbr_bairros_layer", state.showBairrosLayer ? "1" : "0"); } catch {}
         syncMapToggleButtons();
         renderNeighborhoodMapLayers();
@@ -5606,6 +5629,28 @@
     if (el.weatherPill) el.weatherPill.addEventListener("click", openWeatherModal);
     if (el.weatherModalClose) el.weatherModalClose.addEventListener("click", closeWeatherModal);
     if (el.weatherModalBackdrop) el.weatherModalBackdrop.addEventListener("click", closeWeatherModal);
+
+    // Analytics: rastreia cliques em links externos (vagas, matérias, Google Maps, Street View, Waze)
+    document.addEventListener("click", (e) => {
+      const link = e.target.closest(
+        "a.news-row__ext, a.map-climate-item__link, a.job-company-popup__link, .event-popup__source a, a.map-ext-link, a.waze-link"
+      );
+      if (!link) return;
+      const linkType = link.classList.contains("waze-link")
+        ? "waze"
+        : link.classList.contains("map-ext-link--street")
+        ? "street_view"
+        : link.classList.contains("map-ext-link--maps")
+        ? "google_maps"
+        : state.activeDomainTab === "empregos"
+        ? "job"
+        : "news";
+      trackEvent("click_outbound", {
+        link_type: linkType,
+        layer: state.activeDomainTab,
+        city_slug: state.currentCitySlug || "brasil",
+      });
+    });
 
     window.addEventListener("keydown", (e) => {
       if (e.key === "Escape") {
