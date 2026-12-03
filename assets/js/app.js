@@ -386,8 +386,9 @@
     },
   ];
   const DOMAIN_BY_KIND = Object.fromEntries(DOMAINS.map((d) => [d.kind, d]));
-  // Items in these domains have a start/end period (agenda, scheduled outage, alert validity, job validity)
-  const FORWARD_KINDS = new Set(["eventos", "servicos", "clima", "empregos"]);
+  // Items in these domains have a start/end period (agenda, scheduled outage, alert validity).
+  // Empregos uses data_fim only as internal expiry TTL; date filtering follows publication date.
+  const FORWARD_KINDS = new Set(["eventos", "servicos", "clima"]);
 
   const GRAVIDADE_LABELS = { fatal: "Fatal", grave: "Grave", leve: "Leve", sem_vitimas: "Sem vítimas" };
 
@@ -1434,7 +1435,7 @@
     if (state.timeWindow === "custom") {
       if (!state.dateFrom && !state.dateTo) return true;
       if (!item.data) return false;
-      const itemEnd = item.dataFim || item.data;
+      const itemEnd = FORWARD_KINDS.has(item.kind) ? (item.dataFim || item.data) : item.data;
       if (state.dateFrom && itemEnd < state.dateFrom) return false;
       if (state.dateTo && item.data > state.dateTo) return false;
       return true;
@@ -1677,6 +1678,37 @@
         renderNationalOverviewLayer({ excludeSlug: state.currentCitySlug });
       }
       scheduleViewportCitySync();
+    });
+    map.on("popupopen", (e) => centerMapOnPopup(e.popup));
+  }
+
+  const POPUP_OPTIONS = { autoPan: false };
+
+  function centerMapOnPopup(popup) {
+    if (!map || !popup) return;
+    const latLng = popup.getLatLng?.();
+    if (!latLng) return;
+
+    requestAnimationFrame(() => {
+      if (!map || !popup.isOpen?.()) return;
+      const mapSize = map.getSize();
+      if (!mapSize || mapSize.y <= 0) return;
+
+      const popupEl = popup.getElement?.();
+      const popupH = popupEl ? popupEl.offsetHeight : 220;
+      const mobile = !isDesktop();
+      // O balão abre acima do pino: desloca o centro para cima para centralizar pino + balão na área livre
+      const topSafe = mobile ? 56 : 52;
+      const bottomSafe = mobile ? 44 : 52;
+      const freeCenterBias = (topSafe - bottomSafe) * 0.5;
+      const maxOffset = Math.max(40, mapSize.y * 0.36);
+      const yOffset = Math.min((popupH + 18) * 0.5 + freeCenterBias, maxOffset);
+
+      const zoom = map.getZoom();
+      const pinPx = map.project(latLng, zoom);
+      const targetLatLng = map.unproject(L.point(pinPx.x, pinPx.y - yOffset), zoom);
+      markProgrammaticMove(600);
+      map.panTo(targetLatLng, { animate: true, duration: 0.35, easeLinearity: 0.25 });
     });
   }
 
@@ -2259,7 +2291,7 @@
     const isForward = FORWARD_KINDS.has(item.kind);
     const meta = getTypeMeta(item.kind, item.tipo);
     const recent = !isForward && isEventRecent(item);
-    const activeNow = isForward && !isJob && isEventActiveNow(item);
+    const activeNow = isForward && isEventActiveNow(item);
     const activeLabel = getDomain(item.kind).activeLabel || "Agora";
     const cityTag = state.cityMeta?.national && item.cidade ? `${item.cidade}${item.uf ? `/${item.uf}` : ""}` : "";
     const locParts = [cityTag, item.localNome, item.bairro, item.endereco].filter(Boolean);
@@ -2486,7 +2518,7 @@
             opacity: 0.85,
             lineCap: "round",
           }).addTo(liveTrafficIncidentLayer);
-          line.bindPopup(() => createLiveTrafficPopupHtml(inc));
+          line.bindPopup(() => createLiveTrafficPopupHtml(inc), POPUP_OPTIONS);
         }
       }
       const icon = L.divIcon({
@@ -2498,7 +2530,7 @@
         icon,
         zIndexOffset: 280,
       }).addTo(liveTrafficIncidentLayer);
-      marker.bindPopup(() => createLiveTrafficPopupHtml(inc));
+      marker.bindPopup(() => createLiveTrafficPopupHtml(inc), POPUP_OPTIONS);
     }
   }
 
@@ -2903,7 +2935,7 @@
           icon,
           zIndexOffset: outsideCls ? 130 : isCluster ? 320 : 250,
         }).addTo(pointLayer);
-        marker.bindPopup(() => (isCluster ? createCompanyJobsPopupHtml(group) : createEventPopupHtml(first)));
+        marker.bindPopup(() => (isCluster ? createCompanyJobsPopupHtml(group) : createEventPopupHtml(first)), POPUP_OPTIONS);
         for (const it of group.items) {
           pointMarkers.set(it.id, { marker, item: it });
         }
@@ -2950,7 +2982,7 @@
         icon,
         zIndexOffset: outsideCls ? 130 : liveCls ? 350 : 240,
       }).addTo(pointLayer);
-      marker.bindPopup(() => createEventPopupHtml(it));
+      marker.bindPopup(() => createEventPopupHtml(it), POPUP_OPTIONS);
       pointMarkers.set(it.id, { marker, item: it });
     }
   }
@@ -3024,8 +3056,9 @@
     }
     if (!target) return;
     if (!isDesktop()) switchMobileTab("mapa");
+    markProgrammaticMove(950);
     map.flyTo([target.item.displayLat, target.item.displayLng], Math.max(map.getZoom(), 15), { duration: 0.45 });
-    setTimeout(() => target.marker.openPopup(), 420);
+    setTimeout(() => target.marker.openPopup(), 460);
   }
 
   // ==================== UNIFIED SEARCH (cidade, bairro, ocorrência) ====================

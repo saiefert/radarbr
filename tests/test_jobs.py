@@ -246,6 +246,149 @@ class JobsGeolocationPolicyTests(unittest.TestCase):
         # 3 vagas na mesma empresa -> apenas 1 chamada ao geocodificador
         self.assertEqual(len(geo.company_queries), 1)
 
+    def test_subsidiary_prefix_in_title_geocodes_plant_first_with_parent_fallback(self) -> None:
+        botucatu = {
+            "slug": "botucatu-sp",
+            "nome": "Botucatu",
+            "uf": "SP",
+            "lat": -22.8858,
+            "lng": -48.445,
+            "timezone": "America/Sao_Paulo",
+        }
+        geo = FakeGeocoder(
+            [],
+            company_hits={
+                "tecglass": {
+                    "lat": -22.899,
+                    "lng": -48.472,
+                    "precisao": "rua",
+                    "geo_fonte": "google",
+                    "endereco": "Rod. Alcides Soares, km 2 - Botucatu, SP",
+                },
+                "grupo caio": {
+                    "lat": -22.871,
+                    "lng": -48.461,
+                    "precisao": "rua",
+                    "geo_fonte": "google",
+                    "endereco": "Rod. Marechal Rondon, km 252 - Botucatu, SP",
+                },
+            },
+        )
+        geo._neighborhoods_by_city["botucatu-sp"] = []
+        memo: dict = {}
+
+        # Tecglass encontrada diretamente -> ganha o endereço próprio da fábrica
+        occ_tec = jobs.build_job_occurrence(
+            {
+                "id": 12890664,
+                "title": "Tecglass Botucatu - Ajudante de Produção",
+                "company": "Grupo Caio",
+                "location": "Botucatu, SP",
+                "uf": "SP",
+                "work_model": "presencial",
+                "family": "industria",
+                "url": "https://grupocaio.gupy.io/jobs/12890664",
+            },
+            botucatu,
+            geo,
+            memo,
+            date(2026, 12, 2),
+        )
+        assert occ_tec is not None
+        self.assertEqual(occ_tec["precisao"], "rua")
+        self.assertEqual(occ_tec["endereco"], "Rod. Alcides Soares, km 2 - Botucatu, SP")
+        self.assertEqual(occ_tec["local_nome"], "Tecglass (Grupo Caio)")
+        self.assertEqual(occ_tec["extra_json"]["unidade"], "Tecglass")
+
+        # Subsidiária sem hit -> faz fallback para a empresa-mãe (Grupo Caio)
+        occ_fb = jobs.build_job_occurrence(
+            {
+                "id": 12962424,
+                "title": "Fiberbus Botucatu - Analista da Qualidade Jr.",
+                "company": "Grupo Caio",
+                "location": "Botucatu, SP",
+                "uf": "SP",
+                "work_model": "presencial",
+                "family": "industria",
+                "url": "https://grupocaio.gupy.io/jobs/12962424",
+            },
+            botucatu,
+            geo,
+            memo,
+            date(2026, 12, 2),
+        )
+        assert occ_fb is not None
+        self.assertEqual(occ_fb["precisao"], "rua")
+        self.assertEqual(occ_fb["endereco"], "Rod. Marechal Rondon, km 252 - Botucatu, SP")
+
+        # Prefixo de cargo ou igual à empresa não vira subsidiária
+        self.assertEqual(jobs.extract_subsidiary_hint("Vendedor Botucatu - Loja Centro", "Botucatu", "Acme"), "")
+        self.assertEqual(
+            jobs.extract_subsidiary_hint("Caio Botucatu - Assistente Social", "Botucatu", "Grupo Caio"), ""
+        )
+        self.assertEqual(jobs.extract_unit_hint("Repositor Loja Perecíveis - Botucatu", "Botucatu"), "")
+
+    def test_global_prioritization_geocodes_high_volume_interior_before_single_job_capital(self) -> None:
+        sp = {
+            "slug": "sao-paulo-sp",
+            "nome": "São Paulo",
+            "uf": "SP",
+            "capital": True,
+            "populacao": 11450000,
+            "lat": -23.55,
+            "lng": -46.63,
+        }
+        botucatu = {
+            "slug": "botucatu-sp",
+            "nome": "Botucatu",
+            "uf": "SP",
+            "capital": False,
+            "populacao": 145000,
+            "lat": -22.88,
+            "lng": -48.44,
+        }
+        geo = FakeGeocoder(
+            [],
+            company_hits={
+                "grupo caio": {
+                    "lat": -22.871,
+                    "lng": -48.461,
+                    "precisao": "rua",
+                    "geo_fonte": "google",
+                    "endereco": "Rod. Marechal Rondon",
+                },
+                "padaria pequena": {
+                    "lat": -23.551,
+                    "lng": -46.631,
+                    "precisao": "rua",
+                    "geo_fonte": "google",
+                    "endereco": "Rua A",
+                },
+            },
+        )
+        geo._neighborhoods_by_city["sao-paulo-sp"] = []
+        geo._neighborhoods_by_city["botucatu-sp"] = []
+        geo.enable_osm = True
+        geo.max_osm_calls_per_run = 1  # orçamento para apenas 1 empresa
+
+        def fake_geocode(city, company_name, unit_hint="", allow_external=True):
+            if not allow_external:
+                return None
+            geo.osm_calls_used += 1
+            geo.company_queries.append((city["slug"], company_name))
+            return geo._company_hits.get(normalize_text(company_name))
+
+        geo.geocode_company = fake_geocode
+        memo: dict = {}
+        sp_jobs = [{"id": 1, "title": "Atendente", "company": "Padaria Pequena", "work_model": "presencial"}]
+        bot_jobs = [
+            {"id": i, "title": "Analista", "company": "Grupo Caio", "work_model": "presencial"} for i in range(10, 15)
+        ]
+        attempted = jobs.prioritize_and_geocode_companies([(sp, sp_jobs), (botucatu, bot_jobs)], geo, memo)
+        self.assertEqual(attempted, 1)
+        # Mesmo com SP sendo capital e vindo antes na lista, Grupo Caio (5 vagas) vence Padaria Pequena (1 vaga)
+        self.assertEqual(geo.company_queries, [("botucatu-sp", "Grupo Caio")])
+
 
 class GeocoderCostProtectionTests(unittest.TestCase):
     def test_company_name_matches_rejects_unrelated_places(self) -> None:

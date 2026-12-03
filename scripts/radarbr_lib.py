@@ -2461,6 +2461,26 @@ class LayeredGeocoder:
                 return "multi_branch", None
         return "ok", matching[0]
 
+    def _company_cache_key(self, city_slug: str, company_name: str, unit_hint: str = "") -> tuple[str, str]:
+        company_clean = re.sub(r"\s+", " ", company_name or "").strip()
+        unit_clean = re.sub(r"\s+", " ", unit_hint or "").strip()
+        query_norm = f"{city_slug}|empresa|{normalize_text(company_clean)}|{normalize_text(unit_clean)}"
+        query_hash = hashlib.sha256(query_norm.encode("utf-8")).hexdigest()
+        return query_norm, query_hash
+
+    def has_cached_company(self, city_slug: str, company_name: str, unit_hint: str = "") -> bool:
+        """Indica se a empresa já tem entrada positiva ou negativa válida no cache."""
+        if not city_slug or not (company_name or "").strip():
+            return True
+        self.load_city_context(city_slug)
+        _, query_hash = self._company_cache_key(city_slug, company_name, unit_hint)
+        hit = self._cache_mem.get(query_hash)
+        if not hit:
+            return False
+        if str(hit.get("location_type") or "") in _NEGATIVE_CACHE_TYPES:
+            return _is_negative_cache_fresh(hit)
+        return True
+
     def geocode_company(
         self,
         city: dict[str, Any],
@@ -2481,8 +2501,7 @@ class LayeredGeocoder:
         city_slug = city["slug"]
         self.load_city_context(city_slug)
 
-        query_norm = f"{city_slug}|empresa|{normalize_text(company_clean)}|{normalize_text(unit_clean)}"
-        query_hash = hashlib.sha256(query_norm.encode("utf-8")).hexdigest()
+        query_norm, query_hash = self._company_cache_key(city_slug, company_clean, unit_clean)
 
         # 1. Cache (positivo ou negativo)
         if query_hash in self._cache_mem:

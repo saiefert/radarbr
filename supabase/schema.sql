@@ -459,7 +459,9 @@ AS $$
         OR o.data_hora_utc >= NOW() - make_interval(days => GREATEST(1, LEAST(p_days, 90)))
       ))
       OR
-      (p_escopo = 'emprego' AND COALESCE(o.data_fim_local, (o.data_local + INTERVAL '14 days')::date) >= CURRENT_DATE)
+      (p_escopo = 'emprego'
+        AND COALESCE(o.data_fim_local, (o.data_local + INTERVAL '14 days')::date) >= CURRENT_DATE
+        AND o.data_hora_utc >= NOW() - make_interval(days => GREATEST(1, LEAST(p_days, 90))))
     )
   ORDER BY
     CASE WHEN p_escopo = 'evento' THEN 0 ELSE 1 END,
@@ -504,10 +506,8 @@ AS $$
     SELECT o.city_slug, o.escopo, o.tipo, COUNT(*)::INTEGER AS n
     FROM public.occurrences o
     JOIN public.cities c ON c.slug = o.city_slug
-    WHERE (
-        (o.escopo <> 'emprego' AND o.data_hora_utc >= NOW() - make_interval(days => GREATEST(1, LEAST(p_days, 90))))
-        OR (o.escopo = 'emprego' AND COALESCE(o.data_fim_local, (o.data_local + INTERVAL '14 days')::date) >= CURRENT_DATE)
-      )
+    WHERE o.data_hora_utc >= NOW() - make_interval(days => GREATEST(1, LEAST(p_days, 90)))
+      AND (o.escopo <> 'emprego' OR COALESCE(o.data_fim_local, (o.data_local + INTERVAL '14 days')::date) >= CURRENT_DATE)
       AND (p_escopo = 'all' OR o.escopo = p_escopo)
       AND (p_uf IS NULL OR p_uf = '' OR UPPER(c.uf) = UPPER(p_uf))
     GROUP BY o.city_slug, o.escopo, o.tipo
@@ -571,10 +571,8 @@ AS $$
   FROM public.occurrences o
   WHERE o.city_slug = p_city_slug
     AND o.bairro <> ''
-    AND (
-      (o.escopo <> 'emprego' AND o.data_hora_utc >= NOW() - make_interval(days => GREATEST(1, LEAST(p_days, 90))))
-      OR (o.escopo = 'emprego' AND COALESCE(o.data_fim_local, (o.data_local + INTERVAL '14 days')::date) >= CURRENT_DATE)
-    )
+    AND o.data_hora_utc >= NOW() - make_interval(days => GREATEST(1, LEAST(p_days, 90)))
+    AND (o.escopo <> 'emprego' OR COALESCE(o.data_fim_local, (o.data_local + INTERVAL '14 days')::date) >= CURRENT_DATE)
     AND (p_escopo = 'all' OR o.escopo = p_escopo)
   GROUP BY o.bairro
   ORDER BY COUNT(*) DESC, o.bairro ASC

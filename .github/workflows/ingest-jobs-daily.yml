@@ -12,7 +12,7 @@ on:
       max_google_calls:
         description: "Trava máxima de chamadas Google Places nesta execução"
         required: false
-        default: "40"
+        default: "100"
 
 permissions:
   contents: read
@@ -41,7 +41,7 @@ jobs:
           GOOGLE_MAPS_API_KEY: ${{ secrets.GOOGLE_MAPS_API_KEY }}
           GOOGLE_GEO_MONTHLY_LIMIT: "3500"
         run: |
-          MAX_G="${{ inputs.max_google_calls || '40' }}"
+          MAX_G="${{ inputs.max_google_calls || '100' }}"
           if [ -n "${{ inputs.cidade }}" ]; then
             python scripts/ingest_jobs.py \
               --cidade "${{ inputs.cidade }}" \
@@ -51,7 +51,7 @@ jobs:
             python scripts/ingest_jobs.py \
               --min-pop 100000 \
               --max-google-calls "$MAX_G" \
-              --max-osm-calls 180 \
-              --max-geo-per-city 6 \
+              --max-osm-calls 300 \
+              --max-geo-per-city 10 \
               --worker-name "gha-empregos-daily"
           fi

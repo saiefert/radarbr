@@ -59,9 +59,9 @@ from radarbr_lib import (
 PORTAL_JOBS_URL = "https://radardeempregos.com/api/portal/jobs"
 JOB_TTL_DAYS = 14
 JOB_MAX_CAPTURE_AGE_DAYS = 45
-DEFAULT_MAX_GOOGLE_PER_RUN = 40
-DEFAULT_MAX_OSM_PER_RUN = 180
-DEFAULT_MAX_GEO_PER_CITY = 6
+DEFAULT_MAX_GOOGLE_PER_RUN = 100
+DEFAULT_MAX_OSM_PER_RUN = 300
+DEFAULT_MAX_GEO_PER_CITY = 10
 DEFAULT_MAX_JSON_PAGES_PER_UF = 8
 DEFAULT_GOOGLE_MONTHLY_CAP = 3500
 API_MIN_INTERVAL_SEC = 0.6  # <= 1.66 req/s (limite recomendado: 2 req/s)
@@ -273,6 +273,9 @@ _RECRUITER_EXACT = {
     "employer",
     "ciee",
     "iel",
+    "instituto euvaldo",
+    "instituto euvaldo lodi",
+    "euvaldo lodi",
     "nube",
     "super estagios",
     "abre",
@@ -287,9 +290,10 @@ _RECRUITER_PATTERNS = re.compile(
     r"\b("
     r"recrutamento|selecao|selecao de pessoal|recursos humanos|gestao de pessoas|"
     r"consultoria em rh|consultoria de rh|agencia de emprego|agencia de empregos|"
-    r"talentos|headhunter|staffing|outsourcing de rh|rhf|jobbol|rheserva|"
+    r"talentos?|headhunter|staffing|outsourcing de rh|rhf|jobbol|rheserva|nube|ciee|"
     r"confidencial|sigilosa|trabalho temporario|estagiarios\(as\) e aprendizes|"
-    r"terceirizacao|terceirizacoes|terceirizados|temporarios"
+    r"terceirizacao|terceirizacoes|terceirizados|temporarios|"
+    r"vagas de empregos?|portal de vagas|emprega baixada"
     r")\b",
     re.IGNORECASE,
 )
@@ -298,16 +302,17 @@ _RECRUITER_PATTERNS = re.compile(
 # só ganham pino se o título citar explicitamente loja/unidade/bairro (ex.: "Zona 01", "loja Coronel Antonino")
 _MULTI_BRANCH_PATTERNS = re.compile(
     r"\b("
-    r"pague menos|clamed|droga raia|drogasil|raia drogasil|farmacia sao joao|farmacias sao joao|"
+    r"pague menos|clamed|droga raia|drogasil|raia drogasil|rd saude|farmacia sao joao|farmacias sao joao|"
     r"panvel|nissei|drogaria sao paulo|drogarias pacheco|extrabom|"
     r"magalu|magazine luiza|casas bahia|americanas|lojas americanas|lojas renner|renner|"
-    r"riachuelo|c&a|marisa|pernambucanas|havan|lojas cem|"
+    r"riachuelo|c&a|marisa|pernambucanas|havan|lojas cem|vivara|centauro|ri happy|"
     r"lojas - gpa|gpa|pao de acucar|extra mercado|carrefour|atacadao|assai|assai atacadista|"
     r"supermercados bh|muffato|condor|angeloni|bistek|komprao|amigao|"
     r"o boticario|grupo boticario|boticario|cacau show|chillibeans|"
     r"mcdonald|burger king|subway|bobs|habibs|madero|"
     r"banco do brasil|itau|bradesco|santander|caixa economica|sicoob|sicredi|pagbank|c6bank|c6 bank|"
-    r"localiza|movida|unidas|correios|vivo|claro|tim brasil"
+    r"localiza|movida|unidas|correios|vivo|claro|tim brasil|"
+    r"mrv|smart fit|smartfit|bluefit|sfera multifranquias"
     r")\b",
     re.IGNORECASE,
 )
@@ -442,6 +447,152 @@ def clean_company_display(company: str) -> str:
     return raw[:140]
 
 
+# Setores internos de loja que não identificam endereço/unidade física
+_NON_LOCATION_UNIT_WORDS = {
+    "pereciveis",
+    "bebidas",
+    "hortifruti",
+    "acougue",
+    "padaria",
+    "frios",
+    "eletro",
+    "moda",
+    "bazar",
+    "mercearia",
+    "caixa",
+    "vendas",
+    "estoque",
+    "fisica",
+    "virtual",
+    "online",
+    "propria",
+}
+
+# Palavras de cargo/vaga que nunca podem ser confundidas com prefixo de subsidiária/fábrica no título
+_ROLE_PREFIX_WORDS = {
+    "vaga",
+    "vagas",
+    "oportunidade",
+    "oportunidades",
+    "banco",
+    "cadastro",
+    "programa",
+    "estagio",
+    "estagiario",
+    "estagiaria",
+    "aprendiz",
+    "jovem",
+    "menor",
+    "trainee",
+    "auxiliar",
+    "ajudante",
+    "assistente",
+    "analista",
+    "tecnico",
+    "tecnica",
+    "operador",
+    "operadora",
+    "vendedor",
+    "vendedora",
+    "consultor",
+    "consultora",
+    "promotor",
+    "promotora",
+    "atendente",
+    "recepcionista",
+    "motorista",
+    "coordenador",
+    "coordenadora",
+    "supervisor",
+    "supervisora",
+    "gerente",
+    "lider",
+    "diretor",
+    "diretora",
+    "encarregado",
+    "encarregada",
+    "chefe",
+    "engenheiro",
+    "engenheira",
+    "desenvolvedor",
+    "desenvolvedora",
+    "programador",
+    "programadora",
+    "enfermeiro",
+    "enfermeira",
+    "farmaceutico",
+    "farmaceutica",
+    "medico",
+    "medica",
+    "fisioterapeuta",
+    "nutricionista",
+    "psicologo",
+    "psicologa",
+    "dentista",
+    "biomedico",
+    "professor",
+    "professora",
+    "instrutor",
+    "instrutora",
+    "pedagogo",
+    "pedagoga",
+    "mecanico",
+    "eletricista",
+    "soldador",
+    "pedreiro",
+    "carpinteiro",
+    "pintor",
+    "serralheiro",
+    "estoquista",
+    "almoxarife",
+    "repositor",
+    "repositora",
+    "caixa",
+    "frentista",
+    "entregador",
+    "porteiro",
+    "vigilante",
+    "zelador",
+    "faxineiro",
+    "faxineira",
+    "limpeza",
+    "copeiro",
+    "copeira",
+    "cozinheiro",
+    "cozinheira",
+    "garcom",
+    "garconete",
+    "barista",
+    "camareira",
+    "arrumadeira",
+    "advogado",
+    "advogada",
+    "contador",
+    "contadora",
+    "comprador",
+    "compradora",
+    "auditor",
+    "auditora",
+    "secretaria",
+    "secretario",
+    "designer",
+    "redator",
+    "jornalista",
+    "social",
+    "marketing",
+    "especialista",
+    "pleno",
+    "senior",
+    "junior",
+    "jr",
+    "pl",
+    "sr",
+    "pcd",
+    "exclusivo",
+    "exclusiva",
+}
+
+
 def extract_unit_hint(title: str, city_name: str = "") -> str:
     """Extrai dica de unidade/loja/shopping citada no título (ex.: 'loja Coronel Antonino', 'Shopping Catuaí')."""
     if not title:
@@ -454,10 +605,46 @@ def extract_unit_hint(title: str, city_name: str = "") -> str:
     hint_norm = normalize_text(hint)
     if not hint_norm or len(hint_norm) < 5:
         return ""
-    # Evita capturar "loja Campo Grande" (apenas o nome da cidade)
-    if city_norm and re.sub(r"^(loja|unidade|filial)\s+", "", hint_norm) == city_norm:
+    suffix = re.sub(r"^(loja|unidade|filial)\s+", "", hint_norm).strip()
+    # Evita capturar "loja Campo Grande" (apenas o nome da cidade) ou setores internos ("loja perecíveis")
+    if city_norm and suffix == city_norm:
+        return ""
+    if suffix and suffix.split()[0] in _NON_LOCATION_UNIT_WORDS:
         return ""
     return hint[:80]
+
+
+def extract_subsidiary_hint(title: str, city_name: str, company_display: str = "") -> str:
+    """Extrai nome de subsidiária/fábrica prefixado antes da cidade no título.
+    Ex.: 'Tecglass Botucatu - Ajudante de Produção' (company='Grupo Caio') -> 'Tecglass'.
+    """
+    if not title or not city_name:
+        return ""
+    city_norm = normalize_text(city_name)
+    if not city_norm or len(city_norm) < 3:
+        return ""
+    head_match = re.match(r"^\s*([^-–|:]{3,70}?)\s*[-–|:]\s+\S", title)
+    if not head_match:
+        return ""
+    head = re.sub(r"\s+", " ", head_match.group(1)).strip()
+    head_norm = normalize_text(head)
+    m = re.match(rf"^(.+?)\s*(?:\(|/\s*)?{re.escape(city_norm)}\s*\)?$", head_norm)
+    if not m:
+        return ""
+    prefix_norm = m.group(1).strip(" -–/()|")
+    if not prefix_norm or len(prefix_norm) < 3:
+        return ""
+    words = prefix_norm.split()
+    if len(words) > 4:
+        return ""
+    if any(w in _ROLE_PREFIX_WORDS for w in words):
+        return ""
+    comp_norm = normalize_text(company_display)
+    if comp_norm and (prefix_norm == comp_norm or prefix_norm in comp_norm):
+        return ""
+    orig_words = re.findall(r"[^\s/()]+", head)
+    orig_prefix = " ".join(orig_words[: len(words)]).strip(" -–/()|")
+    return (orig_prefix or prefix_norm.title())[:80]
 
 
 def job_matches_city(job: dict[str, Any], city: dict[str, Any]) -> bool:
@@ -681,6 +868,12 @@ def build_job_occurrence(
     via_consultoria = bool(job.get("via_consultoria")) or is_recruiter_or_aggregator(company_raw)
     multi_unidade = (not via_consultoria) and is_multi_branch_chain(company_raw)
     unit_hint = extract_unit_hint(title, city_nome)
+    subsidiary_hint = (
+        extract_subsidiary_hint(title, city_nome, company_display)
+        if not via_consultoria and not multi_unidade and modalidade != "remoto"
+        else ""
+    )
+    matched_unit = ""
 
     # 1. Verifica bairro explícito citado no título (custo zero: dicionário IBGE/CNEFE local)
     # Ignora entradas genéricas que repetem o próprio nome da cidade/distrito-sede (ex.: "Maringá" em Maringá/PR)
@@ -744,16 +937,26 @@ def build_job_occurrence(
             geo_fonte = "manual"
             local_a_confirmar = True
     else:
-        # Empresa contratante local/identificável: tenta cache -> OSM -> Google Places Pro (deduplicado por empresa)
-        memo_key = (city_slug, normalize_text(company_display), normalize_text(unit_hint or bairro_disp))
-        if company_display:
+        # Empresa contratante local/identificável: tenta subsidiária do título (ex.: "Tecglass Botucatu - ...")
+        # antes da holding/grupo; cada etapa passa por cache -> OSM -> Google Places Pro (deduplicado)
+        geo_hit = None
+        hint_eff = unit_hint or bairro_disp
+        if subsidiary_hint:
+            sub_key = (city_slug, normalize_text(subsidiary_hint), normalize_text(hint_eff))
+            if sub_key not in company_geo_memo:
+                company_geo_memo[sub_key] = geocoder.geocode_company(
+                    city, subsidiary_hint, hint_eff, allow_external=allow_external_geo
+                )
+            geo_hit = company_geo_memo[sub_key]
+            if geo_hit:
+                matched_unit = subsidiary_hint
+        if not geo_hit and company_display:
+            memo_key = (city_slug, normalize_text(company_display), normalize_text(hint_eff))
             if memo_key not in company_geo_memo:
                 company_geo_memo[memo_key] = geocoder.geocode_company(
-                    city, company_display, unit_hint or bairro_disp, allow_external=allow_external_geo
+                    city, company_display, hint_eff, allow_external=allow_external_geo
                 )
             geo_hit = company_geo_memo[memo_key]
-        else:
-            geo_hit = None
 
         if geo_hit:
             lat, lng = geo_hit["lat"], geo_hit["lng"]
@@ -811,6 +1014,12 @@ def build_job_occurrence(
         if value and key not in extra_json:
             extra_json[key] = value
 
+    if matched_unit:
+        extra_json["unidade"] = matched_unit
+    local_nome_disp = (
+        f"{matched_unit} ({company_display})" if matched_unit and company_display else (matched_unit or company_display)
+    )
+
     occ_id = f"job-{city_slug}-{job_id}"
     fp = build_dedup_fingerprint(city_slug, "emprego", data_local, area, bairro_disp, f"{company_display} {title}")
 
@@ -829,7 +1038,7 @@ def build_job_occurrence(
         "hora_fim_local": None,
         "cidade_nome": city_nome,
         "uf": city_uf,
-        "local_nome": company_display[:180] if company_display else None,
+        "local_nome": local_nome_disp[:180] if local_nome_disp else None,
         "bairro": bairro_disp[:140],
         "endereco": endereco[:260],
         "lat": round(lat, 6),
@@ -844,6 +1053,113 @@ def build_job_occurrence(
         "dedup_fingerprint": fp,
         "extra_json": extra_json,
     }
+
+
+def prioritize_and_geocode_companies(
+    city_job_pairs: list[tuple[dict[str, Any], list[dict[str, Any]]]],
+    geocoder: LayeredGeocoder,
+    company_geo_memo: dict[tuple[str, str, str], dict[str, Any] | None],
+    max_geo_per_city: int = 0,
+) -> int:
+    """Prioriza empresas NÃO cacheadas globalmente por maior número de vagas iluminadas por 1 chamada.
+
+    Evita que as primeiras capitais consumam toda a cota da execução enquanto grandes empregadores
+    do interior (ex.: 20-100 vagas abertas) nunca chegam a ser geocodificados.
+    Retorna o total de empresas distintas consultadas externamente.
+    """
+    candidates: dict[tuple[str, str, str], dict[str, Any]] = {}
+    for city, matched_jobs in city_job_pairs:
+        if not matched_jobs:
+            continue
+        city_slug = str(city["slug"])
+        city_nome = str(city["nome"])
+        geocoder.load_city_context(city_slug)
+        city_norm = normalize_text(city_nome)
+        ignored_nb = {city_norm, "sede", "distrito sede", "zona urbana", "area urbana", "centro urbano"}
+        nb_entries = [e for e in (geocoder._neighborhoods_by_city.get(city_slug) or []) if e[0] not in ignored_nb]
+
+        for job in matched_jobs:
+            title = re.sub(r"\s+", " ", str(job.get("title") or "")).strip()
+            company_raw = str(job.get("company") or "").strip()
+            company_display = clean_company_display(company_raw)
+            if not company_display:
+                continue
+            modalidade = normalize_work_model(job.get("work_model"), job.get("remote"), title)
+            if modalidade == "remoto":
+                continue
+            via_consultoria = bool(job.get("via_consultoria")) or is_recruiter_or_aggregator(company_raw)
+            if via_consultoria:
+                continue
+            multi_unidade = is_multi_branch_chain(company_raw)
+            unit_hint = extract_unit_hint(title, city_nome)
+            nb_match = find_neighborhood(nb_entries, title, unit_hint)
+            bairro_fonte = str(job.get("bairro") or "").strip()
+            if not nb_match and bairro_fonte and not multi_unidade:
+                nb_match = find_neighborhood(nb_entries, bairro_fonte)
+            bairro_disp = nb_match[0] if nb_match else ""
+            hint_eff = unit_hint or bairro_disp
+
+            if multi_unidade and not hint_eff:
+                continue
+
+            subsidiary_hint = "" if multi_unidade else extract_subsidiary_hint(title, city_nome, company_display)
+            primary_name = subsidiary_hint or company_display
+            fallback_name = company_display if subsidiary_hint else ""
+            key = (city_slug, normalize_text(primary_name), normalize_text(hint_eff))
+
+            if key in company_geo_memo or geocoder.has_cached_company(city_slug, primary_name, hint_eff):
+                continue
+
+            entry = candidates.get(key)
+            if entry is None:
+                candidates[key] = {
+                    "city": city,
+                    "query_name": primary_name,
+                    "fallback_name": fallback_name,
+                    "hint": hint_eff,
+                    "count": 1,
+                }
+            else:
+                entry["count"] += 1
+
+    ranked = sorted(
+        candidates.items(),
+        key=lambda kv: (
+            -kv[1]["count"],
+            not bool(kv[1]["city"].get("capital")),
+            -(int(kv[1]["city"].get("populacao") or 0)),
+            kv[0][0],
+            kv[0][1],
+        ),
+    )
+
+    city_attempts: Counter[str] = Counter()
+    attempted = 0
+    for key, info in ranked:
+        if not (geocoder._can_call_osm() or geocoder._can_call_google()):
+            break
+        city = info["city"]
+        city_slug = str(city["slug"])
+        if max_geo_per_city > 0 and city_attempts[city_slug] >= max_geo_per_city:
+            continue
+        hit = geocoder.geocode_company(city, info["query_name"], info["hint"], allow_external=True)
+        company_geo_memo[key] = hit
+        city_attempts[city_slug] += 1
+        attempted += 1
+
+        # Se a subsidiária do título não foi encontrada, tenta a empresa-mãe enquanto houver orçamento
+        fallback = info["fallback_name"]
+        if not hit and fallback and (geocoder._can_call_osm() or geocoder._can_call_google()):
+            fb_key = (city_slug, normalize_text(fallback), normalize_text(info["hint"]))
+            if fb_key not in company_geo_memo and not geocoder.has_cached_company(city_slug, fallback, info["hint"]):
+                if max_geo_per_city == 0 or city_attempts[city_slug] < max_geo_per_city:
+                    company_geo_memo[fb_key] = geocoder.geocode_company(
+                        city, fallback, info["hint"], allow_external=True
+                    )
+                    city_attempts[city_slug] += 1
+                    attempted += 1
+
+    return attempted
 
 
 def main() -> int:
@@ -984,12 +1300,12 @@ def main() -> int:
             upserted += len(batch)
         pending_upsert.clear()
 
-    # Agrupa cidades por UF mantendo a prioridade (capitais e mais populosas primeiro)
-    # Busca a API uma vez por UF (27 estados em vez de 319 buscas textuais) para não perder vagas sem cidade no título
+    # Fase 1: carrega o pool de vagas por UF (27 chamadas) e casa com todas as cidades monitoradas
     uf_jobs_cache: dict[str, list[dict[str, Any]]] = {}
     uf_errors: set[str] = set()
+    city_job_pairs: list[tuple[dict[str, Any], list[dict[str, Any]]]] = []
 
-    for idx_city, city in enumerate(cities, start=1):
+    for city in cities:
         uf_up = str(city["uf"]).upper()
         if uf_up not in uf_jobs_cache and uf_up not in uf_errors:
             try:
@@ -1008,17 +1324,27 @@ def main() -> int:
         matched_jobs = [job for job in uf_pool if job_matches_city(job, city)]
         if args.max_per_city > 0 and len(matched_jobs) > args.max_per_city:
             matched_jobs = matched_jobs[: args.max_per_city]
-        # Prioriza empresas com mais vagas abertas na cidade: 1 geocodificação ilumina várias vagas
         comp_freq = Counter(normalize_text(clean_company_display(str(j.get("company") or ""))) for j in matched_jobs)
         matched_jobs.sort(key=lambda j: -comp_freq[normalize_text(clean_company_display(str(j.get("company") or "")))])
+        city_job_pairs.append((city, matched_jobs))
 
+    # Fase 2: geocodificação global priorizada por impacto (empresas com mais vagas abertas primeiro, em qualquer cidade)
+    ext_companies = prioritize_and_geocode_companies(
+        city_job_pairs, geocoder, company_geo_memo, max_geo_per_city=max_geo_per_city
+    )
+    if ext_companies:
+        print(
+            f"[geo] {ext_companies} empresas novas consultadas "
+            f"(osm={geocoder.osm_calls_used} google_places={geocoder.google_places_calls_used})",
+            flush=True,
+        )
+
+    # Fase 3: monta e grava as ocorrências usando o cache/memo já aquecido (0 chamadas externas extras)
+    for idx_city, (city, matched_jobs) in enumerate(city_job_pairs, start=1):
         city_rows: list[dict[str, Any]] = []
         seen_ids: set[str] = set()
-        city_ext_start = geocoder.osm_calls_used + geocoder.google_calls_used
         for job in matched_jobs:
-            city_ext_used = (geocoder.osm_calls_used + geocoder.google_calls_used) - city_ext_start
-            allow_ext = max_geo_per_city == 0 or city_ext_used < max_geo_per_city
-            occ = build_job_occurrence(job, city, geocoder, company_geo_memo, today_date, allow_external_geo=allow_ext)
+            occ = build_job_occurrence(job, city, geocoder, company_geo_memo, today_date, allow_external_geo=False)
             if not occ or occ["id"] in seen_ids:
                 continue
             seen_ids.add(occ["id"])
