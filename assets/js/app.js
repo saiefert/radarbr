@@ -429,9 +429,9 @@
     focusedTypes: new Set(),
     noneSelected: false,
 
+    selectedUf: "",
     selectedBairro: "",
     selectedBairroLabel: "",
-    bairroSearchQuery: "",
 
     crimesFeed: null,
     crimes: [],
@@ -542,6 +542,9 @@
     leftPanel: document.getElementById("leftPanel"),
     leftPanelTotal: document.getElementById("leftPanelTotal"),
     leftBairrosTotal: document.getElementById("leftBairrosTotal"),
+    leftGeoTabLabel: document.getElementById("leftGeoTabLabel"),
+    navGeoBtn: document.getElementById("navGeoBtn"),
+    navGeoLabel: document.getElementById("navGeoLabel"),
     leftActiveBar: document.getElementById("leftActiveBar"),
     leftFeedView: document.getElementById("leftFeedView"),
     leftBairrosView: document.getElementById("leftBairrosView"),
@@ -1979,8 +1982,7 @@
         });
         const marker = L.marker(pos, { icon, zIndexOffset: 200 + Math.min(ufItem.total, 200) }).addTo(overviewLayer);
         marker.on("click", () => {
-          markProgrammaticMove(700);
-          map.flyTo([ufItem.lat, ufItem.lng], 7, { duration: 0.5 });
+          selectUf(ufItem.uf, { fly: true });
         });
       }
     } else {
@@ -2015,6 +2017,7 @@
         marker.on("click", () => {
           const slug = ensureOverviewCityRegistered(c);
           if (slug) {
+            state.selectedUf = "";
             state.selectedBairro = "";
             state.selectedBairroLabel = "";
             syncBairroUrlParam();
@@ -3487,24 +3490,86 @@
     state.query = "";
   }
 
+  function selectUf(uf, { fly = true } = {}) {
+    const cleanUf = String(uf || "").trim().toUpperCase();
+    const targetUf = cleanUf && cleanUf !== "BR" && UF_META_FRONTEND[cleanUf] ? cleanUf : "";
+    state.selectedUf = targetUf;
+    state.selectedBairro = "";
+    state.selectedBairroLabel = "";
+    syncBairroUrlParam();
+
+    const flyTarget = () => {
+      if (!fly || !map) return;
+      markProgrammaticMove(950);
+      if (targetUf) {
+        const [, lat, lng] = UF_META_FRONTEND[targetUf];
+        map.flyTo([lat, lng], 7, { duration: 0.5 });
+      } else {
+        map.flyTo([NATIONAL_OVERVIEW_CITY.centro.lat, NATIONAL_OVERVIEW_CITY.centro.lng], NATIONAL_OVERVIEW_CITY.zoom, {
+          duration: 0.45,
+        });
+      }
+    };
+
+    if (state.cityMeta?.overview) {
+      refreshRadarViews();
+      flyTarget();
+    } else {
+      loadCityData(NATIONAL_OVERVIEW_CITY.slug, { silent: true, fit: false }).then(flyTarget);
+    }
+  }
+
+  function getGeoNavMeta() {
+    if (state.cityMeta?.national && !state.cityMeta?.overview) {
+      return { show: false, level: "none", label: "Bairros", placeholder: "Buscar cidade, estado ou ocorrência…" };
+    }
+    if (state.cityMeta?.overview) {
+      if (state.selectedUf && UF_META_FRONTEND[state.selectedUf]) {
+        const ufNome = UF_META_FRONTEND[state.selectedUf][0];
+        return {
+          show: true,
+          level: "cidades",
+          label: "Cidades",
+          placeholder: state.leftTab === "bairros" ? `Filtrar cidades em ${ufNome}…` : `Buscar cidade em ${ufNome} ou assunto…`,
+        };
+      }
+      return {
+        show: true,
+        level: "estados",
+        label: "Estados",
+        placeholder: state.leftTab === "bairros" ? "Filtrar estado ou buscar cidade…" : "Buscar cidade, estado ou assunto…",
+      };
+    }
+    const cityNome = state.cityMeta?.nome || "esta cidade";
+    return {
+      show: true,
+      level: "bairros",
+      label: "Bairros",
+      placeholder: state.leftTab === "bairros" ? `Filtrar bairro em ${cityNome}…` : `Buscar bairro, cidade ou ocorrência…`,
+    };
+  }
+
+  function syncGeoTabControls() {
+    const geo = getGeoNavMeta();
+    if (el.leftGeoTabLabel) el.leftGeoTabLabel.textContent = geo.label;
+    if (el.navGeoLabel) el.navGeoLabel.textContent = geo.label;
+    if (el.navGeoBtn) el.navGeoBtn.hidden = !geo.show;
+    const tabsWrap = document.querySelector(".left-panel__tabs");
+    if (tabsWrap) {
+      tabsWrap.hidden = !geo.show;
+      if (!geo.show && state.leftTab === "bairros") switchLeftTab("feed");
+    }
+    if (el.reportSearchInput && el.reportSearchInput.placeholder !== geo.placeholder) {
+      el.reportSearchInput.placeholder = geo.placeholder;
+    }
+  }
+
   function chooseSuggestion(opt) {
     if (!opt) return;
     if (opt.type === "uf") {
       closeSearchSuggest();
       clearSearchQuery();
-      state.selectedBairro = "";
-      state.selectedBairroLabel = "";
-      syncBairroUrlParam();
-      const flyTarget = () => {
-        if (!map) return;
-        markProgrammaticMove(950);
-        map.flyTo([opt.lat, opt.lng], opt.zoom || 7, { duration: 0.5 });
-      };
-      if (state.cityMeta?.overview) {
-        flyTarget();
-      } else {
-        loadCityData(NATIONAL_OVERVIEW_CITY.slug, { silent: true, fit: false }).then(flyTarget);
-      }
+      selectUf(opt.uf === "BR" ? "" : opt.uf, { fly: true });
       return;
     }
     if (opt.type === "city") {
@@ -3515,6 +3580,7 @@
         if (!state.cities.some((x) => x.slug === opt.city.slug)) {
           state.cities = sortCitiesByPopulation([...state.cities, opt.city]);
         }
+        state.selectedUf = "";
         state.selectedBairro = "";
         state.selectedBairroLabel = "";
         syncBairroUrlParam();
@@ -3522,6 +3588,7 @@
       } else {
         refreshRadarViews();
       }
+      if (!isDesktop()) switchMobileTab("mapa");
     } else if (opt.type === "bairro") {
       closeSearchSuggest();
       clearSearchQuery();
@@ -3562,7 +3629,9 @@
     if (el.mobileStatusText) el.mobileStatusText.textContent = statusLabel;
 
     const visibleCount = state.cityMeta?.overview
-      ? (state.overviewCities || []).reduce((s, c) => s + getOverviewCount(c), 0)
+      ? (state.overviewCities || [])
+          .filter((c) => !state.selectedUf || String(c.uf || "").toUpperCase() === state.selectedUf)
+          .reduce((s, c) => s + getOverviewCount(c), 0)
       : getReportItems().length;
     if (el.leftPanelTotal) el.leftPanelTotal.textContent = visibleCount.toLocaleString("pt-BR");
     if (el.openLeftCount) el.openLeftCount.textContent = visibleCount.toLocaleString("pt-BR");
@@ -3570,12 +3639,7 @@
       el.navReportsCount.textContent = visibleCount.toLocaleString("pt-BR");
       el.navReportsCount.hidden = visibleCount === 0;
     }
-    const tabsWrap = document.querySelector(".left-panel__tabs");
-    if (tabsWrap) {
-      const hideTabs = Boolean(state.cityMeta?.national);
-      tabsWrap.hidden = hideTabs;
-      if (hideTabs && state.leftTab === "bairros") switchLeftTab("feed");
-    }
+    syncGeoTabControls();
   }
 
   function applyPanelLayoutState() {
@@ -3595,6 +3659,7 @@
     });
     if (el.leftFeedView) el.leftFeedView.hidden = next !== "feed";
     if (el.leftBairrosView) el.leftBairrosView.hidden = next !== "bairros";
+    syncGeoTabControls();
   }
 
   function renderTimeBar() {
@@ -3628,7 +3693,8 @@
   function renderLeftActiveBar() {
     if (!el.leftActiveBar) return;
     const inCity = Boolean(state.cityMeta && !state.cityMeta.overview);
-    if (!inCity && !state.selectedBairro) {
+    const inUf = Boolean(state.cityMeta?.overview && state.selectedUf && UF_META_FRONTEND[state.selectedUf]);
+    if (!inCity && !inUf && !state.selectedBairro) {
       el.leftActiveBar.hidden = true;
       el.leftActiveBar.innerHTML = "";
       renderMapBairroBanner();
@@ -3636,15 +3702,36 @@
     }
 
     const parts = [];
-    if (inCity) {
-      const cityLabel = state.cityMeta.rotulo || `${state.cityMeta.nome} — ${state.cityMeta.uf}`;
+    if (inUf) {
+      const ufNome = UF_META_FRONTEND[state.selectedUf][0];
       parts.push(`
         <div class="city-context-bar">
           <button type="button" class="city-context-bar__back" id="backToBrasilBtn" title="Voltar para visão nacional">
             <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M10 3.5L5.5 8 10 12.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
             Brasil
           </button>
-          <span class="city-context-bar__name">${escapeHtml(cityLabel)}</span>
+          <span class="city-context-bar__sep" aria-hidden="true">›</span>
+          <span class="city-context-bar__name">${escapeHtml(ufNome)} (${escapeHtml(state.selectedUf)})</span>
+        </div>
+      `);
+    } else if (inCity) {
+      const uf = String(state.cityMeta.uf || "").toUpperCase();
+      const hasUfCrumb = Boolean(uf && uf !== "BR" && UF_META_FRONTEND[uf]);
+      const cityNameOnly = state.cityMeta.nome || state.cityMeta.rotulo || "";
+      parts.push(`
+        <div class="city-context-bar">
+          <button type="button" class="city-context-bar__back" id="backToBrasilBtn" title="Voltar para visão nacional">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M10 3.5L5.5 8 10 12.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            Brasil
+          </button>
+          ${
+            hasUfCrumb
+              ? `<span class="city-context-bar__sep" aria-hidden="true">›</span>
+                 <button type="button" class="city-context-bar__crumb" id="backToUfBtn" data-uf="${escapeHtml(uf)}" title="Ver cidades de ${escapeHtml(UF_META_FRONTEND[uf][0])}">${escapeHtml(uf)}</button>`
+              : ""
+          }
+          <span class="city-context-bar__sep" aria-hidden="true">›</span>
+          <span class="city-context-bar__name">${escapeHtml(cityNameOnly)}</span>
         </div>
       `);
     }
@@ -3668,10 +3755,11 @@
     el.leftActiveBar.innerHTML = parts.join("");
 
     document.getElementById("backToBrasilBtn")?.addEventListener("click", () => {
-      state.selectedBairro = "";
-      state.selectedBairroLabel = "";
-      syncBairroUrlParam();
-      loadCityData(NATIONAL_OVERVIEW_CITY.slug, { silent: true, fit: true });
+      selectUf("", { fly: true });
+    });
+    document.getElementById("backToUfBtn")?.addEventListener("click", (e) => {
+      const targetUf = e.currentTarget.dataset.uf;
+      if (targetUf) selectUf(targetUf, { fly: true });
     });
     document.getElementById("clearBairroTextBtn")?.addEventListener("click", () => selectBairro("", "", { fly: true }));
     renderMapBairroBanner();
@@ -4003,14 +4091,16 @@
         return;
       }
       const list = (state.overviewCities || [])
+        .filter((c) => !state.selectedUf || String(c.uf || "").toUpperCase() === state.selectedUf)
         .filter((c) => getOverviewCount(c) > 0)
         .filter((c) => !q || normalizeText(`${c.nome} ${c.uf} ${c.regiao || ""}`).includes(q))
         .sort((a, b) => getOverviewCount(b) - getOverviewCount(a));
       const totalOcc = list.reduce((s, c) => s + getOverviewCount(c), 0);
+      const ufTag = state.selectedUf && UF_META_FRONTEND[state.selectedUf] ? ` · ${UF_META_FRONTEND[state.selectedUf][0]}` : "";
       el.feedDivider.innerHTML = `
         <div class="feed-divider__count">
           <strong>${totalOcc.toLocaleString("pt-BR")}</strong>
-          <span>${escapeHtml(dom.noun)} · ${list.length} ${list.length === 1 ? "cidade" : "cidades"}</span>
+          <span>${escapeHtml(dom.noun)} · ${list.length} ${list.length === 1 ? "cidade" : "cidades"}${escapeHtml(ufTag)}</span>
         </div>
       `;
       if (!list.length) {
@@ -4039,7 +4129,11 @@
       el.reportList.querySelectorAll("[data-open-city]").forEach((row) => {
         row.addEventListener("click", () => {
           const slug = row.dataset.openCity;
-          if (slug) loadCityData(slug, { silent: false, fit: true });
+          if (slug) {
+            state.selectedUf = "";
+            loadCityData(slug, { silent: false, fit: true });
+            if (!isDesktop()) switchMobileTab("mapa");
+          }
         });
       });
       return;
@@ -4190,12 +4284,187 @@
     });
   }
 
-  // ==================== NEIGHBORHOOD STATISTICS VIEW ====================
+  // ==================== PROGRESSIVE GEO VIEW (ESTADOS -> CIDADES -> BAIRROS) ====================
   function renderLeftBairros() {
     if (!el.leftBairrosView) return;
     const prevScroll = el.leftBairrosView.scrollTop;
-    const stats = computeNeighborhoodStats();
     const dom = getActiveDomain();
+    const q = normalizeText(state.query);
+
+    // NÍVEL 1 & 2: VISÃO NACIONAL (Estados) -> ESTADO FOCADO (Cidades)
+    if (state.cityMeta?.overview) {
+      if (state.isLoading && !state.overviewCities.length) {
+        if (el.leftBairrosTotal) el.leftBairrosTotal.textContent = "…";
+        el.leftBairrosView.innerHTML = renderSkeletonRowsHtml(7);
+        return;
+      }
+
+      if (state.selectedUf && UF_META_FRONTEND[state.selectedUf]) {
+        // NÍVEL 2: Cidades do Estado selecionado
+        const uf = state.selectedUf;
+        const ufNome = UF_META_FRONTEND[uf][0];
+        const allUfCities = (state.overviewCities || [])
+          .filter((c) => String(c.uf || "").toUpperCase() === uf && getOverviewCount(c) > 0)
+          .sort((a, b) => getOverviewCount(b) - getOverviewCount(a));
+        const filteredCities = q
+          ? allUfCities.filter((c) => normalizeText(`${c.nome} ${c.uf}`).includes(q))
+          : allUfCities;
+        const totalInUf = allUfCities.reduce((s, c) => s + getOverviewCount(c), 0);
+        const maxCount = allUfCities[0] ? getOverviewCount(allUfCities[0]) : 1;
+
+        if (el.leftBairrosTotal) el.leftBairrosTotal.textContent = String(allUfCities.length);
+
+        const kpisHtml = `
+          <div class="bairro-kpis">
+            <div class="bairro-kpi">
+              <strong>${totalInUf.toLocaleString("pt-BR")}</strong>
+              <span>${escapeHtml(dom.label)}</span>
+            </div>
+            <div class="bairro-kpi">
+              <strong>${allUfCities.length}</strong>
+              <span>Cidades</span>
+            </div>
+            <div class="bairro-kpi">
+              <strong>${escapeHtml(uf)}</strong>
+              <span>Estado</span>
+            </div>
+          </div>
+        `;
+
+        if (!filteredCities.length) {
+          el.leftBairrosView.innerHTML =
+            kpisHtml +
+            `<div class="bairro-empty">${
+              allUfCities.length === 0
+                ? `Nenhuma cidade com ${escapeHtml(dom.noun)} em ${escapeHtml(ufNome)} neste período.`
+                : `Nenhuma cidade encontrada para "${escapeHtml(state.query)}" em ${escapeHtml(ufNome)}.`
+            }</div>`;
+        } else {
+          const listHtml = filteredCities
+            .map((c, idx) => {
+              const slug = c.city_slug || c.slug;
+              const cnt = getOverviewCount(c);
+              const share = totalInUf ? Math.round((cnt / totalInUf) * 100) : 0;
+              const wBar = (cnt / Math.max(1, maxCount)) * 100;
+              return `
+                <button type="button" class="bairro-card" data-geo-city="${escapeHtml(slug)}">
+                  <div class="bairro-card__top">
+                    <span class="bairro-card__rank">#${idx + 1}</span>
+                    <span class="bairro-card__name">${escapeHtml(c.nome)}</span>
+                    <span class="bairro-card__cnt">${cnt.toLocaleString("pt-BR")} <small>(${share}%)</small></span>
+                  </div>
+                  <div class="bairro-card__bar" aria-hidden="true">
+                    <span class="bairro-bar__seg" style="width:${wBar.toFixed(1)}%;background:${dom.color}"></span>
+                  </div>
+                  <div class="bairro-card__sub">${c.capital ? "Capital · " : ""}Abrir mapa e bairros</div>
+                </button>
+              `;
+            })
+            .join("");
+          el.leftBairrosView.innerHTML = kpisHtml + `<div class="bairro-list">${listHtml}</div>`;
+        }
+
+        el.leftBairrosView.querySelectorAll("[data-geo-city]").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            const slug = btn.dataset.geoCity;
+            if (!slug) return;
+            const found = (state.overviewCities || []).find((x) => (x.city_slug || x.slug) === slug);
+            if (found) ensureOverviewCityRegistered(found);
+            state.selectedUf = "";
+            clearSearchQuery();
+            loadCityData(slug, { silent: false, fit: true });
+            if (!isDesktop()) switchMobileTab("mapa");
+          });
+        });
+        el.leftBairrosView.scrollTop = prevScroll;
+        return;
+      }
+
+      // NÍVEL 1: Estados do Brasil ranqueados
+      const byUf = new Map();
+      let totalCitiesAll = 0;
+      for (const c of state.overviewCities || []) {
+        const uf = String(c.uf || "").toUpperCase();
+        if (!uf || !UF_META_FRONTEND[uf]) continue;
+        const cnt = getOverviewCount(c);
+        if (cnt <= 0) continue;
+        totalCitiesAll++;
+        if (!byUf.has(uf)) {
+          byUf.set(uf, { uf, nome: UF_META_FRONTEND[uf][0], total: 0, cities: 0 });
+        }
+        const b = byUf.get(uf);
+        b.total += cnt;
+        b.cities += 1;
+      }
+      const allStates = [...byUf.values()].sort((a, b) => b.total - a.total || a.nome.localeCompare(b.nome, "pt-BR"));
+      const filteredStates = q
+        ? allStates.filter((s) => normalizeText(`${s.nome} ${s.uf}`).includes(q))
+        : allStates;
+      const totalBrasil = allStates.reduce((s, u) => s + u.total, 0);
+      const maxCount = allStates[0]?.total || 1;
+
+      if (el.leftBairrosTotal) el.leftBairrosTotal.textContent = String(allStates.length);
+
+      const kpisHtml = `
+        <div class="bairro-kpis">
+          <div class="bairro-kpi">
+            <strong>${totalBrasil.toLocaleString("pt-BR")}</strong>
+            <span>${escapeHtml(dom.label)}</span>
+          </div>
+          <div class="bairro-kpi">
+            <strong>${allStates.length}</strong>
+            <span>Estados</span>
+          </div>
+          <div class="bairro-kpi">
+            <strong>${totalCitiesAll}</strong>
+            <span>Cidades</span>
+          </div>
+        </div>
+      `;
+
+      if (!filteredStates.length) {
+        el.leftBairrosView.innerHTML =
+          kpisHtml +
+          `<div class="bairro-empty">${
+            allStates.length === 0
+              ? `Nenhum estado com ${escapeHtml(dom.noun)} neste período.`
+              : `Nenhum estado encontrado para "${escapeHtml(state.query)}".`
+          }</div>`;
+      } else {
+        const listHtml = filteredStates
+          .map((s) => {
+            const share = totalBrasil ? Math.round((s.total / totalBrasil) * 100) : 0;
+            const wBar = (s.total / Math.max(1, maxCount)) * 100;
+            return `
+              <button type="button" class="bairro-card" data-geo-uf="${escapeHtml(s.uf)}">
+                <div class="bairro-card__top">
+                  <span class="geo-card__uf">${escapeHtml(s.uf)}</span>
+                  <span class="bairro-card__name">${escapeHtml(s.nome)}</span>
+                  <span class="bairro-card__cnt">${s.total.toLocaleString("pt-BR")} <small>(${share}%)</small></span>
+                </div>
+                <div class="bairro-card__bar" aria-hidden="true">
+                  <span class="bairro-bar__seg" style="width:${wBar.toFixed(1)}%;background:${dom.color}"></span>
+                </div>
+                <div class="bairro-card__sub">${s.cities} ${s.cities === 1 ? "cidade monitorada" : "cidades monitoradas"} · ver cidades ›</div>
+              </button>
+            `;
+          })
+          .join("");
+        el.leftBairrosView.innerHTML = kpisHtml + `<div class="bairro-list">${listHtml}</div>`;
+      }
+
+      el.leftBairrosView.querySelectorAll("[data-geo-uf]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          clearSearchQuery();
+          selectUf(btn.dataset.geoUf, { fly: true });
+        });
+      });
+      el.leftBairrosView.scrollTop = prevScroll;
+      return;
+    }
+
+    // NÍVEL 3: Bairros da cidade aberta (usa a busca unificada state.query — sem segunda barra de busca!)
+    const stats = computeNeighborhoodStats();
 
     // Monta também os bairros cadastrados da cidade que estão com 0 ocorrências no período
     const activeKeys = new Set(stats.bairros.map((b) => b.key));
@@ -4211,7 +4480,6 @@
     const totalKnownBairros = stats.bairros.length + quietBairros.length;
     if (el.leftBairrosTotal) el.leftBairrosTotal.textContent = String(totalKnownBairros || stats.bairros.length);
 
-    const q = normalizeText(state.bairroSearchQuery);
     const filteredActive = q ? stats.bairros.filter((b) => normalizeText(b.label).includes(q)) : stats.bairros;
     const filteredQuiet = q ? quietBairros.filter((b) => normalizeText(b.label).includes(q)) : quietBairros;
     const maxCount = stats.bairros[0]?.total || 1;
@@ -4231,14 +4499,6 @@
           <span>Na rua</span>
         </div>
       </div>
-
-      <label class="mini-search" aria-label="Filtrar bairros">
-        <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
-          <circle cx="9" cy="9" r="5.8" stroke="currentColor" stroke-width="1.7"/>
-          <path d="M13.5 13.5L17 17" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
-        </svg>
-        <input id="bairroSearchInput" type="search" placeholder="Filtrar bairro…" value="${escapeHtml(state.bairroSearchQuery)}" autocomplete="off">
-      </label>
     `;
 
     const activeListHtml = filteredActive
@@ -4300,26 +4560,13 @@
         `<div class="bairro-empty">${
           totalKnownBairros === 0
             ? "Nenhum bairro identificado nos registros deste período."
-            : `Nenhum bairro encontrado para "${escapeHtml(state.bairroSearchQuery)}".`
+            : `Nenhum bairro encontrado para "${escapeHtml(state.query)}".`
         }</div>`;
     } else {
       el.leftBairrosView.innerHTML =
         kpisHtml +
         (filteredActive.length ? `<div class="bairro-list">${activeListHtml}</div>` : "") +
         quietSectionHtml;
-    }
-
-    const bSearch = document.getElementById("bairroSearchInput");
-    if (bSearch) {
-      bSearch.addEventListener("input", () => {
-        state.bairroSearchQuery = bSearch.value;
-        renderLeftBairros();
-        const nextInput = document.getElementById("bairroSearchInput");
-        if (nextInput) {
-          nextInput.focus();
-          nextInput.setSelectionRange(nextInput.value.length, nextInput.value.length);
-        }
-      });
     }
 
     el.leftBairrosView.querySelectorAll("[data-bairro-key]").forEach((btn) => {
@@ -5110,10 +5357,7 @@
       el.brandLink.addEventListener("click", (e) => {
         if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
         e.preventDefault();
-        state.selectedBairro = "";
-        state.selectedBairroLabel = "";
-        syncBairroUrlParam();
-        loadCityData(NATIONAL_OVERVIEW_CITY.slug, { silent: true, fit: true });
+        selectUf("", { fly: true });
       });
     }
 
