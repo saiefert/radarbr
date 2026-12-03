@@ -57,8 +57,22 @@
       </span>
     </a>
 
-    <!-- Ações rápidas da barra superior (a troca de cidade/estado é pelo zoom ou pela busca lateral) -->
+    <!-- Ações rápidas da barra superior (mobile: busca flutuante estilo Google Maps + clima; desktop: refresh + clima) -->
     <div class="city-bar">
+      <button type="button" class="icon-pill-btn mobile-only-btn" id="mobileBackBtn" title="Voltar" aria-label="Voltar para visão anterior" hidden>
+        <svg class="ico" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+          <path d="M12.5 5L7.5 10l5 5" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+      </button>
+
+      <button type="button" class="mobile-loc-pill" id="mobileLocationBtn" aria-label="Buscar cidade, estado ou bairro">
+        <svg class="mobile-loc-pill__ico" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+          <circle cx="9" cy="9" r="5.8" stroke="currentColor" stroke-width="1.8"/>
+          <path d="M13.5 13.5L17 17" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+        </svg>
+        <span class="mobile-loc-pill__txt" id="mobileLocationLabel">Brasil · Buscar cidade…</span>
+      </button>
+
       <button type="button" class="icon-pill-btn" id="refreshFeedBtn" title="Verificar atualizações agora" aria-label="Atualizar dados">
         <svg class="ico" viewBox="0 0 20 20" fill="none" aria-hidden="true">
           <path d="M16.2 10a6.2 6.2 0 1 1-1.6-4.2M16.2 3.8v2.9h-2.9" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
@@ -172,6 +186,9 @@
         <span>Painel</span>
         <span class="map-reopen-btn__cnt" id="openLeftCount">0</span>
       </button>
+
+      <!-- Mobile horizontal layer switcher strip right on the map -->
+      <div class="mobile-domain-strip" id="mobileDomainStrip" role="radiogroup" aria-label="Camadas no mapa"></div>
 
       <!-- Map top-left layer toggles (Pontos | Bairros) -->
       <div class="map-toggles" id="mapLayerToggles" role="group" aria-label="Camadas do mapa">

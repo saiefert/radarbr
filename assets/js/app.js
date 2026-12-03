@@ -516,6 +516,10 @@
 
   const el = {
     brandLink: document.querySelector(".brand"),
+    mobileBackBtn: document.getElementById("mobileBackBtn"),
+    mobileLocationBtn: document.getElementById("mobileLocationBtn"),
+    mobileLocationLabel: document.getElementById("mobileLocationLabel"),
+    mobileDomainStrip: document.getElementById("mobileDomainStrip"),
     refreshFeedBtn: document.getElementById("refreshFeedBtn"),
     feedStatus: document.getElementById("feedStatus"),
     feedStatusText: document.getElementById("feedStatusText"),
@@ -1426,7 +1430,7 @@
     state.jobLevelFilter = "todos";
     state.cityCardExpanded = false;
     state.cityCardHighlightId = "";
-    state.categoriesCollapsed = false;
+    state.categoriesCollapsed = !isDesktop();
     const nextUrl = new URL(window.location.href);
     if (kind === "crimes") nextUrl.searchParams.delete("camada");
     else nextUrl.searchParams.set("camada", kind);
@@ -2693,10 +2697,20 @@
     return item.precisao !== "rua" && !item.bairroNorm && !(item.afetados && item.afetados.length);
   }
 
+  function syncMapCardBodyClasses() {
+    const climateVisible = Boolean(el.mapClimateCard && !el.mapClimateCard.hidden);
+    const cityVisible = Boolean(el.mapCityCard && !el.mapCityCard.hidden);
+    const hasCard = climateVisible || cityVisible;
+    const isOpen = (climateVisible && Boolean(state.climateCardExpanded)) || (cityVisible && Boolean(state.cityCardExpanded));
+    document.body.classList.toggle("has-map-card", hasCard);
+    document.body.classList.toggle("has-map-card-open", isOpen);
+  }
+
   function hideCityCard() {
     if (!el.mapCityCard) return;
     el.mapCityCard.hidden = true;
     el.mapCityCard.innerHTML = "";
+    syncMapCardBodyClasses();
   }
 
   const CITY_CARD_COPY = {
@@ -2867,6 +2881,7 @@
       if (!state.cityCardExpanded) state.cityCardHighlightId = "";
       renderCityUnlocalizedCard(cityOnlyItems, localizedCount, pinCount);
     });
+    syncMapCardBodyClasses();
     if (expanded) scrollHighlightedCityCardItem(el.mapCityCard);
   }
 
@@ -2942,6 +2957,7 @@
     if (!el.mapClimateCard) return;
     el.mapClimateCard.hidden = true;
     el.mapClimateCard.innerHTML = "";
+    syncMapCardBodyClasses();
   }
 
   function renderClimateCityVisuals(inmetAlerts, localizedCount, cityOnlyNews = []) {
@@ -3107,6 +3123,7 @@
     document.getElementById("climateCardOpenWxBtn")?.addEventListener("click", () => {
       openWeatherModal();
     });
+    syncMapCardBodyClasses();
     if (expanded) scrollHighlightedCityCardItem(el.mapClimateCard);
   }
 
@@ -5044,9 +5061,72 @@
     });
   }
 
+  function renderMobileTopControls() {
+    const isOverview = Boolean(state.cityMeta?.overview);
+    const isNational = Boolean(state.cityMeta?.national && !isOverview);
+    const inUf = Boolean(isOverview && state.selectedUf && UF_META_FRONTEND[state.selectedUf]);
+    const inCity = Boolean(state.cityMeta && !isOverview && !isNational);
+
+    if (el.mobileLocationLabel) {
+      if (inCity && state.selectedBairro) {
+        el.mobileLocationLabel.textContent = `${state.cityMeta.nome} · ${state.selectedBairroLabel || state.selectedBairro}`;
+      } else if (inCity) {
+        el.mobileLocationLabel.textContent = `${state.cityMeta.nome} — ${state.cityMeta.uf}`;
+      } else if (inUf) {
+        el.mobileLocationLabel.textContent = `${UF_META_FRONTEND[state.selectedUf][0]} (${state.selectedUf})`;
+      } else if (isNational) {
+        el.mobileLocationLabel.textContent = "Brasil · Polícia Federal";
+      } else {
+        el.mobileLocationLabel.textContent = "Brasil · Buscar cidade ou estado…";
+      }
+    }
+
+    if (el.mobileBackBtn) {
+      el.mobileBackBtn.hidden = !(inCity || inUf || isNational || Boolean(state.selectedBairro));
+    }
+
+    if (el.mobileDomainStrip) {
+      if (isNational) {
+        el.mobileDomainStrip.hidden = true;
+        el.mobileDomainStrip.innerHTML = "";
+      } else {
+        el.mobileDomainStrip.hidden = false;
+        const countFor = isOverview
+          ? (k) =>
+              (state.overviewCities || [])
+                .filter((c) => !state.selectedUf || String(c.uf || "").toUpperCase() === state.selectedUf)
+                .reduce((s, c) => s + (Number(c?.[k]) || 0), 0)
+          : (k) => filterItems(getSourceByKind(k), { kind: k, ignoreTypes: true, ignoreJobLevel: true }).length;
+
+        el.mobileDomainStrip.innerHTML = DOMAINS.map((d) => {
+          const on = d.kind === state.activeDomainTab;
+          const isPending = !isOverview && state.pendingDomains.has(d.kind);
+          const cnt = countFor(d.kind);
+          const cntLabel = isPending ? "…" : cnt.toLocaleString("pt-BR");
+          return `
+            <button type="button" class="mobile-domain-chip ${on ? "is-active" : ""}" data-mobile-domain="${d.kind}" role="radio" aria-checked="${on}" style="--dom-color:${d.color}">
+              <span class="mobile-domain-chip__ico">${d.icon}</span>
+              <span>${escapeHtml(d.label)}</span>
+              <span class="mobile-domain-chip__cnt">${cntLabel}</span>
+            </button>
+          `;
+        }).join("");
+
+        el.mobileDomainStrip.querySelectorAll("[data-mobile-domain]").forEach((btn) => {
+          btn.addEventListener("click", () => setActiveDomain(btn.dataset.mobileDomain));
+        });
+        if (!el.mobileDomainStrip.dataset.bound) {
+          el.mobileDomainStrip.dataset.bound = "1";
+          L.DomEvent.disableClickPropagation(el.mobileDomainStrip);
+        }
+      }
+    }
+  }
+
   function refreshRadarViews() {
     renderWeatherPill();
     updateStatusPills();
+    renderMobileTopControls();
     syncMapToggleButtons();
     renderTimeBar();
     renderLeftActiveBar();
@@ -5316,6 +5396,7 @@
           } else {
             renderCategoryPanel();
             updateStatusPills();
+            renderMobileTopControls();
           }
         })
       );
@@ -5358,6 +5439,36 @@
         if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
         e.preventDefault();
         selectUf("", { fly: true });
+      });
+    }
+
+    if (el.mobileBackBtn) {
+      el.mobileBackBtn.addEventListener("click", () => {
+        if (state.selectedBairro) {
+          selectBairro("", "", { fly: true });
+          return;
+        }
+        if (state.cityMeta && !state.cityMeta.overview && !state.cityMeta.national) {
+          const uf = String(state.cityMeta.uf || "").toUpperCase();
+          selectUf(UF_META_FRONTEND[uf] ? uf : "", { fly: true });
+          return;
+        }
+        selectUf("", { fly: true });
+      });
+    }
+
+    if (el.mobileLocationBtn) {
+      el.mobileLocationBtn.addEventListener("click", () => {
+        if (!isDesktop() && state.mobileTab === "mapa") {
+          switchMobileTab("relatorios");
+        }
+        setTimeout(() => {
+          if (el.reportSearchInput) {
+            el.reportSearchInput.focus();
+            ensureSearchTotals();
+            renderSearchSuggest();
+          }
+        }, 60);
       });
     }
 
@@ -5522,6 +5633,7 @@
     const requestedBairro = normalizeText(URL_PARAMS.get("bairro") || "");
     if (requestedBairro) state.selectedBairro = requestedBairro;
 
+    state.categoriesCollapsed = !isDesktop();
     applyPanelLayoutState();
     switchLeftTab("feed");
     bindEvents();
