@@ -295,11 +295,16 @@ async function handleCityGeo(request, env, ctx, slug) {
       sbFetch(env, `/rest/v1/cities?select=slug,nome,uf,rotulo,lat,lng,zoom&slug=eq.${encodeURIComponent(slug)}&limit=1`),
       sbFetch(
         env,
-        `/rest/v1/neighborhoods?select=nome_normalizado,nome_exibicao,lat,lng,polygon_json&city_slug=eq.${encodeURIComponent(slug)}&limit=2000`
+        `/rest/v1/neighborhoods?select=nome_normalizado,nome_exibicao,lat,lng,polygon_json,fonte&city_slug=eq.${encodeURIComponent(slug)}&limit=2000`
       ).catch(() =>
         sbFetch(
           env,
-          `/rest/v1/neighborhoods?select=nome_normalizado,nome_exibicao,lat,lng&city_slug=eq.${encodeURIComponent(slug)}&limit=2000`
+          `/rest/v1/neighborhoods?select=nome_normalizado,nome_exibicao,lat,lng,polygon_json&city_slug=eq.${encodeURIComponent(slug)}&limit=2000`
+        ).catch(() =>
+          sbFetch(
+            env,
+            `/rest/v1/neighborhoods?select=nome_normalizado,nome_exibicao,lat,lng&city_slug=eq.${encodeURIComponent(slug)}&limit=2000`
+          )
         )
       ),
     ]);
@@ -316,6 +321,7 @@ async function handleCityGeo(request, env, ctx, slug) {
         lng: b.lng,
         ...(b.nome_exibicao ? { nome: b.nome_exibicao } : {}),
         ...(b.polygon_json ? { polygon: b.polygon_json } : {}),
+        ...(b.fonte ? { fonte: b.fonte } : {}),
       };
       bairros[b.nome_normalizado] = entry;
     }

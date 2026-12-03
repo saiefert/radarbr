@@ -21,8 +21,11 @@ Uso:
 from __future__ import annotations
 
 import argparse
+import gzip
 import json
+import math
 import os
+import re
 import sqlite3
 import struct
 import sys
@@ -35,6 +38,7 @@ from typing import Any
 
 from radarbr_lib import (
     DEFAULT_USER_AGENT,
+    ROOT_DIR,
     SupabaseClient,
     deterministic_jitter,
     get_env,
@@ -438,6 +442,320 @@ def _rings_centroid(rings: list[list[tuple[float, float]]]) -> tuple[float, floa
     return round((min(ys) + max(ys)) / 2.0, 6), round((min(xs) + max(xs)) / 2.0, 6)
 
 
+# ==================== CNEFE 2022 GAP-FILLING (HULL-BOUNDED VORONOI) ====================
+_CNEFE_SKIP_RE = re.compile(
+    r"\b(rural|zona rural|area rural|estrada|rodovia|gleba|fazenda|sitio|chacara rural|distrito sede|"
+    r"zona urbana|area urbana|loteamento rural|br\s*\d|pr\s*\d|sp\s*\d|ms\s*\d|mg\s*\d|rj\s*\d|rs\s*\d|sc\s*\d)\b",
+    re.IGNORECASE,
+)
+_PT_LOWER_WORDS = {"da", "de", "do", "das", "dos", "e", "em", "na", "no", "nas", "nos", "a", "o"}
+_ROMAN_WORDS = {"ii": "II", "iii": "III", "iv": "IV", "v": "V", "vi": "VI", "vii": "VII", "viii": "VIII"}
+
+
+def _canon_cnefe_key(norm: str) -> str:
+    clean = re.sub(r"[-–—/]+", " ", str(norm or "")).strip()
+    clean = re.sub(r"\s+", " ", clean)
+    return re.sub(r"\b0+(\d)", r"\1", clean)
+
+
+def _format_pt_bairro_name(raw: str) -> str:
+    words = re.sub(r"\s+", " ", str(raw or "")).strip().split(" ")
+    out: list[str] = []
+    for idx, w in enumerate(words):
+        lw = w.lower()
+        if lw in _ROMAN_WORDS:
+            out.append(_ROMAN_WORDS[lw])
+        elif idx > 0 and lw in _PT_LOWER_WORDS:
+            out.append(lw)
+        elif w.isdigit():
+            out.append(w)
+        else:
+            out.append(w[:1].upper() + w[1:].lower())
+    return " ".join(out)
+
+
+def _point_in_geojson_poly(lng: float, lat: float, geom: dict[str, Any] | None) -> bool:
+    if not geom:
+        return False
+    gtype = geom.get("type")
+    if gtype == "Polygon":
+        ring = (geom.get("coordinates") or [[]])[0]
+        return len(ring) >= 4 and _ring_contains(lng, lat, [(p[0], p[1]) for p in ring])
+    if gtype == "MultiPolygon":
+        for poly in geom.get("coordinates") or []:
+            ring = (poly or [[]])[0]
+            if len(ring) >= 4 and _ring_contains(lng, lat, [(p[0], p[1]) for p in ring]):
+                return True
+    return False
+
+
+def _convex_hull(pts: list[tuple[float, float]]) -> list[tuple[float, float]]:
+    """Andrew's monotone chain convex hull em ordem anti-horária (sem fechar o anel)."""
+    uniq = sorted(set(pts))
+    if len(uniq) <= 2:
+        return uniq
+
+    def cross(o: tuple[float, float], a: tuple[float, float], b: tuple[float, float]) -> float:
+        return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+
+    lower: list[tuple[float, float]] = []
+    for p in uniq:
+        while len(lower) >= 2 and cross(lower[-2], lower[-1], p) <= 0:
+            lower.pop()
+        lower.append(p)
+    upper: list[tuple[float, float]] = []
+    for p in reversed(uniq):
+        while len(upper) >= 2 and cross(upper[-2], upper[-1], p) <= 0:
+            upper.pop()
+        upper.append(p)
+    return lower[:-1] + upper[:-1]
+
+
+def _buffer_convex_poly(
+    hull: list[tuple[float, float]], center: tuple[float, float], pad_deg: float = 0.0011
+) -> list[tuple[float, float]]:
+    """Expande suavemente um polígono convexo (ou cria um octógono se houver < 3 pontos) para cobrir ruas da borda."""
+    cx, cy = center
+    if len(hull) < 3:
+        r = max(pad_deg * 2.0, 0.0022)
+        return [(cx + r * math.cos(2 * math.pi * i / 8), cy + r * math.sin(2 * math.pi * i / 8)) for i in range(8)]
+    expanded: list[tuple[float, float]] = []
+    for x, y in hull:
+        dx, dy = x - cx, y - cy
+        d = math.hypot(dx, dy)
+        if d > 1e-7:
+            expanded.append((x + (dx / d) * pad_deg, y + (dy / d) * pad_deg))
+        else:
+            expanded.append((x, y))
+    return expanded
+
+
+def _clip_polygon_halfplane(
+    poly: list[tuple[float, float]],
+    px: float,
+    py: float,
+    nx: float,
+    ny: float,
+) -> list[tuple[float, float]]:
+    """Sutherland-Hodgman: mantém a metade do polígono onde (v - p) · n <= 0."""
+    if len(poly) < 3:
+        return []
+    out: list[tuple[float, float]] = []
+    prev = poly[-1]
+    prev_d = (prev[0] - px) * nx + (prev[1] - py) * ny
+    for cur in poly:
+        cur_d = (cur[0] - px) * nx + (cur[1] - py) * ny
+        if cur_d <= 0:
+            if prev_d > 0:
+                t = prev_d / (prev_d - cur_d)
+                out.append((prev[0] + t * (cur[0] - prev[0]), prev[1] + t * (cur[1] - prev[1])))
+            out.append(cur)
+        elif prev_d <= 0:
+            t = prev_d / (prev_d - cur_d)
+            out.append((prev[0] + t * (cur[0] - prev[0]), prev[1] + t * (cur[1] - prev[1])))
+        prev, prev_d = cur, cur_d
+    return out
+
+
+def _poly_area_deg2(poly: list[tuple[float, float]]) -> float:
+    if len(poly) < 3:
+        return 0.0
+    acc = 0.0
+    n = len(poly)
+    for i in range(n):
+        x1, y1 = poly[i]
+        x2, y2 = poly[(i + 1) % n]
+        acc += x1 * y2 - x2 * y1
+    return abs(acc) * 0.5
+
+
+def build_cnefe_gap_polygons(
+    slug: str,
+    city_name: str,
+    existing_rows: list[dict[str, Any]],
+    *,
+    force: bool = False,
+    min_addresses: int = 40,
+    min_street_pts: int = 3,
+) -> list[dict[str, Any]]:
+    """Complementa lacunas do IBGE (ex.: Maringá 40.5%, Porto Velho 57.6%, cidades sem malha) usando ruas reais do CNEFE 2022.
+
+    Cada bairro faltante ganha um polígono limpo (envoltória das ruas com filtro de outliers + recorte de Voronoi
+    pelos vizinhos para formar fronteiras contínuas sem sobreposição). Só entra quando a cobertura atual é < 90%
+    (ou quando `force=True`).
+    """
+    cnefe_path = ROOT_DIR / "data_cache" / "cnefe" / f"{slug}.json.gz"
+    if not cnefe_path.exists():
+        return []
+    try:
+        data = json.load(gzip.open(cnefe_path, "rt", encoding="utf-8"))
+    except Exception:
+        return []
+
+    locs = data.get("localidades") or {}
+    ruas = data.get("ruas") or {}
+    if not locs:
+        return []
+
+    existing_polys = [r.get("polygon_json") for r in existing_rows if r.get("polygon_json")]
+    existing_keys = {_canon_cnefe_key(r.get("nome_normalizado", "")) for r in existing_rows}
+    existing_sites = [
+        (float(r["lng"]), float(r["lat"]), 0.0045)
+        for r in existing_rows
+        if r.get("polygon_json") and r.get("lat") is not None and r.get("lng") is not None
+    ]
+
+    # Mede cobertura atual da malha existente sobre os endereços do CNEFE
+    total_addr = sum(int(v[3]) for v in locs.values() if len(v) >= 4)
+    covered_addr = 0
+    if existing_polys and total_addr > 0:
+        for v in locs.values():
+            if len(v) >= 4:
+                lng, lat = float(v[2]), float(v[1])
+                if any(_point_in_geojson_poly(lng, lat, p) for p in existing_polys):
+                    covered_addr += int(v[3])
+    cov_ratio = (covered_addr / total_addr) if total_addr > 0 else 1.0
+    if not force and existing_polys and cov_ratio >= 0.90:
+        return []
+
+    city_norm = _canon_cnefe_key(normalize_text(city_name))
+    merged: dict[str, dict[str, Any]] = {}
+    for raw_k, v in locs.items():
+        if not isinstance(v, list) or len(v) < 4:
+            continue
+        disp, lat, lng, n = str(v[0]), float(v[1]), float(v[2]), int(v[3])
+        ck = _canon_cnefe_key(normalize_text(raw_k))
+        if not ck or len(ck) < 3 or ck.isdigit() or ck == city_norm or ck in ("sede", "centro urbano"):
+            continue
+        if _CNEFE_SKIP_RE.search(ck):
+            continue
+        m = merged.setdefault(ck, {"disp": disp, "best_n": -1, "n": 0, "pts": [], "raw_keys": set()})
+        m["n"] += n
+        m["raw_keys"].add(normalize_text(raw_k))
+        if n > m["best_n"]:
+            m["best_n"] = n
+            m["disp"] = disp
+        m["pts"].append((lng, lat))
+
+    for r in ruas.values():
+        if not isinstance(r, list) or len(r) < 5:
+            continue
+        loc_info = r[4]
+        if isinstance(loc_info, str):
+            ck = _canon_cnefe_key(normalize_text(loc_info))
+            if ck in merged:
+                merged[ck]["pts"].append((float(r[2]), float(r[1])))
+        elif isinstance(loc_info, dict):
+            for lk, lv in loc_info.items():
+                ck = _canon_cnefe_key(normalize_text(lk))
+                if ck in merged and isinstance(lv, list) and len(lv) >= 2:
+                    merged[ck]["pts"].append((float(lv[1]), float(lv[0])))
+
+    # Seleciona localidades relevantes que NÃO estão cobertas pela malha IBGE/OSM existente
+    candidates: list[dict[str, Any]] = []
+    for ck, m in merged.items():
+        if m["n"] < min_addresses or len(m["pts"]) < min_street_pts:
+            continue
+        if ck in existing_keys:
+            continue
+        xs = sorted(p[0] for p in m["pts"])
+        ys = sorted(p[1] for p in m["pts"])
+        med_x, med_y = xs[len(xs) // 2], ys[len(ys) // 2]
+
+        # Se o centróide já cai dentro de um polígono oficial IBGE, não duplicar por cima
+        if existing_polys and any(_point_in_geojson_poly(med_x, med_y, p) for p in existing_polys):
+            continue
+
+        # Remove outliers de endereços etiquetados errado no CNEFE
+        dists = sorted(math.hypot(p[0] - med_x, p[1] - med_y) for p in m["pts"])
+        med_d = dists[len(dists) // 2]
+        max_d = max(0.011, min(0.035, med_d * 2.35))
+        clean_pts = [p for p in m["pts"] if math.hypot(p[0] - med_x, p[1] - med_y) <= max_d]
+        if len(clean_pts) < 3:
+            clean_pts = m["pts"]
+
+        cx = sum(p[0] for p in clean_pts) / len(clean_pts)
+        cy = sum(p[1] for p in clean_pts) / len(clean_pts)
+        char_r = max(0.0025, min(0.018, sum(math.hypot(p[0] - cx, p[1] - cy) for p in clean_pts) / len(clean_pts)))
+        hull = _convex_hull(clean_pts)
+        base_poly = _buffer_convex_poly(hull, (cx, cy), pad_deg=0.0012)
+        aliases = sorted(k for k in m["raw_keys"] if k != ck)
+
+        candidates.append(
+            {
+                "ck": ck,
+                "disp": _format_pt_bairro_name(m["disp"]),
+                "n": m["n"],
+                "cx": cx,
+                "cy": cy,
+                "char_r": char_r,
+                "base_poly": base_poly,
+                "aliases": aliases,
+            }
+        )
+
+    if not candidates:
+        return []
+
+    # Recorte de Voronoi ponderado pelos vizinhos (CNEFE + IBGE) para eliminar sobreposições
+    all_sites = [(c["cx"], c["cy"], c["char_r"], c["ck"]) for c in candidates] + [
+        (sx, sy, sr, f"__ibge_{idx}") for idx, (sx, sy, sr) in enumerate(existing_sites)
+    ]
+
+    out_rows: list[dict[str, Any]] = []
+    for c in candidates:
+        poly = list(c["base_poly"])
+        cx, cy, r_self, ck = c["cx"], c["cy"], c["char_r"], c["ck"]
+        for ox, oy, r_other, ock in all_sites:
+            if ock == ck:
+                continue
+            dx, dy = ox - cx, oy - cy
+            dist = math.hypot(dx, dy)
+            if dist < 1e-6 or dist > 0.065:
+                continue
+            weight = r_self / (r_self + r_other)
+            weight = max(0.36, min(0.64, weight))
+            mx = cx + dx * weight
+            my = cy + dy * weight
+            clipped = _clip_polygon_halfplane(poly, mx, my, dx, dy)
+            if len(clipped) >= 3 and _poly_area_deg2(clipped) > 1e-8:
+                poly = clipped
+
+        if len(poly) < 3:
+            continue
+        ring_closed = poly + [poly[0]]
+        simplified = simplify_ring(ring_closed, tolerance=0.00018)
+        if len(simplified) < 4:
+            simplified = [[round(x, 4), round(y, 4)] for x, y in ring_closed]
+        if len(simplified) < 4:
+            continue
+        if simplified[0] != simplified[-1]:
+            simplified.append(simplified[0])
+
+        # Centróide visual do polígono recortado (para o rótulo cair dentro da área desenhada)
+        p_xs = [pt[0] for pt in simplified[:-1]]
+        p_ys = [pt[1] for pt in simplified[:-1]]
+        label_lng = round(sum(p_xs) / len(p_xs), 6)
+        label_lat = round(sum(p_ys) / len(p_ys), 6)
+        if not (-35.0 <= label_lat <= 6.0 and -75.0 <= label_lng <= -32.0):
+            continue
+
+        out_rows.append(
+            {
+                "city_slug": slug,
+                "nome_normalizado": ck,
+                "nome_exibicao": c["disp"][:120],
+                "lat": label_lat,
+                "lng": label_lng,
+                "aliases": c["aliases"],
+                "fonte": "cnefe_hull",
+                "polygon_json": {"type": "Polygon", "coordinates": [simplified]},
+            }
+        )
+
+    return out_rows
+
+
 def fetch_osm_neighbourhoods(slug: str, ibge_code: str, tolerance: float = 0.00022) -> list[dict[str, Any]]:
     """Bairros do OSM: contornos admin_level=10 quando existem; senão, pontos place=suburb/neighbourhood/quarter."""
     data = overpass_query(
@@ -670,6 +988,16 @@ def main() -> int:
     parser.add_argument("--dry-run", action="store_true", help="Não grava no Supabase.")
     parser.add_argument("--sem-osm", action="store_true", help="Não consulta o OpenStreetMap (só malhas do IBGE).")
     parser.add_argument(
+        "--sem-cnefe",
+        action="store_true",
+        help="Não complementa buracos do IBGE com polígonos gerados a partir das ruas do CNEFE 2022.",
+    )
+    parser.add_argument(
+        "--fill-cnefe",
+        action="store_true",
+        help="Força o complemento com polígonos do CNEFE 2022 mesmo quando a cobertura IBGE já é alta.",
+    )
+    parser.add_argument(
         "--min-pop",
         type=int,
         default=0,
@@ -722,7 +1050,7 @@ def main() -> int:
     for c in cities:
         slug = c["slug"]
         cur_cnt = existing_counts.get(slug, 0)
-        if not args.force and not args.update_polygons and cur_cnt >= args.min_existing:
+        if not args.force and not args.update_polygons and not args.fill_cnefe and cur_cnt >= args.min_existing:
             print(f"[SKIP] {slug:20s} | já possui {cur_cnt:3d} bairros")
             continue
         if codes.get(slug):
@@ -773,6 +1101,16 @@ def main() -> int:
         except Exception as exc:
             print(f"[WARN] OpenStreetMap indisponível para {slug}: {exc}")
 
+    # Complemento CNEFE 2022: preenche buracos de malhas IBGE incompletas (ex.: Maringá, Porto Velho, Cuiabá)
+    # e cria polígonos limpos para cidades sem malha IBGE/OSM (ex.: Rio Branco, São Luís, Campinas...)
+    if not args.sem_cnefe:
+        for c in target_cities:
+            slug = c["slug"]
+            existing = by_slug.get(slug, [])
+            cnefe_rows = build_cnefe_gap_polygons(slug, c["nome"], existing, force=args.fill_cnefe)
+            if cnefe_rows:
+                by_slug.setdefault(slug, []).extend(cnefe_rows)
+
     total_sent = 0
     for c in target_cities:
         slug = c["slug"]
@@ -783,7 +1121,7 @@ def main() -> int:
                 "city_slug,nome_normalizado",
                 rows,
                 batch_size=40,
-                ignore_duplicates=not args.update_polygons,
+                ignore_duplicates=not (args.update_polygons or args.fill_cnefe),
             )
         total_sent += len(rows)
         poly_cnt = sum(1 for r in rows if r.get("polygon_json"))
