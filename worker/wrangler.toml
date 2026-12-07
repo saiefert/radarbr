@@ -6,8 +6,8 @@ keep_vars = true
 [vars]
 ALLOWED_ORIGINS = "*"
 DEFAULT_CITY_SLUG = "campo-grande-ms"
-FEED_CACHE_TTL = "300"
-META_CACHE_TTL = "1800"
+FEED_CACHE_TTL = "1800"
+META_CACHE_TTL = "86400"
 
 # Opcional (Fase 1): descomentando abaixo, o Cloudflare dispara o GitHub Actions no minuto exato
 # [triggers]

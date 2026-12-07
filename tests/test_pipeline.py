@@ -1188,5 +1188,147 @@ class TestGoldenDatasetIntegrity(unittest.TestCase):
         self.assertGreaterEqual(irrelevant_count, 8)
 
 
+class TestSupabaseEgressAndTimeoutGuards(unittest.TestCase):
+    def test_cluster_load_window_discovers_only_active_cities_and_sorts_in_memory(self) -> None:
+        import cluster_incidents as ci
+
+        sb = unittest.mock.MagicMock()
+
+        def fake_get_all(path: str, order: str, **kwargs):
+            if "created_at=gte." in path:
+                return [{"id": "occ-2", "city_slug": "maringa-pr", "escopo": "crime"}]
+            self.assertIn("city_slug=eq.maringa-pr", path)
+            self.assertEqual(order, "id")
+            return [
+                {"id": "occ-2", "city_slug": "maringa-pr", "escopo": "crime", "data_hora_utc": "2026-12-07T12:00:00Z"},
+                {"id": "occ-1", "city_slug": "maringa-pr", "escopo": "crime", "data_hora_utc": "2026-12-06T12:00:00Z"},
+            ]
+
+        sb.get_all.side_effect = fake_get_all
+        rows = ci.load_window(sb, days=4, cidade="", new_since_utc="2026-12-07T10:00:00Z")
+        self.assertEqual([r["id"] for r in rows], ["occ-1", "occ-2"])
+        self.assertEqual(sb.get_all.call_count, 2)
+
+    def test_cluster_load_window_falls_back_to_batched_cities_on_57014_timeout(self) -> None:
+        import cluster_incidents as ci
+
+        sb = unittest.mock.MagicMock()
+
+        def fake_get_all(path: str, order: str, **kwargs):
+            if "created_at=gte." in path:
+                raise RuntimeError(
+                    'Supabase HTTP 500: {"code":"57014","message":"canceling statement due to statement timeout"}'
+                )
+            self.assertIn("city_slug=in.", path)
+            return [
+                {"id": "occ-a", "city_slug": "maringa-pr", "escopo": "crime", "data_hora_utc": "2026-12-07T10:00:00Z"},
+            ]
+
+        sb.get_all.side_effect = fake_get_all
+        with unittest.mock.patch.object(
+            ci, "load_cached_sourced_city_slugs", return_value={"maringa-pr", "curitiba-pr"}
+        ):
+            rows = ci.load_window(sb, days=4, cidade="", new_since_utc="2026-12-07T10:00:00Z")
+        self.assertEqual([r["id"] for r in rows], ["occ-a"])
+
+    def test_flush_source_updates_uses_batch_rpc_and_economical_fallback(self) -> None:
+        import ingest_worker as iw
+
+        sb = unittest.mock.MagicMock()
+        now_iso = "2026-12-07T12:00:00Z"
+        recent_iso = "2026-12-07T11:00:00Z"
+        updates = [
+            (
+                {
+                    "id": 1,
+                    "etag": "e1",
+                    "last_modified": None,
+                    "ultimo_sucesso_em": recent_iso,
+                    "falhas_consecutivas": 0,
+                },
+                {
+                    "etag": "e1",
+                    "last_modified": None,
+                    "ultimo_sucesso_em": now_iso,
+                    "ultimo_erro": None,
+                    "falhas_consecutivas": 0,
+                    "updated_at": now_iso,
+                },
+            ),
+            (
+                {
+                    "id": 2,
+                    "etag": "e2",
+                    "last_modified": None,
+                    "ultimo_sucesso_em": recent_iso,
+                    "falhas_consecutivas": 0,
+                },
+                {"ultimo_erro": "HTTP 503", "falhas_consecutivas": 1, "updated_at": now_iso},
+            ),
+        ]
+
+        # Caminho feliz: 1 chamada RPC para todas as fontes
+        self.assertEqual(iw.flush_source_updates(sb, updates), 2)
+        sb.rpc.assert_called_once()
+        sb.patch.assert_not_called()
+
+        # Fallback quando RPC ainda não existe (PGRST202): só envia PATCH para fonte 2 (com erro), pula fonte 1 inalterada
+        sb.reset_mock()
+        sb.rpc.side_effect = RuntimeError("PGRST202: Could not find the function public.batch_update_sources")
+        patched = iw.flush_source_updates(sb, updates)
+        self.assertEqual(patched, 1)
+        sb.patch.assert_called_once()
+        self.assertIn("id=eq.2", sb.patch.call_args.args[0])
+
+    def test_tokens_used_last_24h_prefers_rpc_over_paginated_scan(self) -> None:
+        sb = unittest.mock.MagicMock()
+        sb.rpc.return_value = [{"tokens_groq": 1200, "tokens_gemini": 300, "tokens_workers_ai": 450}]
+        used = lib.tokens_used_last_24h(sb)
+        self.assertEqual(used, {"groq": 1200, "gemini": 300, "workers_ai": 450})
+        sb.get_all.assert_not_called()
+
+    def test_neighborhood_names_does_not_fetch_geocode_cache_and_caches_cnefe_in_data_cache(self) -> None:
+        import tempfile
+        import urllib.error
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            sb = unittest.mock.MagicMock()
+            sb.base_url = "https://example.supabase.co"
+            sb.service_key = "sb_secret_test"
+            sb.get_all.return_value = [
+                {
+                    "id": 1,
+                    "nome_normalizado": "zona 07",
+                    "nome_exibicao": "Zona 07",
+                    "lat": -23.4,
+                    "lng": -51.9,
+                    "aliases": [],
+                }
+            ]
+            with (
+                unittest.mock.patch.object(lib, "DATA_CACHE_DIR", tmp_path / "data_cache"),
+                unittest.mock.patch.object(lib, "JOB_CACHE_DIR", tmp_path / "job_cache"),
+                unittest.mock.patch(
+                    "urllib.request.urlopen",
+                    side_effect=urllib.error.HTTPError("http://x", 404, "Not Found", {}, None),
+                ) as mock_open,
+            ):
+                geo = lib.LayeredGeocoder(sb=sb, enable_osm=False, dry_run=True)
+                names = geo.neighborhood_names("cidade-teste-zz")
+                self.assertIn("zona 07", names)
+                # Só consultou neighborhoods, NUNCA geocode_cache
+                self.assertEqual(sb.get_all.call_count, 1)
+                self.assertIn("/rest/v1/neighborhoods", sb.get_all.call_args.args[0])
+                # 404 do CNEFE foi gravado em data_cache/cnefe/_missing.json
+                self.assertEqual(mock_open.call_count, 1)
+
+                # Segunda instância (próxima execução): 0 chamadas ao Supabase e 0 chamadas ao Storage
+                geo2 = lib.LayeredGeocoder(sb=sb, enable_osm=False, dry_run=True)
+                self.assertIn("zona 07", geo2.neighborhood_names("cidade-teste-zz"))
+                self.assertEqual(sb.get_all.call_count, 1)
+                self.assertEqual(mock_open.call_count, 1)
+
+
 if __name__ == "__main__":
     unittest.main()

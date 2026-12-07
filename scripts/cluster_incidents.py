@@ -24,9 +24,18 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from incident_clustering import MAX_BLOCK_ITEMS, IncidentClusterer, choose_canonical, majority_tipo
-from radarbr_lib import LLMClassifier, SupabaseClient, get_env, load_local_dev_vars, load_run_budget
+from radarbr_lib import (
+    LLMClassifier,
+    SupabaseClient,
+    get_env,
+    load_cached_cities,
+    load_cached_sourced_city_slugs,
+    load_local_dev_vars,
+    load_run_budget,
+)
 
 ESCOPOS = ("crime", "transito", "evento", "servicos", "clima")
+CITY_BATCH_SIZE = 15
 
 
 def _q(v: str) -> str:
@@ -40,26 +49,86 @@ _CLUSTER_SELECT = (
 )
 
 
-def load_window(sb: SupabaseClient, days: int, cidade: str) -> list[dict[str, Any]]:
-    since = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    city_filter = f"&city_slug=eq.{_q(cidade)}" if cidade else "&city_slug=not.is.null"
+def _discover_active_pairs(sb: SupabaseClient, since_utc: str, new_since_utc: str) -> set[tuple[str, str]] | None:
+    """Descobre quais (city_slug, escopo) receberam novidades desde new_since_utc.
+    Retorna None se o banco ainda não tiver o índice `idx_occ_created_at_recent` (timeout 57014)."""
+    try:
+        recent = sb.get_all(
+            f"/rest/v1/occurrences?select=id,city_slug,escopo&created_at=gte.{_q(new_since_utc)}"
+            f"&data_hora_utc=gte.{_q(since_utc)}&city_slug=not.is.null"
+            f"&escopo=in.({','.join(ESCOPOS)})&origem=not.in.(alerta_inmet,concessionaria)",
+            order="id",
+        )
+    except RuntimeError as exc:
+        if "57014" in str(exc) or "statement timeout" in str(exc).lower():
+            return None
+        raise
+    return {
+        (str(r["city_slug"]), str(r["escopo"])) for r in recent if r.get("city_slug") and r.get("escopo") in ESCOPOS
+    }
+
+
+def _fetch_window_for_cities(
+    sb: SupabaseClient,
+    since_utc: str,
+    city_slugs: list[str],
+    escopos: tuple[str, ...] = ESCOPOS,
+) -> list[dict[str, Any]]:
+    """Carrega a janela por lotes de cidades usando o índice `idx_occ_city_escopo_dt` (evita sequential scan e timeout)."""
     rows: list[dict[str, Any]] = []
-    offset = 0
-    while True:
-        chunk = (
-            sb.get(
-                f"/rest/v1/occurrences?select={_CLUSTER_SELECT}&data_hora_utc=gte.{_q(since)}{city_filter}"
-                f"&escopo=in.({','.join(ESCOPOS)})&origem=not.in.(alerta_inmet,concessionaria)"
-                f"&order=data_hora_utc.asc&limit=1000&offset={offset}"
-            )
-            or []
+    escopo_csv = ",".join(escopos)
+    for i in range(0, len(city_slugs), CITY_BATCH_SIZE):
+        batch = city_slugs[i : i + CITY_BATCH_SIZE]
+        if len(batch) == 1:
+            city_filter = f"&city_slug=eq.{_q(batch[0])}"
+        else:
+            city_filter = f"&city_slug=in.({','.join(_q(s) for s in batch)})"
+        chunk = sb.get_all(
+            f"/rest/v1/occurrences?select={_CLUSTER_SELECT}&data_hora_utc=gte.{_q(since_utc)}{city_filter}"
+            f"&escopo=in.({escopo_csv})&origem=not.in.(alerta_inmet,concessionaria)",
+            order="id",
         )
         rows.extend(chunk)
-        if len(chunk) < 1000:
-            break
-        offset += 1000
+    return rows
+
+
+def load_window(
+    sb: SupabaseClient,
+    days: int,
+    cidade: str,
+    new_since_utc: str | None = None,
+    attach_titles: bool = False,
+) -> list[dict[str, Any]]:
+    since = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    active_pairs: set[tuple[str, str]] | None = None
+    if cidade:
+        target_cities = [cidade]
+        target_escopos = ESCOPOS
+    else:
+        if new_since_utc:
+            active_pairs = _discover_active_pairs(sb, since, new_since_utc)
+            if active_pairs is not None:
+                if not active_pairs:
+                    return []
+                target_cities = sorted({slug for slug, _ in active_pairs})
+                target_escopos = tuple(sorted({esc for _, esc in active_pairs}))
+            else:
+                target_cities = sorted(load_cached_sourced_city_slugs(sb))
+                target_escopos = ESCOPOS
+        else:
+            target_cities = sorted(load_cached_sourced_city_slugs(sb))
+            target_escopos = ESCOPOS
+
+    if not target_cities:
+        return []
+
+    rows = _fetch_window_for_cities(sb, since, target_cities, target_escopos)
     rows = [r for r in rows if r.get("origem") not in ("alerta_inmet", "concessionaria")]
-    attach_alternative_titles(sb, rows)
+    if active_pairs is not None:
+        rows = [r for r in rows if (r.get("city_slug"), r.get("escopo")) in active_pairs]
+    rows.sort(key=lambda r: (str(r.get("data_hora_utc") or ""), str(r.get("id") or "")))
+    if attach_titles:
+        attach_alternative_titles(sb, rows)
     return rows
 
 
@@ -251,20 +320,18 @@ def main() -> int:
         if budget:
             print(budget.describe())
     clusterer = IncidentClusterer(classifier)
-    rows = load_window(sb, max(1, args.days), args.cidade.strip().lower())
-    new_since = None if args.full else (datetime.now(timezone.utc) - timedelta(hours=args.new_hours)).isoformat()
+    new_since_dt = None if args.full else (datetime.now(timezone.utc) - timedelta(hours=args.new_hours))
+    new_since = new_since_dt.isoformat() if new_since_dt else None
+    new_since_utc = new_since_dt.strftime("%Y-%m-%dT%H:%M:%SZ") if new_since_dt else None
+    rows = load_window(sb, max(1, args.days), args.cidade.strip().lower(), new_since_utc=new_since_utc)
     blocks = build_blocks(rows, new_since)
-    cities = (
-        {
-            c["slug"]: c
-            for c in (
-                sb.get("/rest/v1/cities?select=slug,nome,uf&slug=in.(" + ",".join(sorted({b[0] for b in blocks})) + ")")
-                or []
-            )
-        }
-        if blocks
-        else {}
-    )
+    if blocks:
+        # Só busca títulos alternativos das ocorrências que realmente entraram em blocos (2+ itens)
+        block_rows_by_id = {r["id"]: r for _, _, items in blocks for r in items}
+        attach_alternative_titles(sb, list(block_rows_by_id.values()))
+    all_cities = load_cached_cities(sb) if blocks else []
+    needed_slugs = {b[0] for b in blocks}
+    cities = {c["slug"]: c for c in all_cities if c.get("slug") in needed_slugs}
 
     print(
         f"Ocorrências na janela: {len(rows)} | blocos a revisar: {len(blocks)} | "

@@ -35,14 +35,20 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Restaurar cache local (CNEFE + municípios — economiza egress Supabase)
-        uses: actions/cache@v4
+      - name: Restaurar cache local (CNEFE + bairros + municípios — economiza egress Supabase)
+        uses: actions/cache/restore@v4
         with:
           path: data_cache
-          key: radarbr-datacache-v1-ev${{ matrix.fatia }}-${{ github.run_id }}
+          key: radarbr-datacache-v2-ev${{ matrix.fatia }}-${{ github.run_id }}
           restore-keys: |
-            radarbr-datacache-v1-ev${{ matrix.fatia }}-
-            radarbr-datacache-v1-
+            radarbr-datacache-v2-ev${{ matrix.fatia }}-
+            radarbr-datacache-v2-
+
+      - name: Snapshot inicial do data_cache
+        id: cache-before
+        run: |
+          mkdir -p data_cache
+          echo "hash=$(find data_cache -type f -printf '%p:%s:%Ts\n' | sort | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
 
       - name: Executar coleta de Eventos & Cultura
         if: ${{ inputs.cidade == '' || matrix.fatia == 1 }}
@@ -72,3 +78,17 @@ jobs:
               --prazo-llm 8 \
               --worker-name "gha-eventos-f${{ matrix.fatia }}"
           fi
+
+      - name: Verificar alterações no data_cache
+        id: cache-after
+        if: always()
+        run: |
+          after=$(find data_cache -type f -printf '%p:%s:%Ts\n' 2>/dev/null | sort | sha256sum | cut -d' ' -f1)
+          echo "changed=$([ "$after" != "${{ steps.cache-before.outputs.hash }}" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+
+      - name: Salvar data_cache (somente se houve mudança)
+        if: always() && steps.cache-after.outputs.changed == 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: data_cache
+          key: radarbr-datacache-v2-ev${{ matrix.fatia }}-${{ github.run_id }}

@@ -139,6 +139,17 @@ CREATE TABLE IF NOT EXISTS public.occurrences (
 CREATE INDEX IF NOT EXISTS idx_occ_city_escopo_dt
   ON public.occurrences (city_slug, escopo, data_hora_utc DESC);
 
+-- Consultas nacionais por janela de tempo (get_national_overview, cluster_incidents --full):
+-- sem este índice, Postgres fazia sequential scan na tabela inteira até estourar statement_timeout (57014).
+CREATE INDEX IF NOT EXISTS idx_occ_dt_escopo
+  ON public.occurrences (data_hora_utc DESC, escopo)
+  WHERE city_slug IS NOT NULL;
+
+-- Descoberta rápida de cidades/escopos com novidades nas últimas N horas (cluster_incidents incremental)
+CREATE INDEX IF NOT EXISTS idx_occ_created_at_recent
+  ON public.occurrences (created_at DESC)
+  WHERE city_slug IS NOT NULL;
+
 -- Ocorrência que atinge vários bairros (corte de água/luz, interdição): a lista de bairros afetados e, quando a
 -- fonte oficial traz, o desenho da área (GeoJSON simplificado). O filtro de bairro do site considera todos.
 ALTER TABLE public.occurrences ADD COLUMN IF NOT EXISTS bairros_afetados TEXT[] NOT NULL DEFAULT '{}';
@@ -200,6 +211,7 @@ CREATE TABLE IF NOT EXISTS public.occurrence_sources (
 );
 
 CREATE INDEX IF NOT EXISTS idx_occ_sources_occ ON public.occurrence_sources (occurrence_id);
+CREATE INDEX IF NOT EXISTS idx_occ_sources_created_at ON public.occurrence_sources (created_at DESC);
 
 -- Título de cada matéria agrupada (popup lista "Fonte — título — Ver matéria")
 ALTER TABLE public.occurrence_sources ADD COLUMN IF NOT EXISTS titulo TEXT;
@@ -309,6 +321,9 @@ CREATE TABLE IF NOT EXISTS public.ingestion_runs (
 );
 
 CREATE INDEX IF NOT EXISTS idx_ingestion_runs_started ON public.ingestion_runs (started_at DESC);
+CREATE INDEX IF NOT EXISTS idx_ingestion_runs_escopo_finished
+  ON public.ingestion_runs (escopo, finished_at DESC NULLS LAST, started_at DESC)
+  WHERE status IN ('ok', 'partial');
 
 -- Workers AI (Cloudflare) como provedor: entra no orçamento diário de tokens (projetos já existentes)
 ALTER TABLE public.ingestion_runs ADD COLUMN IF NOT EXISTS tokens_workers_ai INTEGER NOT NULL DEFAULT 0;
@@ -364,6 +379,51 @@ AS $$
   SELECT COALESCE(SUM(google_geo_calls), 0)::INTEGER
   FROM public.ingestion_runs
   WHERE started_at >= date_trunc('month', NOW() AT TIME ZONE 'UTC');
+$$;
+
+-- Soma de tokens das últimas 24h no banco (1 linha em vez de baixar centenas de linhas 17x/hora)
+CREATE OR REPLACE FUNCTION public.get_tokens_used_last_24h()
+RETURNS TABLE (
+  tokens_groq       BIGINT,
+  tokens_gemini     BIGINT,
+  tokens_workers_ai BIGINT
+)
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+AS $$
+  SELECT
+    COALESCE(SUM(r.tokens_groq), 0)::BIGINT       AS tokens_groq,
+    COALESCE(SUM(r.tokens_gemini), 0)::BIGINT     AS tokens_gemini,
+    COALESCE(SUM(r.tokens_workers_ai), 0)::BIGINT AS tokens_workers_ai
+  FROM public.ingestion_runs r
+  WHERE r.started_at >= NOW() - INTERVAL '24 hours';
+$$;
+
+-- Atualiza dezenas/centenas de fontes em UMA única chamada RPC (substitui centenas de PATCHs individuais/hora
+-- que inflavam Log Ingestion e WAL no Supabase).
+CREATE OR REPLACE FUNCTION public.batch_update_sources(p_rows JSONB)
+RETURNS INTEGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+AS $$
+DECLARE
+  updated_count INTEGER := 0;
+BEGIN
+  UPDATE public.sources s
+  SET
+    etag                = CASE WHEN (r ? 'etag') THEN NULLIF(r->>'etag', '') ELSE s.etag END,
+    last_modified       = CASE WHEN (r ? 'last_modified') THEN NULLIF(r->>'last_modified', '') ELSE s.last_modified END,
+    ultimo_sucesso_em   = CASE WHEN (r ? 'ultimo_sucesso_em') THEN NULLIF(r->>'ultimo_sucesso_em', '')::TIMESTAMPTZ ELSE s.ultimo_sucesso_em END,
+    ultimo_erro         = CASE WHEN (r ? 'ultimo_erro') THEN NULLIF(r->>'ultimo_erro', '') ELSE s.ultimo_erro END,
+    falhas_consecutivas = CASE WHEN (r ? 'falhas_consecutivas') THEN COALESCE((r->>'falhas_consecutivas')::INTEGER, 0) ELSE s.falhas_consecutivas END,
+    updated_at          = COALESCE(NULLIF(r->>'updated_at', '')::TIMESTAMPTZ, NOW())
+  FROM jsonb_array_elements(p_rows) AS r
+  WHERE s.id = (r->>'id')::BIGINT;
+
+  GET DIAGNOSTICS updated_count = ROW_COUNT;
+  RETURN updated_count;
+END;
 $$;
 
 -- Retorno ganhou fontes_json (Entrega C) e bairros_afetados/area_json: Postgres exige DROP antes de mudar o retorno
@@ -604,6 +664,11 @@ BEGIN
     AND (escopo NOT IN ('evento', 'servicos', 'clima') OR COALESCE(data_fim_local, data_local) < CURRENT_DATE - INTERVAL '7 days')
   );
   GET DIAGNOSTICS deleted_count = ROW_COUNT;
+
+  -- Mantém tabelas de auditoria/telemetria enxutas (evita crescimento infinito e scans lentos)
+  DELETE FROM public.ingestion_runs WHERE started_at < NOW() - INTERVAL '45 days';
+  DELETE FROM public.occurrence_merges WHERE created_at < NOW() - INTERVAL '30 days';
+
   RETURN deleted_count;
 END;
 $$;
@@ -648,6 +713,12 @@ GRANT EXECUTE ON FUNCTION public.get_public_feed(TEXT, TEXT, INTEGER, INTEGER) T
 
 REVOKE ALL ON FUNCTION public.get_monthly_google_geo_calls() FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.get_monthly_google_geo_calls() TO service_role;
+
+REVOKE ALL ON FUNCTION public.get_tokens_used_last_24h() FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.get_tokens_used_last_24h() TO service_role;
+
+REVOKE ALL ON FUNCTION public.batch_update_sources(JSONB) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.batch_update_sources(JSONB) TO service_role;
 
 REVOKE ALL ON FUNCTION public.get_national_overview(INTEGER, TEXT, TEXT, INTEGER) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.get_national_overview(INTEGER, TEXT, TEXT, INTEGER) TO service_role;

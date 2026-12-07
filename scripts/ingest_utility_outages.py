@@ -35,12 +35,15 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from radarbr_lib import (
+    DATA_CACHE_DIR,
     DEFAULT_USER_AGENT,
     SupabaseClient,
     get_env,
     load_local_dev_vars,
     load_monitored_cities,
     normalize_text,
+    read_json_gz_cache,
+    write_json_gz_cache,
 )
 
 SANEPAR_QUERY_URL = "https://server.sanepar.com.br/server/rest/services/Agua/manobras_site/MapServer/0/query"
@@ -588,20 +591,49 @@ def fetch_muni_geoms(cities: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
     return out
 
 
+def _load_cached_sanepar_neighborhoods(
+    sb: SupabaseClient, city_slugs: list[str], ttl_hours: int = 168
+) -> list[dict[str, Any]]:
+    """Polígonos de bairros do PR (vários MB de GeoJSON): cache persistente de 7 dias em data_cache/."""
+    if not city_slugs:
+        return []
+    ordered = sorted(set(city_slugs))
+    sig = hashlib.sha1(",".join(ordered).encode("utf-8")).hexdigest()[:12]
+    cache_path = DATA_CACHE_DIR / "neighborhoods" / f"sanepar_pr_poly_{sig}_v1.json.gz"
+    cached = read_json_gz_cache(cache_path, max(1, ttl_hours) * 3600)
+    if isinstance(cached, list):
+        return cached
+    slugs_csv = ",".join(ordered)
+    rows = sb.get_all(
+        f"/rest/v1/neighborhoods?select=city_slug,nome_exibicao,polygon_json&city_slug=in.({slugs_csv})&polygon_json=not.is.null",
+        order="id",
+    )
+    if isinstance(rows, list):
+        write_json_gz_cache(cache_path, rows)
+    return rows
+
+
+def _load_cached_celesc_neighborhoods(sb: SupabaseClient, city_slug: str, ttl_hours: int = 168) -> list[dict[str, Any]]:
+    """Bairros de SC para Celesc com cache persistente de 7 dias em data_cache/."""
+    cache_path = DATA_CACHE_DIR / "neighborhoods" / f"{city_slug}.json.gz"
+    cached = read_json_gz_cache(cache_path, max(1, ttl_hours) * 3600)
+    if isinstance(cached, list):
+        return cached
+    rows = sb.get_all(
+        f"/rest/v1/neighborhoods?select=id,nome_normalizado,nome_exibicao,lat,lng,aliases&city_slug=eq.{urllib.parse.quote(city_slug)}",
+        order="id",
+    )
+    if isinstance(rows, list):
+        write_json_gz_cache(cache_path, rows)
+    return rows
+
+
 def collect_sanepar(
     sb: SupabaseClient, monitored: list[dict[str, Any]], now: datetime
 ) -> tuple[list[dict[str, Any]], int]:
     cities_pr = [c for c in monitored if c.get("uf") == "PR"]
     muni = fetch_muni_geoms(cities_pr)
-    slugs = ",".join(c["slug"] for c in cities_pr)
-    nbs = (
-        sb.get_all(
-            f"/rest/v1/neighborhoods?select=city_slug,nome_exibicao,polygon_json&city_slug=in.({slugs})&polygon_json=not.is.null",
-            order="id",
-        )
-        if slugs
-        else []
-    )
+    nbs = _load_cached_sanepar_neighborhoods(sb, [c["slug"] for c in cities_pr])
     index = AreaIndex(cities_pr, muni, nbs)
     feats = fetch_sanepar()
     rows = [r for r in (build_sanepar_row(f, index, now) for f in feats) if r]
@@ -623,10 +655,7 @@ def collect_celesc(
         time.sleep(1.0)  # uma consulta por segundo: o sistema da Celesc é simples
         entries = parse_celesc(_http_text(CELESC_URL, {"munic": value, "Submit": "OK"}), city["nome"])
         lidos += len(entries)
-        nbs = sb.get_all(
-            f"/rest/v1/neighborhoods?select=nome_exibicao,nome_normalizado,aliases,lat,lng&city_slug=eq.{city['slug']}",
-            order="id",
-        )
+        nbs = _load_cached_celesc_neighborhoods(sb, city["slug"])
         candidates = [
             {
                 "display": n["nome_exibicao"],

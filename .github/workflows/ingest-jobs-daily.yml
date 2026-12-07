@@ -34,14 +34,20 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Restaurar cache local (CNEFE + municípios — economiza egress Supabase)
-        uses: actions/cache@v4
+      - name: Restaurar cache local (CNEFE + bairros + municípios — economiza egress Supabase)
+        uses: actions/cache/restore@v4
         with:
           path: data_cache
-          key: radarbr-datacache-v1-jobs-${{ github.run_id }}
+          key: radarbr-datacache-v2-jobs-${{ github.run_id }}
           restore-keys: |
-            radarbr-datacache-v1-jobs-
-            radarbr-datacache-v1-
+            radarbr-datacache-v2-jobs-
+            radarbr-datacache-v2-
+
+      - name: Snapshot inicial do data_cache
+        id: cache-before
+        run: |
+          mkdir -p data_cache
+          echo "hash=$(find data_cache -type f -printf '%p:%s:%Ts\n' | sort | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
 
       - name: Executar coleta de Empregos (sem LLM + trava Google Places)
         env:
@@ -68,3 +74,25 @@ jobs:
               --max-osm-calls 200 \
               --worker-name "gha-empregos-enrich"
           fi
+
+      - name: Limpeza diária de ocorrências expiradas e logs antigos (mantém banco enxuto)
+        if: ${{ inputs.cidade == '' }}
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: |
+          python -c "import os, sys; sys.path.insert(0, 'scripts'); from radarbr_lib import SupabaseClient; sb = SupabaseClient(os.environ['SUPABASE_URL'], os.environ['SUPABASE_SERVICE_ROLE_KEY']); n = sb.rpc('purge_old_occurrences', {'p_keep_days': 90}); print(f'Purge concluído: {n} ocorrências removidas')"
+
+      - name: Verificar alterações no data_cache
+        id: cache-after
+        if: always()
+        run: |
+          after=$(find data_cache -type f -printf '%p:%s:%Ts\n' 2>/dev/null | sort | sha256sum | cut -d' ' -f1)
+          echo "changed=$([ "$after" != "${{ steps.cache-before.outputs.hash }}" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+
+      - name: Salvar data_cache (somente se houve mudança)
+        if: always() && steps.cache-after.outputs.changed == 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: data_cache
+          key: radarbr-datacache-v2-jobs-${{ github.run_id }}

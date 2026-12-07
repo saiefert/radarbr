@@ -559,22 +559,42 @@ def select_monitored_cities(
     ]
 
 
-def load_cached_cities(sb: SupabaseClient, ttl_hours: int = 24) -> list[dict[str, Any]]:
-    """Carrega os 5.570 municípios ativos com cache local comprimido (24h) para economizar egress do Supabase.
+DATA_CACHE_DIR = ROOT_DIR / "data_cache"
+JOB_CACHE_DIR = Path(tempfile.gettempdir()) / "radarbr_job_cache"
+
+
+def read_json_gz_cache(cache_path: Path, ttl_seconds: float) -> Any | None:
+    """Lê um JSON comprimido em disco se existir e estiver dentro do TTL."""
+    try:
+        if cache_path.exists() and (time.time() - cache_path.stat().st_mtime) < max(1.0, ttl_seconds):
+            with gzip.open(cache_path, "rt", encoding="utf-8") as fh:
+                return json.load(fh)
+    except Exception:
+        pass
+    return None
+
+
+def write_json_gz_cache(cache_path: Path, data: Any) -> None:
+    """Grava JSON comprimido de forma atômica (best-effort)."""
+    try:
+        cache_path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = cache_path.with_suffix(f".{os.getpid()}.tmp")
+        with gzip.open(tmp, "wt", encoding="utf-8", compresslevel=6) as fh:
+            json.dump(data, fh, ensure_ascii=False, separators=(",", ":"))
+        os.replace(tmp, cache_path)
+    except Exception:
+        pass
+
+
+def load_cached_cities(sb: SupabaseClient, ttl_hours: int = 168) -> list[dict[str, Any]]:
+    """Carrega os 5.570 municípios ativos com cache local comprimido (7 dias) para economizar egress do Supabase.
 
     Os municípios do IBGE são praticamente estáticos; baixar 5.570 linhas 16x/hora no Actions desperdiçava GBs/mês.
     """
-    cache_path = ROOT_DIR / "data_cache" / "cities_active_v1.json.gz"
-    try:
-        if cache_path.exists():
-            age_s = time.time() - cache_path.stat().st_mtime
-            if age_s < max(1, ttl_hours) * 3600:
-                with gzip.open(cache_path, "rt", encoding="utf-8") as fh:
-                    cached = json.load(fh)
-                if isinstance(cached, list) and len(cached) >= 100:
-                    return cached
-    except Exception:
-        pass
+    cache_path = DATA_CACHE_DIR / "cities_active_v1.json.gz"
+    cached = read_json_gz_cache(cache_path, max(1, ttl_hours) * 3600)
+    if isinstance(cached, list) and len(cached) >= 100:
+        return cached
 
     try:
         rows = sb.get_all(
@@ -589,21 +609,26 @@ def load_cached_cities(sb: SupabaseClient, ttl_hours: int = 24) -> list[dict[str
         )
 
     if isinstance(rows, list) and rows:
-        try:
-            cache_path.parent.mkdir(parents=True, exist_ok=True)
-            tmp = cache_path.with_suffix(".tmp")
-            with gzip.open(tmp, "wt", encoding="utf-8", compresslevel=6) as fh:
-                json.dump(rows, fh, ensure_ascii=False, separators=(",", ":"))
-            os.replace(tmp, cache_path)
-        except Exception:
-            pass
+        write_json_gz_cache(cache_path, rows)
     return rows
+
+
+def load_cached_sourced_city_slugs(sb: SupabaseClient, ttl_minutes: int = 35) -> set[str]:
+    """Slugs das cidades com fonte ativa, com cache curto dentro do mesmo job (compartilhado entre escopos)."""
+    cache_path = JOB_CACHE_DIR / "sourced_city_slugs_v1.json.gz"
+    cached = read_json_gz_cache(cache_path, max(1, ttl_minutes) * 60)
+    if isinstance(cached, list) and cached:
+        return {str(s) for s in cached if s}
+    src_rows = sb.get_all("/rest/v1/sources?select=id,city_slug&ativa=eq.true&city_slug=not.is.null", order="id")
+    sourced = sorted({str(r["city_slug"]) for r in src_rows if r.get("city_slug")})
+    if sourced:
+        write_json_gz_cache(cache_path, sourced)
+    return set(sourced)
 
 
 def load_monitored_cities(sb: SupabaseClient, min_pop: int) -> list[dict[str, Any]]:
     all_cities = load_cached_cities(sb)
-    src_rows = sb.get_all("/rest/v1/sources?select=id,city_slug&ativa=eq.true&city_slug=not.is.null", order="id")
-    sourced = {r["city_slug"] for r in src_rows if r.get("city_slug")}
+    sourced = load_cached_sourced_city_slugs(sb)
     return select_monitored_cities(all_cities, sourced, min_pop)
 
 
@@ -1546,7 +1571,15 @@ def compute_run_budget(
 
 
 def tokens_used_last_24h(sb: SupabaseClient) -> dict[str, int]:
-    """Tokens gastos nas últimas 24 h por provedor, somando a telemetria (ingestion_runs)."""
+    """Tokens gastos nas últimas 24 h por provedor (RPC agregada no banco; fallback para leitura paginada)."""
+    try:
+        res = sb.rpc("get_tokens_used_last_24h")
+        row = res[0] if isinstance(res, list) and res else (res if isinstance(res, dict) else None)
+        if isinstance(row, dict) and "tokens_groq" in row:
+            return {prov: int(row.get(col) or 0) for prov, col in TOKEN_COLUMNS.items()}
+    except Exception:
+        pass
+
     since = urllib.parse.quote((datetime.now(timezone.utc) - timedelta(hours=24)).strftime("%Y-%m-%dT%H:%M:%SZ"))
     cols = ",".join(TOKEN_COLUMNS.values())
     try:
@@ -2165,31 +2198,73 @@ class LayeredGeocoder:
         self._monthly_google_base: int | None = None
         self._last_osm_ts = 0.0
         self._cache_mem: dict[str, dict[str, Any]] = {}
+        self._geocode_loaded_cities: set[str] = set()
         self._neighborhoods_by_city: dict[str, list[tuple[str, str, float, float]]] = {}
         self._street_indexes: dict[str, Any] = {}
+        self._cnefe_missing_cache: dict[str, float] | None = None
         self._supports_endereco_formatado = True
+
+    def _cnefe_missing_path(self) -> Path:
+        return DATA_CACHE_DIR / "cnefe" / "_missing.json"
+
+    def _is_cnefe_known_missing(self, city_slug: str, ttl_days: int = 7) -> bool:
+        if self._cnefe_missing_cache is None:
+            p = self._cnefe_missing_path()
+            try:
+                loaded = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
+                self._cnefe_missing_cache = loaded if isinstance(loaded, dict) else {}
+            except Exception:
+                self._cnefe_missing_cache = {}
+        ts = self._cnefe_missing_cache.get(city_slug)
+        return isinstance(ts, (int, float)) and (time.time() - float(ts)) < ttl_days * 86400
+
+    def _mark_cnefe_missing(self, city_slug: str) -> None:
+        if self._cnefe_missing_cache is None:
+            self._cnefe_missing_cache = {}
+        self._cnefe_missing_cache[city_slug] = time.time()
+        p = self._cnefe_missing_path()
+        try:
+            p.parent.mkdir(parents=True, exist_ok=True)
+            tmp = p.with_suffix(f".{os.getpid()}.tmp")
+            tmp.write_text(json.dumps(self._cnefe_missing_cache, separators=(",", ":")), encoding="utf-8")
+            os.replace(tmp, p)
+        except Exception:
+            pass
 
     def street_index(self, city_slug: str) -> Any:
         """Dicionário de logradouros/localidades do CNEFE 2022 da cidade (Storage do Supabase, bucket `cnefe`),
-        com cópia em disco temporário para as outras execuções do mesmo job. None se não houver."""
+        persistido em `data_cache/cnefe/` (restaurado pelo actions/cache) para evitar Cached Egress. None se não houver."""
         if city_slug in self._street_indexes:
             return self._street_indexes[city_slug]
         from location_engine import StreetIndex
 
         idx = None
-        cache_file = Path(tempfile.gettempdir()) / "radarbr_cnefe" / f"{city_slug}.json.gz"
+        cache_file = DATA_CACHE_DIR / "cnefe" / f"{city_slug}.json.gz"
+        legacy_file = Path(tempfile.gettempdir()) / "radarbr_cnefe" / f"{city_slug}.json.gz"
         try:
             if cache_file.exists():
                 blob = cache_file.read_bytes()
-            elif self.sb:
+            elif legacy_file.exists():
+                blob = legacy_file.read_bytes()
+                try:
+                    cache_file.parent.mkdir(parents=True, exist_ok=True)
+                    cache_file.write_bytes(blob)
+                except Exception:
+                    pass
+            elif self.sb and not self._is_cnefe_known_missing(city_slug):
                 req = urllib.request.Request(
                     f"{self.sb.base_url}/storage/v1/object/cnefe/{urllib.parse.quote(city_slug)}.json.gz",
                     headers={"Authorization": f"Bearer {self.sb.service_key}", "apikey": self.sb.service_key},
                 )
-                with urllib.request.urlopen(req, timeout=30) as resp:
-                    blob = resp.read()
-                cache_file.parent.mkdir(parents=True, exist_ok=True)
-                cache_file.write_bytes(blob)
+                try:
+                    with urllib.request.urlopen(req, timeout=30) as resp:
+                        blob = resp.read()
+                    cache_file.parent.mkdir(parents=True, exist_ok=True)
+                    cache_file.write_bytes(blob)
+                except urllib.error.HTTPError as exc:
+                    if exc.code in (400, 404):
+                        self._mark_cnefe_missing(city_slug)
+                    blob = b""
             else:
                 blob = b""
             if blob:
@@ -2201,22 +2276,27 @@ class LayeredGeocoder:
 
     def neighborhood_entries(self, city_slug: str) -> list[tuple[str, str]]:
         """(nome normalizado, nome de exibição) dos bairros, aliases e localidades da cidade, do maior para o menor."""
-        self.load_city_context(city_slug)
+        self.load_neighborhoods(city_slug)
         return [(entry[0], entry[1]) for entry in self._neighborhoods_by_city.get(city_slug, [])]
 
     def neighborhood_names(self, city_slug: str) -> list[str]:
-        """Nomes normalizados (e aliases) dos bairros da cidade, carregando o contexto se preciso."""
-        self.load_city_context(city_slug)
+        """Nomes normalizados (e aliases) dos bairros da cidade, sem baixar geocode_cache desnecessariamente."""
+        self.load_neighborhoods(city_slug)
         return [entry[0] for entry in self._neighborhoods_by_city.get(city_slug, [])]
 
-    def load_city_context(self, city_slug: str) -> None:
+    def load_neighborhoods(self, city_slug: str, ttl_hours: int = 168) -> None:
+        """Carrega bairros da cidade com cache persistente em `data_cache/neighborhoods/` (7 dias)."""
         if not self.sb or city_slug in self._neighborhoods_by_city:
             return
-        q = urllib.parse.quote(city_slug)
-        rows = self.sb.get_all(
-            f"/rest/v1/neighborhoods?select=id,nome_normalizado,nome_exibicao,lat,lng,aliases&city_slug=eq.{q}",
-            order="id",
-        )
+        cache_path = DATA_CACHE_DIR / "neighborhoods" / f"{city_slug}.json.gz"
+        rows = read_json_gz_cache(cache_path, max(1, ttl_hours) * 3600)
+        if not isinstance(rows, list):
+            q = urllib.parse.quote(city_slug)
+            rows = self.sb.get_all(
+                f"/rest/v1/neighborhoods?select=id,nome_normalizado,nome_exibicao,lat,lng,aliases&city_slug=eq.{q}",
+                order="id",
+            )
+            write_json_gz_cache(cache_path, rows)
         entries: list[tuple[str, str, float, float]] = []
         for r in rows:
             norm = normalize_text(r.get("nome_normalizado", ""))
@@ -2243,17 +2323,27 @@ class LayeredGeocoder:
         entries.sort(key=lambda x: len(x[0]), reverse=True)
         self._neighborhoods_by_city[city_slug] = entries
 
-        try:
-            cache_rows = self.sb.get_all(
-                f"/rest/v1/geocode_cache?select=query_hash,lat,lng,precisao,provider,location_type,endereco_formatado,updated_at&city_slug=eq.{q}",
-                order="query_hash",
-            )
-        except Exception:
-            self._supports_endereco_formatado = False
-            cache_rows = self.sb.get_all(
-                f"/rest/v1/geocode_cache?select=query_hash,lat,lng,precisao,provider,location_type,updated_at&city_slug=eq.{q}",
-                order="query_hash",
-            )
+    def load_geocode_cache(self, city_slug: str, ttl_minutes: int = 35) -> None:
+        """Carrega geocode_cache da cidade sob demanda, com cache curto intra-job compartilhado entre escopos."""
+        if not self.sb or city_slug in self._geocode_loaded_cities:
+            return
+        self._geocode_loaded_cities.add(city_slug)
+        cache_path = JOB_CACHE_DIR / "geocode_cache" / f"{city_slug}.json.gz"
+        cache_rows = read_json_gz_cache(cache_path, max(1, ttl_minutes) * 60)
+        if not isinstance(cache_rows, list):
+            q = urllib.parse.quote(city_slug)
+            try:
+                cache_rows = self.sb.get_all(
+                    f"/rest/v1/geocode_cache?select=query_hash,lat,lng,precisao,provider,location_type,endereco_formatado,updated_at&city_slug=eq.{q}",
+                    order="query_hash",
+                )
+            except Exception:
+                self._supports_endereco_formatado = False
+                cache_rows = self.sb.get_all(
+                    f"/rest/v1/geocode_cache?select=query_hash,lat,lng,precisao,provider,location_type,updated_at&city_slug=eq.{q}",
+                    order="query_hash",
+                )
+            write_json_gz_cache(cache_path, cache_rows)
         for c in cache_rows:
             self._cache_mem[c["query_hash"]] = {
                 "lat": float(c["lat"]),
@@ -2264,6 +2354,10 @@ class LayeredGeocoder:
                 "endereco_formatado": str(c.get("endereco_formatado") or ""),
                 "updated_at": str(c.get("updated_at") or ""),
             }
+
+    def load_city_context(self, city_slug: str) -> None:
+        self.load_neighborhoods(city_slug)
+        self.load_geocode_cache(city_slug)
 
     def _can_call_google(self) -> bool:
         if not self.google_api_key or self.dry_run:
@@ -2325,6 +2419,10 @@ class LayeredGeocoder:
                         self.sb.upsert("geocode_cache", "query_hash", [row])
                     except Exception:
                         pass
+            try:
+                (JOB_CACHE_DIR / "geocode_cache" / f"{city_slug}.json.gz").unlink(missing_ok=True)
+            except Exception:
+                pass
 
     def _query_osm(self, query: str, city: dict[str, Any]) -> tuple[float, float] | None:
         if not self.enable_osm:
@@ -2517,7 +2615,7 @@ class LayeredGeocoder:
         """Indica se a empresa já tem entrada positiva ou negativa válida no cache."""
         if not city_slug or not (company_name or "").strip():
             return True
-        self.load_city_context(city_slug)
+        self.load_geocode_cache(city_slug)
         _, query_hash = self._company_cache_key(city_slug, company_name, unit_hint)
         hit = self._cache_mem.get(query_hash)
         if not hit:
@@ -2544,7 +2642,7 @@ class LayeredGeocoder:
             return None
 
         city_slug = city["slug"]
-        self.load_city_context(city_slug)
+        self.load_geocode_cache(city_slug)
 
         query_norm, query_hash = self._company_cache_key(city_slug, company_clean, unit_clean)
 
@@ -2633,10 +2731,12 @@ class LayeredGeocoder:
             }
 
         city_slug = city["slug"]
-        self.load_city_context(city_slug)
+        self.load_neighborhoods(city_slug)
 
         addr_parts = [p for p in (local_nome, endereco, bairro) if p]
         query_raw = ", ".join(addr_parts).strip()
+        if query_raw:
+            self.load_geocode_cache(city_slug)
         query_norm = f"{city_slug}|{normalize_text(bairro)}|{normalize_text(local_nome or endereco)}"
         query_hash = hashlib.sha256(query_norm.encode("utf-8")).hexdigest()
 

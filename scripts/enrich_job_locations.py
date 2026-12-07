@@ -40,6 +40,7 @@ from radarbr_lib import (
     LayeredGeocoder,
     SupabaseClient,
     get_env,
+    load_cached_cities,
     load_local_dev_vars,
     normalize_text,
 )
@@ -96,15 +97,10 @@ def main() -> int:
         print("Nenhuma vaga ativa sem local encontrada para os filtros informados.")
         return 0
 
-    slugs = sorted({str(r["city_slug"]) for r in rows if r.get("city_slug")})
-    city_by_slug: dict[str, dict[str, Any]] = {}
-    for i in range(0, len(slugs), 100):
-        chunk = ",".join(urllib.parse.quote(s) for s in slugs[i : i + 100])
-        for c in sb.get_all(
-            f"/rest/v1/cities?select=slug,nome,uf,capital,populacao,lat,lng,timezone,bbox_json&slug=in.({chunk})",
-            order="slug",
-        ):
-            city_by_slug[str(c["slug"])] = c
+    slugs = {str(r["city_slug"]) for r in rows if r.get("city_slug")}
+    city_by_slug: dict[str, dict[str, Any]] = {
+        str(c["slug"]): c for c in load_cached_cities(sb) if str(c.get("slug") or "") in slugs
+    }
 
     geocoder = LayeredGeocoder(
         sb=sb,
@@ -140,7 +136,7 @@ def main() -> int:
             continue
 
         if city_slug not in nb_entries_by_city:
-            geocoder.load_city_context(city_slug)
+            geocoder.load_neighborhoods(city_slug)
             c_norm = normalize_text(str(city["nome"]))
             ignored_nb = {c_norm, "sede", "distrito sede", "zona urbana", "area urbana", "centro urbano"}
             nb_entries_by_city[city_slug] = [

@@ -42,6 +42,7 @@ from category_rules import decisive_classify_item
 from location_engine import extract_address
 from radarbr_lib import (
     DEFAULT_USER_AGENT,
+    JOB_CACHE_DIR,
     REGIONS_IN_PARALLEL,
     SCOPE_TOKEN_SHARE,
     LayeredGeocoder,
@@ -55,11 +56,14 @@ from radarbr_lib import (
     get_env,
     is_roundup_title,
     load_cached_cities,
+    load_cached_sourced_city_slugs,
     load_local_dev_vars,
     load_run_budget,
     normalize_text,
     parse_pub_date,
     passes_prefilter,
+    read_json_gz_cache,
+    write_json_gz_cache,
 )
 
 
@@ -1046,19 +1050,74 @@ def load_recent_dedup_state(
         )
         ingest_rows(rows)
 
-    # Também evita reprocessar links já anexados em occurrence_sources (janela curta 7d)
+    # Também evita reprocessar links já anexados em occurrence_sources (janela curta 7d, cache intra-job 35 min
+    # compartilhado entre crime/transito/clima/servicos da mesma fatia para evitar 4x o mesmo download)
     try:
-        src_rows = sb.get_all(
-            f"/rest/v1/occurrence_sources?select=id,link&created_at=gte.{urllib.parse.quote(src_since_iso)}",
-            order="id",
-        )
-        for sr in src_rows:
-            if sr.get("link"):
-                links.add(sr["link"].strip())
+        src_cache = JOB_CACHE_DIR / f"occ_sources_{min(days, 7)}d_v1.json.gz"
+        cached_links = read_json_gz_cache(src_cache, 35 * 60)
+        if isinstance(cached_links, list):
+            for lnk in cached_links:
+                if lnk:
+                    links.add(str(lnk).strip())
+        else:
+            src_rows = sb.get_all(
+                f"/rest/v1/occurrence_sources?select=id,link&created_at=gte.{urllib.parse.quote(src_since_iso)}",
+                order="id",
+            )
+            fetched_links = [str(sr["link"]).strip() for sr in src_rows if sr.get("link")]
+            links.update(fetched_links)
+            write_json_gz_cache(src_cache, fetched_links)
     except Exception:
         pass
 
     return links, fp_to_id, cluster_index
+
+
+def _source_update_is_important(src: dict[str, Any], payload: dict[str, Any], now_dt: datetime) -> bool:
+    """Usado no fallback (quando batch_update_sources ainda não existe no banco): evita PATCH redundante
+    quando a fonte só confirmou 200/304 sem mudar etag/last_modified nem status de erro nas últimas 6h."""
+    if payload.get("ultimo_erro") is not None or int(payload.get("falhas_consecutivas") or 0) > 0:
+        return True
+    if int(src.get("falhas_consecutivas") or 0) > 0 or src.get("ultimo_erro"):
+        return True  # recuperação de falha
+    if "etag" in payload and payload.get("etag") != src.get("etag"):
+        return True
+    if "last_modified" in payload and payload.get("last_modified") != src.get("last_modified"):
+        return True
+    prev_ok = str(src.get("ultimo_sucesso_em") or "").strip()
+    if not prev_ok:
+        return True
+    try:
+        prev_dt = datetime.fromisoformat(prev_ok.replace("Z", "+00:00"))
+        return (now_dt - prev_dt) >= timedelta(hours=6)
+    except Exception:
+        return True
+
+
+def flush_source_updates(sb: SupabaseClient, updates: list[tuple[dict[str, Any], dict[str, Any]]]) -> int:
+    """Grava atualizações de status/ETag das fontes em lote (1 RPC em vez de centenas de PATCHs individuais).
+    Se a RPC `batch_update_sources` ainda não estiver aplicada no banco, cai para PATCH apenas nas mudanças relevantes."""
+    if not updates:
+        return 0
+    rows = [{"id": src["id"], **payload} for src, payload in updates]
+    try:
+        for i in range(0, len(rows), 200):
+            sb.rpc("batch_update_sources", {"p_rows": rows[i : i + 200]})
+        return len(rows)
+    except RuntimeError as exc:
+        if "batch_update_sources" not in str(exc) and "PGRST202" not in str(exc):
+            raise
+    now_dt = datetime.now(timezone.utc)
+    patched = 0
+    for src, payload in updates:
+        if not _source_update_is_important(src, payload, now_dt):
+            continue
+        try:
+            sb.patch(f"/rest/v1/sources?id=eq.{src['id']}", payload)
+            patched += 1
+        except Exception:
+            pass
+    return patched
 
 
 def should_auto_pause(src: dict[str, Any], avaliados: int, relevantes: int, min_items: int, min_rate: float) -> bool:
@@ -1201,10 +1260,7 @@ def main() -> int:
         target_slugs = []
     elif args.fatia:
         k, n = (int(x) for x in args.fatia.split("/", 1))
-        sourced = {
-            r["city_slug"]
-            for r in sb.get_all("/rest/v1/sources?select=id,city_slug&ativa=eq.true&city_slug=not.is.null", order="id")
-        }
+        sourced = load_cached_sourced_city_slugs(sb)
         ordered = [c["slug"] for c in all_cities if c["slug"] in sourced]  # all_cities já está em ordem de prioridade
         target_slugs = ordered[k - 1 :: n]
     elif args.regiao != "all":
@@ -1212,18 +1268,26 @@ def main() -> int:
     else:
         target_slugs = list(cities_by_slug.keys())
 
-    # 2. Carrega fontes ativas
+    # 2. Carrega fontes ativas (cache intra-job 35 min: crime/transito/clima/servicos da mesma fatia leem 1x)
     if args.escopo == "pf":
         raw_sources = sb.get("/rest/v1/sources?select=*&ativa=eq.true&city_slug=is.null&limit=200") or []
     elif target_slugs:
-        raw_sources = []
-        for i in range(0, len(target_slugs), 60):
-            slug_csv = ",".join(target_slugs[i : i + 60])
-            chunk_rows = sb.get_all(
-                f"/rest/v1/sources?select=*&ativa=eq.true&city_slug=in.({urllib.parse.quote(slug_csv, safe=',')})",
-                order="id",
-            )
-            raw_sources.extend(chunk_rows)
+        slug_sig = f"{len(target_slugs)}_{zlib.crc32(','.join(sorted(target_slugs)).encode('utf-8')) & 0xFFFFFFFF:08x}"
+        src_slice_cache = JOB_CACHE_DIR / f"sources_slice_{slug_sig}_v1.json.gz"
+        cached_srcs = None if args.cidade else read_json_gz_cache(src_slice_cache, 35 * 60)
+        if isinstance(cached_srcs, list):
+            raw_sources = cached_srcs
+        else:
+            raw_sources = []
+            for i in range(0, len(target_slugs), 60):
+                slug_csv = ",".join(target_slugs[i : i + 60])
+                chunk_rows = sb.get_all(
+                    f"/rest/v1/sources?select=*&ativa=eq.true&city_slug=in.({urllib.parse.quote(slug_csv, safe=',')})",
+                    order="id",
+                )
+                raw_sources.extend(chunk_rows)
+            if not args.cidade and raw_sources:
+                write_json_gz_cache(src_slice_cache, raw_sources)
     else:
         raw_sources = []
 
@@ -1316,6 +1380,8 @@ def main() -> int:
     }
     new_occurrences: dict[str, dict[str, Any]] = {}
     new_occ_sources: list[dict[str, Any]] = []
+    # Atualizações de status/ETag das fontes acumuladas para envio em lote (1 RPC no fim)
+    source_updates: list[tuple[dict[str, Any], dict[str, Any]]] = []
     # Placar por fonte: [avaliadas pela LLM, relevantes] (heurística e regra não contam)
     source_scores: dict[Any, list[int]] = {}
 
@@ -1378,15 +1444,17 @@ def main() -> int:
             now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
             if not args.dry_run:
                 cache_fields = {"etag": new_etag, "last_modified": new_lm} if use_cache_headers else {}
-                sb.patch(
-                    f"/rest/v1/sources?id=eq.{src_id}",
-                    {
-                        **cache_fields,
-                        "ultimo_sucesso_em": now_iso,
-                        "ultimo_erro": None,
-                        "falhas_consecutivas": 0,
-                        "updated_at": now_iso,
-                    },
+                source_updates.append(
+                    (
+                        src,
+                        {
+                            **cache_fields,
+                            "ultimo_sucesso_em": now_iso,
+                            "ultimo_erro": None,
+                            "falhas_consecutivas": 0,
+                            "updated_at": now_iso,
+                        },
+                    )
                 )
             if status_code == 304:
                 continue
@@ -1404,17 +1472,16 @@ def main() -> int:
             if not args.dry_run:
                 # Bloqueio por excesso de requisições não é defeito da fonte: não conta para desativá-la
                 fails = int(src.get("falhas_consecutivas") or 0) + (0 if rate_limited else 1)
-                try:
-                    sb.patch(
-                        f"/rest/v1/sources?id=eq.{src_id}",
+                source_updates.append(
+                    (
+                        src,
                         {
                             "ultimo_erro": str(exc)[:300],
                             "falhas_consecutivas": fails,
                             "updated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
                         },
                     )
-                except Exception:
-                    pass
+                )
             continue
 
         # Pré-filtro + deduplicação por link
@@ -1712,6 +1779,10 @@ def main() -> int:
                 sb.upsert("occurrence_sources", "occurrence_id,link", legacy, ignore_duplicates=True)
         if stats["erros"]:
             final_status = "partial"
+        try:
+            flush_source_updates(sb, source_updates)
+        except Exception as exc:  # falha de telemetria de fonte não derruba a coleta
+            stats["erros"].append(f"atualização de fontes: {str(exc)[:160]}")
         try:
             paused = record_source_scores(
                 sb, source_scores, {s["id"]: s for s in sources}, args.pausa_min_itens, args.pausa_min_relevancia
