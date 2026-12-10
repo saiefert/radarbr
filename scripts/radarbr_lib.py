@@ -321,6 +321,12 @@ class SupabaseClient:
                 if "gzip" in str(exc.headers.get("Content-Encoding") or "").lower() and err_bytes[:2] == b"\x1f\x8b":
                     err_bytes = gzip.decompress(err_bytes)
                 detail = err_bytes.decode("utf-8", errors="replace")
+                is_transient = exc.code in (502, 503, 504) or (
+                    exc.code == 500 and ("57014" in detail or "statement timeout" in detail.lower())
+                )
+                if method == "GET" and is_transient and attempt < attempts - 1:
+                    time.sleep(3.0 * (attempt + 1))
+                    continue
                 raise RuntimeError(f"Supabase HTTP {exc.code} em {method} {path}: {detail[:350]}") from exc
             except (urllib.error.URLError, ConnectionError, TimeoutError):
                 if attempt == attempts - 1:

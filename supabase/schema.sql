@@ -167,6 +167,13 @@ CREATE INDEX IF NOT EXISTS idx_occ_federal_dt
   ON public.occurrences (data_hora_utc DESC)
   WHERE esfera = 'federal';
 
+-- Operações/ocorrências federais de crime (ingest-federal-pf e Worker /api/pf):
+-- alertas do INMET também gravam esfera='federal' (escopo='clima', ~88% do volume), então
+-- filtrar escopo='crime' no índice parcial evita ler milhares de alertas climáticos e estourar timeout (57014).
+CREATE INDEX IF NOT EXISTS idx_occ_federal_crime_dt
+  ON public.occurrences (data_hora_utc DESC, id)
+  WHERE esfera = 'federal' AND escopo = 'crime';
+
 CREATE INDEX IF NOT EXISTS idx_occ_dedup_fp
   ON public.occurrences (city_slug, escopo, dedup_fingerprint)
   WHERE dedup_fingerprint IS NOT NULL;

@@ -1002,8 +1002,9 @@ def find_similar_occurrence_id(
 def load_recent_dedup_state(
     sb: SupabaseClient, city_slugs: list[str], days: int = 14, escopo: str = ""
 ) -> tuple[set[str], dict[str, str], dict[tuple[str, str, str, str], list[tuple[str, set[str]]]]]:
-    since_iso = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    src_since_iso = (datetime.now(timezone.utc) - timedelta(days=min(days, 7))).strftime("%Y-%m-%dT%H:%M:%SZ")
+    now_utc = datetime.now(timezone.utc)
+    since_iso = (now_utc - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    src_since_iso = (now_utc - timedelta(days=min(days, 7))).strftime("%Y-%m-%dT%H:%M:%SZ")
     links: set[str] = set()
     fp_to_id: dict[str, str] = {}
     cluster_index: dict[tuple[str, str, str, str], list[tuple[str, set[str]]]] = {}
@@ -1039,16 +1040,27 @@ def load_recent_dedup_state(
                 f"&city_slug=in.({urllib.parse.quote(chunk, safe=',')})"
                 f"{escopo_filter}"
                 f"&data_hora_utc=gte.{urllib.parse.quote(since_iso)}",
-                order="id",
+                order="data_hora_utc.desc,id.asc",
             )
             ingest_rows(rows)
     else:
-        rows = sb.get_all(
-            f"/rest/v1/occurrences?select=id,city_slug,escopo,tipo,data_local,titulo,link_principal,dedup_fingerprint"
-            f"&esfera=eq.federal&escopo=eq.crime&data_hora_utc=gte.{urllib.parse.quote(since_iso)}",
-            order="id",
-        )
-        ingest_rows(rows)
+        # Fatia em janelas de 3 dias ordenadas por data_hora_utc: evita offset>=1000 e scan dos milhares de
+        # alertas INMET (esfera='federal', escopo='clima') que causavam statement_timeout (57014) no PF.
+        chunk_days = 3
+        for start_d in range(0, max(1, days), chunk_days):
+            end_d = min(start_d + chunk_days, max(1, days))
+            lo_iso = (now_utc - timedelta(days=end_d)).strftime("%Y-%m-%dT%H:%M:%SZ")
+            hi_filter = (
+                f"&data_hora_utc=lt.{urllib.parse.quote((now_utc - timedelta(days=start_d)).strftime('%Y-%m-%dT%H:%M:%SZ'))}"
+                if start_d > 0
+                else ""
+            )
+            rows = sb.get_all(
+                f"/rest/v1/occurrences?select=id,city_slug,escopo,tipo,data_local,titulo,link_principal,dedup_fingerprint"
+                f"&esfera=eq.federal&escopo=eq.crime&data_hora_utc=gte.{urllib.parse.quote(lo_iso)}{hi_filter}",
+                order="data_hora_utc.desc,id.asc",
+            )
+            ingest_rows(rows)
 
     # Também evita reprocessar links já anexados em occurrence_sources (janela curta 7d, cache intra-job 35 min
     # compartilhado entre crime/transito/clima/servicos da mesma fatia para evitar 4x o mesmo download)
@@ -1062,7 +1074,7 @@ def load_recent_dedup_state(
         else:
             src_rows = sb.get_all(
                 f"/rest/v1/occurrence_sources?select=id,link&created_at=gte.{urllib.parse.quote(src_since_iso)}",
-                order="id",
+                order="created_at.desc,id.asc",
             )
             fetched_links = [str(sr["link"]).strip() for sr in src_rows if sr.get("link")]
             links.update(fetched_links)
@@ -1329,7 +1341,25 @@ def main() -> int:
             run_id = created[0].get("run_id")
 
     dedup_days = 35 if args.escopo == "evento" else 14
-    seen_links, fp_to_id, cluster_index = load_recent_dedup_state(sb, target_slugs, days=dedup_days, escopo=args.escopo)
+    try:
+        seen_links, fp_to_id, cluster_index = load_recent_dedup_state(
+            sb, target_slugs, days=dedup_days, escopo=args.escopo
+        )
+    except Exception as exc:
+        if run_id:
+            try:
+                patch_run_telemetry(
+                    sb,
+                    run_id,
+                    {
+                        "status": "error",
+                        "finished_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                        "erros_json": [f"dedup_state: {str(exc)[:260]}"],
+                    },
+                )
+            except Exception:
+                pass
+        raise
     classifier = LLMClassifier(
         groq_key=groq_key,
         gemini_key=gemini_key,

@@ -1232,11 +1232,14 @@ class TestSupabaseEgressAndTimeoutGuards(unittest.TestCase):
         self.assertEqual([r["id"] for r in rows], ["occ-a"])
 
     def test_flush_source_updates_uses_batch_rpc_and_economical_fallback(self) -> None:
+        from datetime import datetime, timedelta, timezone
+
         import ingest_worker as iw
 
         sb = unittest.mock.MagicMock()
-        now_iso = "2026-12-07T12:00:00Z"
-        recent_iso = "2026-12-07T11:00:00Z"
+        now_dt = datetime.now(timezone.utc)
+        now_iso = now_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+        recent_iso = (now_dt - timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
         updates = [
             (
                 {
@@ -1328,6 +1331,77 @@ class TestSupabaseEgressAndTimeoutGuards(unittest.TestCase):
                 self.assertIn("zona 07", geo2.neighborhood_names("cidade-teste-zz"))
                 self.assertEqual(sb.get_all.call_count, 1)
                 self.assertEqual(mock_open.call_count, 1)
+
+    def test_federal_dedup_state_slices_time_window_and_uses_dt_order(self) -> None:
+        import tempfile
+
+        import ingest_worker as iw
+
+        sb = unittest.mock.MagicMock()
+        occ_calls: list[tuple[str, str]] = []
+
+        def fake_get_all(path: str, order: str, **kwargs):
+            if "/rest/v1/occurrences?" in path:
+                occ_calls.append((path, order))
+                return [
+                    {
+                        "id": f"occ-{len(occ_calls)}",
+                        "city_slug": None,
+                        "escopo": "crime",
+                        "tipo": "operacao_policial",
+                        "data_local": "2026-12-10",
+                        "titulo": f"Operação da PF número {len(occ_calls)} em Brasília",
+                        "link_principal": f"https://exemplo.com/pf-{len(occ_calls)}",
+                        "dedup_fingerprint": f"fp-{len(occ_calls)}",
+                    }
+                ]
+            return []
+
+        sb.get_all.side_effect = fake_get_all
+        with tempfile.TemporaryDirectory() as tmp:
+            with unittest.mock.patch.object(iw, "JOB_CACHE_DIR", Path(tmp)):
+                links, fp_to_id, _ = iw.load_recent_dedup_state(sb, [], days=14, escopo="pf")
+
+        # 14 dias em fatias de 3 dias = 5 consultas curtas (evita offset>=1000 e timeout 57014)
+        self.assertEqual(len(occ_calls), 5)
+        self.assertEqual(len(links), 5)
+        self.assertEqual(len(fp_to_id), 5)
+        for idx, (path, order) in enumerate(occ_calls):
+            self.assertIn("esfera=eq.federal&escopo=eq.crime", path)
+            self.assertIn("data_hora_utc=gte.", path)
+            self.assertEqual(order, "data_hora_utc.desc,id.asc")
+            if idx == 0:
+                self.assertNotIn("data_hora_utc=lt.", path)
+            else:
+                self.assertIn("data_hora_utc=lt.", path)
+
+    def test_supabase_get_retries_57014_statement_timeout_but_not_post(self) -> None:
+        import io
+        import urllib.error
+
+        sb = lib.SupabaseClient("https://x.supabase.co", "key")
+        ok = unittest.mock.MagicMock()
+        ok.__enter__.return_value.read.return_value = b'[{"id": "1"}]'
+        ok.__enter__.return_value.headers = {}
+
+        def make_57014():
+            body = b'{"code":"57014","message":"canceling statement due to statement timeout"}'
+            return urllib.error.HTTPError("https://x.supabase.co/rest/v1/occurrences", 500, "ISE", {}, io.BytesIO(body))
+
+        with (
+            unittest.mock.patch("urllib.request.urlopen", side_effect=[make_57014(), ok]) as mock_open,
+            unittest.mock.patch("time.sleep"),
+        ):
+            self.assertEqual(sb.get("/rest/v1/occurrences"), [{"id": "1"}])
+            self.assertEqual(mock_open.call_count, 2)
+
+        with (
+            unittest.mock.patch("urllib.request.urlopen", side_effect=[make_57014()]) as mock_open,
+            unittest.mock.patch("time.sleep"),
+        ):
+            with self.assertRaises(RuntimeError):
+                sb.post("/rest/v1/occurrences", {"id": "1"})
+            self.assertEqual(mock_open.call_count, 1)
 
 
 if __name__ == "__main__":
